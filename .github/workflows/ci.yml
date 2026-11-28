@@ -1372,7 +1372,7 @@ jobs:
 
       # The catalog charts are tenant workloads, which no default ApplicationSet
       # installs. scripts/catalog.py renders each one with the tenant inputs
-      # beside it, the render `task render` and the image gates also make, so
+      # beside it, the render `task render` also makes, so
       # its templates pass the same render-assert / schema / misconfiguration
       # gates as every kustomize root.
       - name: Set up Python

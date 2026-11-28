@@ -2,8 +2,8 @@
 # synthetic values. No ApplicationSet in this repository deploys the chart, so
 # every render made here stands in for a tenant's, and this file is what it
 # stands in with. scripts/catalog.py reads it beside values.yaml for every
-# render: CI's validate job, `task render`, check-serviceaccount-bindings.py and
-# the image gates. `environment` is set per render.
+# render: CI's validate job, `task render` and check-serviceaccount-bindings.py.
+# `environment` is set per render.
 hostedId: ci
 
 secrets:

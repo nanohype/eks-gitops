@@ -153,7 +153,7 @@ EXPECTED = (
     # one set in both directions.
     "test_serviceaccount_bindings",
     # The one render of the catalog's own charts, which every renderer of them
-    # goes through, the image gates included.
+    # goes through.
     "test_catalog",
     # Every AWS account id a workflow reads is a secret masked first, and the
     # vendored mask script is the copy its record names.
@@ -250,8 +250,8 @@ PER_GATE_FLOORS: dict[str, tuple[int, int]] = {
     "scripts/check-image-verification.py": (100, 100),
     "scripts/check-policy-validity.py": (100, 100),
     "scripts/verdicts.py": (100, 100),
-    # What the image gates scan of a catalog chart is what this renders, so a
-    # branch no test reaches here is a population nothing proves.
+    # Every gate that reads a catalog chart reads what this renders, so a
+    # branch no test reaches here is a render nothing proves.
     "scripts/catalog.py": (100, 100),
     # The control-exempt gates. Their floors are what keeps the verdict half
     # covered after the module that covers it is edited.

@@ -8,7 +8,7 @@ read beside the chart's own values.yaml.
 
 This module is the one place that turns those into a `helm template` command.
 CI's validate job and `task render` write the render through main();
-check-serviceaccount-bindings.py and the image gates read it through render().
+check-serviceaccount-bindings.py reads it through render().
 Written out separately, the command drifted: three renderers each spelled it,
 and one of them passed a single input of the nine. With one definition, what
 one gate checks is what the others check.
@@ -64,11 +64,6 @@ class CatalogChart:
     @property
     def name(self) -> str:
         return self.chart_dir.parent.name
-
-    @property
-    def chart(self) -> str:
-        """The name the image gates record a rendered image against."""
-        return self.name
 
     @property
     def path(self) -> str:
