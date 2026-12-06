@@ -618,7 +618,7 @@ historical:
     druid.segmentCache.lazyLoadOnStart=false
     druid.segmentCache.numThreadsToLoadSegmentsIntoPageCacheOnDownload=0
     druid.segmentCache.numThreadsToLoadSegmentsIntoPageCacheOnBootstrap=0
-    druid.server.http.numThread=42
+    druid.server.http.numThreads=50
     druid.server.http.maxIdleTime=PT5M
     druid.server.http.enableRequestLimit=false
     druid.server.http.defaultQueryTimeout=300000
