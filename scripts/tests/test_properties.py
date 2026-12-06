@@ -220,6 +220,38 @@ TEMPLATE_FREE = st.one_of(
 ).filter(lambda value: labels.TEMPLATE.search(value) is None)
 
 
+# Values the API server refuses, each built to be refused rather than drawn and
+# then discarded: past the length limit, carrying a character outside the
+# grammar, starting or ending with "-", "_" or ".", or arbitrary text the
+# grammar refuses. Drawn from TEMPLATE_FREE and kept only when refused, about one
+# run in forty discarded enough inputs to fail Hypothesis's filter_too_much
+# health check, so a correct tree went red at random.
+OUTSIDE_GRAMMAR = tuple(c for c in TRICKY if c not in LABEL_CHARS)
+REFUSED = st.one_of(
+    st.builds(
+        lambda first, middle, last: first + middle + last,
+        st.sampled_from(ALNUM),
+        st.text(alphabet=LABEL_CHARS, min_size=API_MAX - 1, max_size=API_MAX + 16),
+        st.sampled_from(ALNUM),
+    ),
+    st.builds(
+        lambda value, at, char: value[:at] + char + value[at:],
+        VALID_LABELS,
+        st.integers(0, API_MAX + 1),
+        st.sampled_from(OUTSIDE_GRAMMAR),
+    ),
+    st.builds(
+        lambda edge, value, at_start: edge + value if at_start else value + edge,
+        st.sampled_from("-_."),
+        VALID_LABELS,
+        st.booleans(),
+    ),
+    st.text().filter(
+        lambda value: not api_server_accepts(value) and labels.TEMPLATE.search(value) is None
+    ),
+)
+
+
 def spans(value: str):
     """`value` with a non-empty span of it to stand for what a template renders."""
     return st.integers(0, len(value) - 1).flatmap(
@@ -235,10 +267,13 @@ class TheLabelValueGrammar(unittest.TestCase):
     def test_a_value_is_refused_exactly_when_the_api_server_refuses_it(self, value):
         self.assertEqual(labels.check_value(value) is None, api_server_accepts(value), repr(value))
 
-    @given(TEMPLATE_FREE)
+    @given(REFUSED)
+    @example("0\n")
+    @example("-")
     def test_a_refusal_says_what_is_wrong(self, value):
         reason = labels.check_value(value)
-        assume(reason is not None)
+        if reason is None:
+            self.fail(f"{value!r} is a value the API server refuses, and it passed")
         outside = sorted({c for c in value if c not in LABEL_CHARS})
         if len(value) > API_MAX:
             self.assertIn(f"exceeds the {API_MAX}-char limit", reason)
