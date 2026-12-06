@@ -14,9 +14,10 @@ Everything here is offline. trivy is replaced by a stand-in that answers each
 invocation with a status and what trivy writes, so what the gate does with a
 registry refusing it for now, with any other failure, and with what trivy said
 about either is decided here; a real scan is exercised by running the gate.
-TheGateRunWhole runs main() end to end: a fixture catalog whose charts
-fakeregistry serves through registry.py's own client, rendered by the real helm,
-and a trivy stand-in on PATH answering each image it is asked to scan.
+TheGateRunWhole runs main() end to end: a fixture catalog whose pinned charts
+fakeregistry serves through registry.py's own client and whose own chart sits
+under catalog/, each rendered by the real helm, and a trivy stand-in on PATH
+answering each image it is asked to scan.
 """
 
 from __future__ import annotations
@@ -662,7 +663,8 @@ class TheGateRunWhole(unittest.TestCase):
 
     The verdict and the scan are held above apart. These hold the run: the
     canary is scanned before anything is believed, the population is every
-    image the catalog's charts render, each image's findings reach the verdict
+    image the catalog's charts render, the pinned ones and the one it authors
+    under catalog/ alike, each image's findings reach the verdict
     against the advisories, and each way a stage falls short ends the run with
     the status that shortfall earns.
     """
@@ -671,6 +673,7 @@ class TheGateRunWhole(unittest.TestCase):
     GADGETS = ("registry.example", "charts/gadget")
     WIDGET_IMAGE = "registry.example/widget:1.0.0"
     GADGET_IMAGE = "registry.example/gadget@sha256:" + "b" * 64
+    CATALOG_IMAGE = "registry.example/demo:3.0.0@sha256:" + "c" * 64
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -684,6 +687,16 @@ class TheGateRunWhole(unittest.TestCase):
             addon = self.root / "addons" / "demo" / name
             addon.mkdir(parents=True)
             (addon / "values.yaml").write_text(yaml.safe_dump({"image": image}))
+        # A chart this catalog authors, rendered the one way scripts/catalog.py
+        # renders catalog/druid: values.yaml and the tenant inputs beside it.
+        self.authored = self.root / "catalog" / "demo"
+        (self.authored / "chart" / "templates").mkdir(parents=True)
+        (self.authored / "chart" / "Chart.yaml").write_text(
+            yaml.safe_dump({"apiVersion": "v2", "name": "demo", "version": "0.1.0"})
+        )
+        (self.authored / "chart" / "templates" / "deployment.yaml").write_text(DEPLOYMENT)
+        (self.authored / "values.yaml").write_text(yaml.safe_dump({"image": self.CATALOG_IMAGE}))
+        (self.authored / "ci-values.yaml").write_text(yaml.safe_dump({"hostedId": "ci"}))
         self.advisories = self.root / "image-advisories.yaml"
         self.advise()
 
@@ -733,6 +746,7 @@ class TheGateRunWhole(unittest.TestCase):
             mock.patch.object(gate, "failures", self.failures),
             mock.patch.object(gate.image_pins, "ROOT", self.root),
             mock.patch.object(gate.image_pins.render_addons, "APPSET_DIR", self.appsets),
+            mock.patch.object(gate.image_pins.catalog.discover, "__defaults__", (self.root,)),
             mock.patch.dict(gate.image_pins.render_addons.SKIP_CHARTS, clear=True),
             # The catalog's own declarations name images its charts start or carry,
             # and are held to what the catalog renders; the fixture renders none.
@@ -825,16 +839,26 @@ class TheGateRunWhole(unittest.TestCase):
         rc, out = self.run_gate()
         self.assertEqual(rc, 0, out)
         self.assertIn("canary OK: 1 fixed CRITICAL finding(s)", out)
-        self.assertIn("image vulnerabilities OK: 2 image(s) scanned across 2 chart(s).", out)
-        self.assertEqual(self.scanned(), [gate.CANARY, self.GADGET_IMAGE, self.WIDGET_IMAGE])
+        self.assertIn("image vulnerabilities OK: 3 image(s) scanned across 3 chart(s).", out)
+        self.assertEqual(
+            self.scanned(),
+            [gate.CANARY, self.CATALOG_IMAGE, self.GADGET_IMAGE, self.WIDGET_IMAGE],
+        )
 
     def test_an_unacknowledged_critical_fails_naming_its_image(self):
         self.answer(self.WIDGET_IMAGE, (0, report(vuln("CVE-2026-1", "openssl")), ""))
         rc, out = self.run_gate()
         self.assertEqual(rc, 1, out)
-        self.assertIn("1 problem(s) across 2 scanned image(s):", out)
+        self.assertIn("1 problem(s) across 3 scanned image(s):", out)
         self.assertIn("CVE-2026-1", out)
         self.assertIn("registry.example/widget", out)
+
+    def test_an_unacknowledged_critical_in_the_catalogs_own_image_fails(self):
+        self.answer(self.CATALOG_IMAGE, (0, report(vuln("CVE-2026-3", "netty")), ""))
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 problem(s) across 3 scanned image(s):", out)
+        self.assertIn(f"{self.CATALOG_IMAGE}: CVE-2026-3 in netty 1.0 is CRITICAL", out)
 
     def test_an_acknowledged_critical_passes_and_is_counted(self):
         self.answer(self.WIDGET_IMAGE, (0, report(vuln("CVE-2026-1", "openssl")), ""))
@@ -887,6 +911,16 @@ class TheGateRunWhole(unittest.TestCase):
         self.assertIn("addons/demo/widget", out)
         self.assertEqual(self.scanned(), [gate.CANARY])
 
+    def test_a_catalog_chart_that_does_not_render_cannot_run(self):
+        (self.authored / "chart" / "templates" / "deployment.yaml").write_text(
+            "{{ .Values.missing.key }}\n"
+        )
+        rc, out = self.run_gate()
+        self.assertEqual(rc, gate.gatelib.CANNOT_RUN, out)
+        self.assertIn("charts that did not render contributed no images", out)
+        self.assertIn("catalog/demo/chart", out)
+        self.assertEqual(self.scanned(), [gate.CANARY])
+
     def test_a_reference_reaching_no_pod_template_cannot_run(self):
         sidecar = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: injected\ndata:\n  sidecar: registry.example/sidecar:2.0.0\n"
         self.widgets.charts[("widget", "1.0.0")] = fake.chart_archive(
@@ -923,8 +957,8 @@ class TheGateRunWhole(unittest.TestCase):
             values.write_text(yaml.safe_dump({"image": shared}))
         rc, out = self.run_gate()
         self.assertEqual(rc, 0, out)
-        self.assertIn("image vulnerabilities OK: 1 image(s) scanned across 2 chart(s).", out)
-        self.assertEqual(self.scanned(), [gate.CANARY, shared])
+        self.assertIn("image vulnerabilities OK: 2 image(s) scanned across 3 chart(s).", out)
+        self.assertEqual(self.scanned(), [gate.CANARY, self.CATALOG_IMAGE, shared])
 
     def test_list_prints_every_finding_and_blocks_nothing(self):
         self.answer(
@@ -935,7 +969,7 @@ class TheGateRunWhole(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn(f"CRITICAL {self.WIDGET_IMAGE}  CVE-2026-1  openssl 1.0 -> 1.1", out)
         self.assertIn(f"HIGH     {self.WIDGET_IMAGE}  CVE-2026-2  curl 1.0 -> 1.1", out)
-        self.assertIn("2 fixed finding(s) at CRITICAL/HIGH across 2 image(s)", out)
+        self.assertIn("2 fixed finding(s) at CRITICAL/HIGH across 3 image(s)", out)
 
     def test_the_self_test_scans_the_canary_alone(self):
         rc, out = self.run_gate("--self-test")
