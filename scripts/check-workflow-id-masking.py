@@ -2023,14 +2023,28 @@ def run_bounded(cmd: list[str], timeout: float, check: bool = False) -> subproce
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
-def _gone(pid: int) -> bool:
-    """Whether pid has exited, within five seconds. A zombie has exited: all that is left of
-    it is its parent's wait, which a container's init may never make."""
+def _gone(pid: int, polls: int = 50) -> bool:
+    """Whether pid has exited within polls tenths of a second, five seconds by default. A
+    zombie has exited: all that is left of it is its parent's wait, which a container's init
+    may never make."""
     def exited() -> bool:
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
                                text=True, timeout=10, check=False).stdout.strip()
         return not state or state.startswith("Z")
-    return any(exited() or time.sleep(0.1) for _ in range(50))
+    for _ in range(polls):
+        if exited():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _reap(pid: int, polls: int = 50) -> bool:
+    """Whether pid, a process a check started, was still running after polls tenths of a
+    second. A survivor is killed, so a check that finds one leaves nothing behind."""
+    survived = bool(pid) and not _gone(pid, polls)
+    if survived:
+        os.kill(pid, signal.SIGKILL)
+    return survived
 
 
 def _git(root: Path, *args: str) -> None:
@@ -2517,8 +2531,9 @@ def meta_outcomes(base: Path, scratch: Path, policy: Policy) -> list[Outcome]:
 # self-tests, the bad argument and the two missing modules.
 META_OUTCOMES = 16
 
-# What bounded_outcomes reports: a timed-out command, a finished one, a checked failure.
-BOUNDED_OUTCOMES = 3
+# What bounded_outcomes reports: a timed-out command, a finished one, a checked failure,
+# and a survivor the cleanup kills.
+BOUNDED_OUTCOMES = 4
 
 
 def bounded_outcomes(scratch: Path) -> list[Outcome]:
@@ -2533,10 +2548,14 @@ def bounded_outcomes(scratch: Path) -> list[Outcome]:
     # out the child's minute rather than returning at the timeout.
     elapsed = time.monotonic() - clock
     pid = int(started.read_text()) if started.is_file() else 0
-    survived = bool(pid) and not _gone(pid)
-    _ = survived and os.kill(pid, signal.SIGKILL)
+    survived = _reap(pid)
+    # A process still running is a survivor, and _reap kills it: one poll, so the check
+    # takes a tenth of a second, not the five a survivor gets above.
+    with subprocess.Popen(["sleep", "60"]) as alive:
+        reaped = _reap(alive.pid, polls=1)
+        ended = alive.wait(timeout=10)
     done = run_bounded(["sh", "-c", "echo out; echo err >&2; exit 3"], timeout=60)
-    checked = "returned, where check=True must raise"
+    checked: str | None = "returned, where check=True must raise"
     try:
         run_bounded(["sh", "-c", "exit 3"], timeout=60, check=True)
     except subprocess.CalledProcessError as e:
@@ -2552,6 +2571,8 @@ def bounded_outcomes(scratch: Path) -> list[Outcome]:
         ("bounded: a finished command", None if finished else
          f"returned {done.returncode} with {done.stdout!r} and {done.stderr!r}", []),
         ("bounded: a checked failure", checked, []),
+        ("bounded: a survivor is killed", None if reaped and ended == -signal.SIGKILL else
+         f"reported {reaped} for a process still running, which ended with {ended}", []),
     ]
 
 

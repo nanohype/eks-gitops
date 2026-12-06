@@ -422,14 +422,28 @@ def self_test_checks() -> list[str]:
     return failures
 
 
-def gone(pid: int) -> bool:
-    """Whether pid has exited, within five seconds. A zombie has exited: all that is left of
-    it is its parent's wait, which a container's init may never make."""
+def gone(pid: int, polls: int = 50) -> bool:
+    """Whether pid has exited within polls tenths of a second, five seconds by default. A
+    zombie has exited: all that is left of it is its parent's wait, which a container's init
+    may never make."""
     def exited() -> bool:
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
                                text=True, timeout=10, check=False).stdout.strip()
         return not state or state.startswith("Z")
-    return any(exited() or time.sleep(0.1) for _ in range(50))
+    for _ in range(polls):
+        if exited():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def reap(pid: int, polls: int = 50) -> bool:
+    """Whether pid, a process a check started, was still running after polls tenths of a
+    second. A survivor is killed, so a check that finds one leaves nothing behind."""
+    survived = bool(pid) and not gone(pid, polls)
+    if survived:
+        os.kill(pid, signal.SIGKILL)
+    return survived
 
 
 def bounded_checks() -> list[str]:
@@ -445,13 +459,20 @@ def bounded_checks() -> list[str]:
         # waits out the child's minute rather than returning at the timeout.
         elapsed = time.monotonic() - clock
         pid = int(started.read_text()) if started.is_file() else 0
-    survived = bool(pid) and not gone(pid)
-    _ = survived and os.kill(pid, signal.SIGKILL)
+    survived = reap(pid)
+    # A process still running is a survivor, and reap kills it: one poll, so the check
+    # takes a tenth of a second, not the five a survivor gets above.
+    with subprocess.Popen(["sleep", "60"]) as alive:
+        reaped = reap(alive.pid, polls=1)
+        ended = alive.wait(timeout=10)
     done = run_bounded(["sh", "-c", "echo out; echo err >&2; exit 3"], timeout=60)
     return (expect(raised, "a command past its timeout returned instead of raising")
             + expect(elapsed < 12, f"a command with a 2s timeout took {elapsed:.0f}s to return")
             + expect(bool(pid), "the command past its timeout never started its child")
             + expect(not survived, f"process {pid}, started by a timed-out command, outlived it")
+            + expect(reaped and ended == -signal.SIGKILL,
+                     f"a process still running was reported {reaped} and ended with {ended}, "
+                     "where reap reports a survivor and kills it")
             + expect((done.returncode, done.stdout, done.stderr) == (3, "out\n", "err\n"),
                      f"a finished command returned {done.returncode} with {done.stdout!r} "
                      f"and {done.stderr!r}"))
