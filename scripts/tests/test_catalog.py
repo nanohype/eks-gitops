@@ -1,7 +1,7 @@
 """Unit tests for scripts/catalog.py, the one render of the catalog's own charts.
 
 Every renderer of a catalog chart goes through this module: CI's validate job,
-`task render` and check-serviceaccount-bindings.py. These hold
+`task render`, check-serviceaccount-bindings.py and the image gates. These hold
 which charts it finds, the command it builds, what a render that fails or hangs
 is reported as, and what main() writes and exits with. helm is replaced by a
 stub, so no case depends on helm or on the chart tree on disk, except the last
@@ -73,6 +73,7 @@ class Discovery(ATree):
     def test_a_chart_is_named_for_its_catalog_directory(self):
         c = self.chart("druid")
         self.assertEqual(c.name, "druid")
+        self.assertEqual(c.chart, "druid")
         self.assertEqual(c.path, "catalog/druid/chart")
         self.assertEqual(c.namespace, "druid-ci")
         self.assertEqual(
