@@ -1,9 +1,26 @@
-{{- range $sa := list "historical" "overlord" "broker" "msk-client" }}
+{{- /*
+  Which ServiceAccount holds which Role in role.yaml.
+
+  - druid-historical runs the historicals, which only take part in discovery.
+  - druid-broker runs the broker, the router and the coordinator. The
+    coordinator elects a leader, so the account holds leader election too.
+  - druid-overlord runs the overlord and every task pod it launches. It holds
+    discovery, leader election and the task runner.
+  - druid-msk-client holds none. No pod in this chart runs under it, and what
+    assumes it reaches AWS, not this API server (EXTERNAL_CONSUMERS in
+    scripts/check-serviceaccount-bindings.py).
+*/ -}}
+{{- $holders := dict
+      "discovery" (list "historical" "broker" "overlord")
+      "leader-election" (list "broker" "overlord")
+      "task-runner" (list "overlord") }}
+{{- range $role := list "discovery" "leader-election" "task-runner" }}
+{{- range $sa := index $holders $role }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: druid-{{ $sa }}-rolebinding
+  name: druid-{{ $sa }}-{{ $role }}
   labels:
     {{- include "common.labels" $ | indent 4 }}
   annotations:
@@ -14,6 +31,7 @@ subjects:
     apiGroup: ""
 roleRef:
   kind: Role
-  name: {{ include "druid.name" $ }}-druid-role
+  name: {{ include "druid.name" $ }}-druid-{{ $role }}
   apiGroup: rbac.authorization.k8s.io
+{{- end }}
 {{- end }}
