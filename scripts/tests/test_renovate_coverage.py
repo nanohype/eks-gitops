@@ -1577,12 +1577,17 @@ class TheCatalogsImages(unittest.TestCase):
         self.assertIn("is read by no customManager that yields its", failure)
 
     def test_a_manager_reading_another_digest_does_not_cover_it(self):
+        """The chart renders `image.ref`, and the manager moves `image.uri`. Both
+        are in the one file the manager reads, under the same tag, so only the
+        digest tells the pin it moves from the pin the render runs."""
         other = f"app/img:1.0.0@sha256:{'cd' * 32}"
-        self.write("catalog/app/values.yaml", self.VALUES.replace(APP_IMAGE, other))
-        self.write("catalog/app/rendered-elsewhere.txt", APP_IMAGE)
+        self.write(
+            "catalog/app/values.yaml",
+            f'image:\n  uri: {other}\n  ref: {APP_IMAGE}\nversion: "1.0.0"\n',
+        )
         cov.check_catalog_images(self.images(APP_IMAGE), [self.manager()])
         (failure,) = cov.failures
-        self.assertIn("catalog/app/rendered-elsewhere.txt: catalog image", failure)
+        self.assertIn("catalog/app/values.yaml: catalog image", failure)
         self.assertIn("is read by no customManager", failure)
 
     def test_a_reader_that_opens_no_such_file_is_not_coverage(self):
