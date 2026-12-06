@@ -13,10 +13,12 @@ a crash-loop on a real cluster. This gate catches it at PR time.
 
 Four assertions:
 
-  A. CATEGORY ORDERING. The eight primary addon categories deploy in the
-     documented sequence — bootstrap < networking < security < observability <
-     operations < ai-platform < argo-platform < apps — read from each category's
-     primary ApplicationSet's own sync-wave annotation.
+  A. CATEGORY ORDERING. The primary addon categories deploy in the documented
+     sequence: bootstrap, networking, security, observability, operations,
+     ai-platform, argo-platform, apps. Each category's wave is read from its
+     primary ApplicationSet's own sync-wave annotation, and none may be lower
+     than the wave of the category before it. Two categories may share a wave,
+     and then sync together: operations and ai-platform both sit at 40.
 
   B. PER-APPLICATION BANDS. Every Application's wave sits inside its category's
      documented band (CLAUDE.md), so no single addon can be nudged into a
@@ -70,6 +72,7 @@ PRIMARY_ORDER = [
     ("operations", "addons-operations-helm.yaml"),
     ("ai-platform", "addons-ai-platform.yaml"),
     ("argo-platform", "addons-argo-platform.yaml"),
+    ("apps", "dashboards.yaml"),
 ]
 
 # Per-category wave bands (inclusive), from CLAUDE.md "Sync Waves".

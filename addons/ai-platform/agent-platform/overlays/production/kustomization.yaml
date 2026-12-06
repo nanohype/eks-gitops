@@ -4,12 +4,16 @@ kind: Kustomization
 resources:
   - ../../base
 
-# Monthly Bedrock spend cap for this environment. killSwitchEnabled means the
-# platform stops serving the gateway at 100% rather than billing past it — which is
-# the only budget control that actually holds when an agent loops. The Tenant
-# aggregate ceiling is set to the same value: platform-ops owns exactly one
-# Platform, so its aggregate must track that Platform's per-env cap (a lower
-# aggregate would make the stated per-Platform budget unreachable).
+# Monthly Bedrock spend cap for this environment. The kill switch acts at 120% of
+# monthlyUsd, not at 100%. With killSwitchEnabled, the operator then publishes one
+# BudgetBreach event to the kill-switch bus it reads from SSM, and the governance
+# Step Functions state machine suspends the platform. Where landing-zone publishes
+# no bus, the operator only records KillSwitchFired and suspends nothing. The
+# alerts at alertThresholdsPercent fire earlier and suspend nothing either
+# (docs/runbooks/ai-platform-budget-killswitch.md). The Tenant aggregate ceiling
+# is set to the same value: platform-ops owns exactly one Platform, so its
+# aggregate must track that Platform's per-env cap (a lower aggregate would make
+# the stated per-Platform budget unreachable).
 patches:
   - patch: |-
       apiVersion: governance.nanohype.dev/v1alpha1

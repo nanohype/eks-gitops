@@ -6,6 +6,7 @@ the gate reports success having examined nothing about it.
 """
 
 import pathlib
+import re
 import unittest
 
 import yaml
@@ -45,6 +46,23 @@ class BandsAreCoherent(unittest.TestCase):
     def test_file_category_targets_are_real_bands(self):
         for f, category in sw.FILE_CATEGORY.items():
             self.assertIn(category, sw.BANDS, f"{f} maps to unbanded {category!r}")
+
+
+class TheCheckedSequenceIsTheDocumentedOne(unittest.TestCase):
+    """Assertion A checks the category sequence its docstring states.
+
+    The docstring named eight categories ending in apps while PRIMARY_ORDER held
+    seven, so an apps ApplicationSet moved ahead of argo-platform still passed.
+    """
+
+    def test_the_docstring_names_the_checked_categories_in_order(self):
+        stated = re.search(r"documented\s+sequence:\s+(.+?)\.\s", sw.__doc__ or "", re.DOTALL)
+        if stated is None:
+            self.fail("assertion A's docstring no longer states the sequence it checks")
+        self.assertEqual(
+            [name.strip() for name in stated.group(1).split(",")],
+            [category for category, _ in sw.PRIMARY_ORDER],
+        )
 
 
 class PolicyCRDsPrecedeThePolicies(unittest.TestCase):
