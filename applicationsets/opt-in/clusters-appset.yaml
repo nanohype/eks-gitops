@@ -25,13 +25,21 @@
 # credential (a read-only deploy key on the private clusters repo) registered for
 # this URL so it can pull what the portal pushes.
 #
-# prune+selfHeal means removing a cluster file tears the cluster down (Cluster
-# delete -> Crossplane tofu destroy); after a teardown, run cloudgov to sweep the
-# EKS log group + Karpenter residue that tofu destroy can't reach. The template
-# sets NO resources-finalizer, so when the ApplicationSet controller removes a
-# generated Application (e.g. on a name-convention change) it deletes only the
-# Application object, not the Cluster CR it managed — a regeneration can't itself
-# trigger a teardown; only removing the cluster file does.
+# Deleting a cluster's file from the clusters repo tears that cluster down. The
+# git generator stops producing the cluster's Application, and the ApplicationSet
+# controller deletes it with cascade: ArgoCD adds the resources-finalizer to every
+# Application it generates unless syncPolicy.preserveResourcesOnDeletion is set,
+# and it is not set here. The cascade deletes the Cluster CR, and Crossplane runs
+# tofu destroy. After a teardown, run cloudgov to sweep the EKS log group and the
+# Karpenter residue that tofu destroy can't reach.
+#
+# Renaming the generated Application does the same to EVERY cluster: the
+# controller deletes each Application whose name it no longer generates, with the
+# same cascade. applicationsets/rendertest holds the name template below, and the
+# absent preserveResourcesOnDeletion, to what this comment says. A deliberate
+# rename first sets preserveResourcesOnDeletion: true and lets that reach the hub,
+# so the old Applications go without their Cluster CRs; docs/runbooks/rollback.md
+# makes the same move for CRD ownership.
 #
 # SCOPING: this must reconcile ONLY on the management (hub) cluster — spokes have
 # no Cluster CRD/Crossplane. The destination below is in-cluster, so it's correct
