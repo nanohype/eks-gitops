@@ -413,6 +413,8 @@ spec:
         {{- include "druid.node.labels" $ctx | nindent 8 }}
         eks.amazonaws.com/nodegroup: {{ $nodeName }}-node
     spec:
+      taints:
+        {{- include "druid.node.taints" $ctx | nindent 8 }}
       requirements:
         - key: "eks.amazonaws.com/nodegroup"
           operator: In
@@ -420,9 +422,41 @@ spec:
         {{- include "druid.node.requirements" $ctx | nindent 8 }}
         {{- toYaml $componentValues.node.requirements | nindent 8 }}
       nodeClassRef:
-        group: karpenter.k8s.aws
-        kind: EC2NodeClass
-        name: {{ include "druid.name" $ctx }}-druid-nodeclass
+        {{- include "druid.node.class" $ctx | nindent 8 }}
+{{- end -}}
+
+{{/*
+Node placement shared by every Druid NodePool and pod.
+
+The class is the platform's: addons/operations/karpenter-resources ships an
+EC2NodeClass named druid, patched per cluster like the default class, so its
+role, subnets and security groups follow the cluster Secret. Its instance tags
+are the platform's tagging tiers; per-tenant cost is OpenCost's namespace
+allocation and the karpenter.sh/nodepool tag, which names each tenant's pool.
+
+The taint keeps every other workload off the Druid pools. Every Druid pod
+tolerates it, and the nodeSelector beside it keeps each process on its own pool.
+The fleet's node agents tolerate any taint (Cilium, Falco, the OTel agent,
+Velero's node agent), so they still run on Druid nodes; loki-canary does not.
+*/}}
+{{- define "druid.node.class" -}}
+group: karpenter.k8s.aws
+kind: EC2NodeClass
+name: druid
+{{- end -}}
+
+{{- define "druid.node.taints" -}}
+- key: druid.nanohype.dev/dedicated
+  value: "true"
+  effect: NoSchedule
+{{- end -}}
+
+{{- define "druid.tolerations" -}}
+tolerations:
+  - key: druid.nanohype.dev/dedicated
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
 {{- end -}}
 
 {{/*

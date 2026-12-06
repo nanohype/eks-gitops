@@ -21,6 +21,7 @@ data:
         {{- include "druid.security" (list "druid-overlord" .) | nindent 8 }}
         nodeSelector:
           {{- include "druid.task.node.selector" . | nindent 10 }}
+        {{- include "druid.tolerations" . | nindent 8 }}
         volumes:
           {{- include "druid.task.volumes" . | nindent 10 }}
         restartPolicy: Never
