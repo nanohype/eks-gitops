@@ -260,15 +260,12 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # The mask script's core and the account-id gate, vendored from landing-zone
     # (scripts/vendored.json). Their tests are their own self-tests, run under the
     # suite: the gate's over this repository's workflows and the cases
-    # scripts/workflow-id-masking.toml plants. The core is at 100. The gate is
-    # held to the tenth just under what it reaches, so one more line or branch
-    # left unreached still fails. What it leaves, one line and two branches, is
-    # taken only by a tree with no scripts/vendored.json, whose policy vendors
-    # nothing. That is landing-zone's own tree, which reaches them there, and
-    # never a copy's. The self-test plants no such tree. When it does, the gate
-    # is re-vendored with its record and held at 100 here.
+    # scripts/workflow-id-masking.toml plants. Both are at 100. The gate's self-
+    # test also plants a tree with no scripts/vendored.json, whose policy vendors
+    # nothing, so the one line and two branches only landing-zone's own tree
+    # takes are reached here too.
     "scripts/mask-aws-ids.py": (100, 100),
-    "scripts/check-workflow-id-masking.py": (99.9, 99.6),
+    "scripts/check-workflow-id-masking.py": (100, 100),
     # What the image gates scan of a catalog chart is what this renders, so a
     # branch no test reaches here is a population nothing proves.
     "scripts/catalog.py": (100, 100),

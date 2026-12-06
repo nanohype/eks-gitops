@@ -2,19 +2,19 @@
   "scripts/check-workflow-id-masking.py": {
     "repo": "nanohype/landing-zone",
     "path": "scripts/check-workflow-id-masking.py",
-    "commit": "517a99d4d016ecaff8e912f524da64e9f7567263",
-    "sha256": "42226f6c9b4ca81cf7175c5e18374ab29153a711e2acbb1ad2e660ec7c39cf16"
+    "commit": "564461bc9e8646532b42bed4ba45d9b98b1bfb31",
+    "sha256": "39829f7f420aeadb7bd38d13fc61c5f1d71f4872e11a5b8b8c189fb9d647cfdb"
   },
   "scripts/mask-aws-ids.sh": {
     "repo": "nanohype/landing-zone",
     "path": "scripts/mask-aws-ids.sh",
-    "commit": "517a99d4d016ecaff8e912f524da64e9f7567263",
+    "commit": "564461bc9e8646532b42bed4ba45d9b98b1bfb31",
     "sha256": "0acbf7ff039981e0cebe961a4fa2e96b978305d4b5aa0860af0e03b1ad56ded1"
   },
   "scripts/mask-aws-ids.py": {
     "repo": "nanohype/landing-zone",
     "path": "scripts/mask-aws-ids.py",
-    "commit": "517a99d4d016ecaff8e912f524da64e9f7567263",
-    "sha256": "cee81ae98d46c8d5996196ad57837cdb906c1ad053c8b37776196d2ec7c218cc"
+    "commit": "564461bc9e8646532b42bed4ba45d9b98b1bfb31",
+    "sha256": "5205b51288a5b09bd8a30a5c60e1ab58d77400cd8ce11391eed9a5d12acfd8b1"
   }
 }
