@@ -45,7 +45,8 @@ spec:
         targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
         path: '{{ .path }}/overlays/{{ index .metadata.labels "environment" }}'
         # The overlay renders this environment's primary-cluster identity; patch
-        # the EC2NodeClass per cluster from the cluster_name label so co-located
+        # every EC2NodeClass (default, and the druid class the catalog's Druid
+        # NodePools launch from) per cluster from the cluster_name label so co-located
         # sibling clusters in one environment each provision nodes with their own
         # role and discovery scope instead of colliding on the overlay default —
         # the same per-cluster patch-from-label seam secret-stores uses for its
@@ -67,7 +68,6 @@ spec:
           patches:
             - target:
                 kind: EC2NodeClass
-                name: default
               patch: |-
                 - op: replace
                   path: /spec/role

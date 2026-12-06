@@ -17,6 +17,8 @@ spec:
         {{- include "druid.node.labels" . | nindent 8 }}
         eks.amazonaws.com/nodegroup: {{ include "druid.name" . }}-druid-task-base-node
     spec:
+      taints:
+        {{- include "druid.node.taints" . | nindent 8 }}
       requirements:
         - key: "eks.amazonaws.com/nodegroup"
           operator: In
@@ -24,6 +26,4 @@ spec:
         {{- include "druid.node.requirements" . | nindent 8 }}
         {{- toYaml .Values.task.base.node.requirements | nindent 8 }}
       nodeClassRef:
-        group: karpenter.k8s.aws
-        kind: EC2NodeClass
-        name: {{ include "druid.name" . }}-druid-nodeclass
+        {{- include "druid.node.class" . | nindent 8 }}

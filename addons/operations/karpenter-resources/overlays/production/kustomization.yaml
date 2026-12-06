@@ -49,6 +49,6 @@ patches:
               karpenter.sh/discovery: production-platform
         tags:
           Environment: production
+    # Every EC2NodeClass in the base: the default class and the druid class.
     target:
       kind: EC2NodeClass
-      name: default

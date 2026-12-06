@@ -1,0 +1,52 @@
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  # The class every Druid NodePool the catalog chart renders launches from
+  # (catalog/druid/chart/templates/_helpers.tpl, druid.nodepool.spec). It is the
+  # platform's, like `default`: the overlays and the addons-operations-kustomize
+  # ApplicationSet patch every EC2NodeClass here, so its role, subnets and
+  # security groups follow the cluster Secret, and an adopt-mode cluster selects
+  # its subnets by id. A class rendered inside the chart could only guess the
+  # cluster's name and select subnets by tag, which an adopt-mode cluster cannot
+  # see.
+  name: druid
+spec:
+  amiSelectorTerms:
+    - alias: bottlerocket@latest
+  # Template defaults, always overridden, as in ec2nodeclass.yaml.
+  role: "${CLUSTER_NAME}-karpenter-node"
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/role/internal-elb: "1"
+        "kubernetes.io/cluster/${CLUSTER_NAME}": "shared"
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: "${CLUSTER_NAME}"
+  # What the chart's own class ran with, written out: Karpenter's default disks
+  # (no blockDeviceMappings) and its default metadata options. A hop limit of 1
+  # keeps IMDS, and so the node role, out of reach of every pod that is not on
+  # the host network. Druid's pods take AWS credentials from EKS Pod Identity.
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1
+    httpTokens: required
+  # The tagging standard's required tier, with the values the chart's own class
+  # carried. They are constant for the Druid stack (catalog/druid/values.yaml):
+  # its owning team is data-platform and its data is in SOC 2 scope, unlike the
+  # default class's. Environment comes from the overlay. Per-tenant cost is
+  # OpenCost's namespace allocation and the karpenter.sh/nodepool tag Karpenter
+  # puts on every instance, since the chart names each NodePool for its tenant.
+  tags:
+    ManagedBy: karpenter
+    Project: landing-zone
+    Repository: nanohype/eks-gitops
+    Team: data-platform
+    CostCenter: platform-engineering
+    BusinessUnit: engineering
+    DataClassification: internal
+    Compliance: soc2
+    Component: druid-node
+    nanohype.dev:resource-type: dynamic-instance
+    nanohype.dev:category: analytics
+    nanohype.dev:type: druid

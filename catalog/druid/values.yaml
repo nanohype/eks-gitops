@@ -3,11 +3,8 @@ hostedId: ""
 account: ""
 region: "us-west-2"
 environment: ""
-name: "druid"
-alias: ""
 build: "v1"
 domain: "nanohype.dev"
-organization: nanohype
 version: "39.0.0"
 
 # Required resource-tagging taxonomy (nanohype/standards/resource-tagging, required

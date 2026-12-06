@@ -107,7 +107,7 @@ Some addons use pure Kustomize without Helm:
 
 - **storage-classes** — EBS gp3 StorageClass and gp2 default removal
 - **priority-classes** — PriorityClass resources for platform and tenant workload tiers
-- **karpenter-resources** — EC2NodeClass and NodePool CRDs with environment-specific patches
+- **karpenter-resources** — EC2NodeClass and NodePool CRDs with environment-specific patches: the `default` class, and the `druid` class the catalog's Druid NodePools launch from
 - **Kyverno policies** — CEL policy kinds (`policies.kyverno.io/v1`): ValidatingPolicies for best-practice and pod-security checks, a MutatingPolicy for adopt-mode load-balancer subnets, and the supply-chain ImageValidatingPolicy, with JSON patch overlays setting `validationActions` per environment
 
 These use the `base/overlays` pattern:
