@@ -46,34 +46,28 @@ misconfigurations:
     statement: >-
       Same as KSV-0109 — password-named keys hold environment-variable
       indirection, not values.
-  - id: KSV-0042
-    paths:
-      - "*catalog_druid_chart*"
-      - "*catalog-druid-chart*"
-    statement: >-
-      The namespace-scoped Role (enumerated verbs, no wildcards) backs
-      druid-kubernetes-overlord-extensions: the overlord launches ingestion
-      tasks as Jobs and manages their pods and logs.
   - id: KSV-0048
     paths:
       - "*catalog_druid_chart*"
       - "*catalog-druid-chart*"
     statement: >-
-      Same Role — Job/pod management is the Druid k8s task runner's job.
+      Two of the chart's namespace-scoped Roles, each with enumerated verbs
+      (templates/role.yaml). The task-runner Role, held by druid-overlord
+      alone, is druid-kubernetes-overlord-extensions' contract: the overlord
+      creates each ingestion task as a Job and deletes it when the task ends,
+      and only reads the pods the Job controller makes. The discovery Role is
+      druid-kubernetes-extensions': every Druid process announces itself by
+      patching labels onto its own pod, a grant RBAC cannot narrow to that pod.
+      Neither Role reaches Secrets.
   - id: KSV-0049
     paths:
       - "*catalog_druid_chart*"
       - "*catalog-druid-chart*"
     statement: >-
-      Same Role — druid-kubernetes-extensions uses ConfigMaps for node
-      announcements and leader election.
-  - id: KSV-0113
-    paths:
-      - "*catalog_druid_chart*"
-      - "*catalog-druid-chart*"
-    statement: >-
-      Same Role — task pods created by the overlord consume the
-      chart-managed secrets in their own namespace.
+      The leader-election Role (templates/role.yaml), held by druid-broker for
+      the coordinator and by druid-overlord: both elect their leader through a
+      ConfigMap lock they read, create and replace. It grants get, create and
+      update on configmaps, without delete or patch.
   - id: KSV-0125
     paths:
       - "*catalog_druid_chart*"

@@ -1,20 +1,71 @@
+{{- /*
+  One namespace-scoped Role per thing a Druid process asks the API server for.
+  rolebinding.yaml binds each one to the ServiceAccounts whose pods ask for it.
+  The verbs are the calls the two Kubernetes extensions make at the pinned
+  release, apache/druid 39.0.0. They are enumerated, never "*", so a grant does
+  not widen with new API verbs.
+
+  No Role grants Secrets. A pod names the Secrets its env and volumes read, and
+  the kubelet fetches them under the node's authorization. Neither Druid nor the
+  Jobs the overlord creates read a Secret through the API.
+*/ -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "druid.name" . }}-druid-role
+  name: {{ include "druid.name" . }}-druid-discovery
   labels:
     {{- include "common.labels" . | indent 4 }}
   annotations:
     {{- include "common.annotations" . | indent 4 }}
-# Namespace-scoped permissions for druid-kubernetes-extensions (pod discovery,
-# ConfigMap-based announcements/leader election) and
-# druid-kubernetes-overlord-extensions (the overlord launches ingestion tasks
-# as Jobs and manages their pods/logs). Verbs are enumerated — never "*" — so
-# the grant does not silently widen with new API verbs.
+# druid-kubernetes-extensions' node discovery, which every Druid process runs,
+# task pods included (DefaultK8sApiClient). A process announces itself with a
+# JSON patch of labels and annotations onto its own pod, and finds the others by
+# listing and watching pods by label. RBAC cannot narrow the patch to the
+# caller's own pod.
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "patch", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "druid.name" . }}-druid-leader-election
+  labels:
+    {{- include "common.labels" . | indent 4 }}
+  annotations:
+    {{- include "common.annotations" . | indent 4 }}
+# The coordinator's and the overlord's leader election: a ConfigMap lock that
+# the extension reads, creates and replaces (ConfigMapLock, built by
+# DefaultK8sLeaderElectorFactory).
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "druid.name" . }}-druid-task-runner
+  labels:
+    {{- include "common.labels" . | indent 4 }}
+  annotations:
+    {{- include "common.annotations" . | indent 4 }}
+# druid-kubernetes-overlord-extensions (KubernetesPeonClient, and the informers
+# of DruidKubernetesCachingClient). The overlord runs each ingestion task as a
+# Job and waits on it and its pod. It streams the pod's log, lists the Job's
+# events when it fails, and deletes the Job when the task ends. The Job
+# controller creates and removes the pods, so the overlord only reads them.
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+    verbs: ["create", "delete", "get", "list", "watch"]
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "configmaps", "secrets"]
-    verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]

@@ -285,14 +285,23 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
-  `druid-<name>` namespace, and the tenant chart's Role is namespace-scoped with
+  `druid-<name>` namespace, and the tenant chart's Roles are namespace-scoped with
   **enumerated verbs, never `"*"`** so a new API verb does not silently widen the
-  grant (role.yaml:14-20). Kyverno admission (boundaries 3-4) applies fleet-wide
-  across tenant namespaces.
+  grant (role.yaml:1-11). Each Role carries one need: discovery, leader election,
+  or the overlord's task runner. Each is bound only to the ServiceAccounts whose
+  pods have that need (rolebinding.yaml:1-12). None grants Secrets, so a
+  compromised broker or router cannot read the tenant's Secrets through the API.
+  Kyverno admission (boundaries 3-4) applies fleet-wide across tenant namespaces.
 - **Residual** — namespace + RBAC scoping is soft isolation on shared nodes; it is
   **not** a NetworkPolicy or node-level boundary. Per-tenant IAM isolation
   (Pod Identity, one role per tenant) is minted by **landing-zone**, not this repo —
-  a cross-repo dependency a fork must keep intact.
+  a cross-repo dependency a fork must keep intact. Within a tenant, RBAC cannot
+  narrow the discovery Role's pod patch to the caller's own pod. Two accounts also
+  carry more than one process. The coordinator shares druid-broker with the broker
+  and the router, and every task pod shares druid-overlord with the overlord, so
+  those pods hold leader election and the task runner as well. Separating them
+  takes new ServiceAccounts that landing-zone associates with the query and
+  ingestion roles.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
