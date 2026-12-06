@@ -231,7 +231,13 @@ REFUSED = st.one_of(
     st.builds(
         lambda first, middle, last: first + middle + last,
         st.sampled_from(ALNUM),
-        st.text(alphabet=LABEL_CHARS, min_size=API_MAX - 1, max_size=API_MAX + 16),
+        # One argument per line. Written on one line, these bounds read to
+        # gitleaks' generic-api-key rule as a key followed by its value.
+        st.text(
+            alphabet=LABEL_CHARS,
+            min_size=API_MAX - 1,
+            max_size=API_MAX + 16,
+        ),
         st.sampled_from(ALNUM),
     ),
     st.builds(
