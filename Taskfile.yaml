@@ -90,7 +90,7 @@ tasks:
         echo "All {{.ENVIRONMENT}} overlays built successfully."
 
   validate:dashboards:
-    desc: "Dashboard gate — grafana.com ids must exist and be AMG-saveable"
+    desc: "Dashboard gate — grafana.com dashboards must exist at their pinned revision and be AMG-saveable"
     cmds:
       - ./scripts/validate-dashboards.py
 

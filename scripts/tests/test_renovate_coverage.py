@@ -1175,7 +1175,9 @@ class TheNonChartPinFamilies(unittest.TestCase):
         'CATALOG_REF="0123456789abcdef0123456789abcdef01234567"\n'
     )
 
-    def workspace(self, cfg, ci=None, crds=None, gomod=None, no_pins=True):
+    DASHBOARD = "kind: GrafanaDashboard\nspec:\n  grafanaCom:\n    id: 1860\n    revision: 46\n"
+
+    def workspace(self, cfg, ci=None, crds=None, gomod=None, no_pins=True, dashboard=None):
         root = pathlib.Path(tempfile.mkdtemp())
         (root / "renovate.json").write_text(json.dumps(cfg))
         for rel, body in (
@@ -1187,6 +1189,7 @@ class TheNonChartPinFamilies(unittest.TestCase):
             ("applicationsets/gateway-api-crds.yaml", crds if crds is not None else self.CRDS),
             ("applicationsets/rendertest/go.mod", gomod if gomod is not None else self.GOMOD),
             ("scripts/kubeconform-scan.sh", self.SCAN),
+            ("dashboards/base/board.yaml", dashboard if dashboard is not None else self.DASHBOARD),
         ):
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1221,7 +1224,55 @@ class TheNonChartPinFamilies(unittest.TestCase):
         """The workspace carries one pin per family, so each family adds one."""
         seen, failures = self.verdict(self.workspace(self.config()))
         self.assertEqual(failures, [])
-        self.assertEqual(seen, len(cov.OTHER_FAMILIES))
+        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 1)
+
+    def test_a_dashboard_revision_needs_the_grafana_dashboards_manager(self):
+        cfg = self.config()
+        cfg["customManagers"] = [
+            m for m in cfg["customManagers"] if "grafana-dashboards" not in json.dumps(m)
+        ]
+        _, failures = self.verdict(self.workspace(cfg))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            "dashboards/base/board.yaml: grafana.com dashboard revision pin 1860 46 is "
+            "matched by no customManager",
+            failures[0],
+        )
+
+    def test_a_block_the_manager_cannot_read_is_reported(self):
+        """A revision written before its id is a pin the manager's matchString
+        reads nothing from, so it is counted rather than skipped."""
+        board = self.DASHBOARD + "---\nspec:\n  grafanaCom:\n    revision: 3\n    id: 20842\n"
+        _, failures = self.verdict(self.workspace(self.config(), dashboard=board))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            "2 grafanaCom block(s), 1 of them naming an id and then a revision", failures[0]
+        )
+
+    def test_a_dashboard_the_manager_does_not_open_is_reported(self):
+        cfg = self.config()
+        for m in cfg["customManagers"]:
+            if m.get("datasourceTemplate") == "custom.grafana-dashboards":
+                m["managerFilePatterns"] = ["/^dashboards/base/platform/.+\\.ya?ml$/"]
+        _, failures = self.verdict(self.workspace(cfg))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("none of the managerFilePatterns it runs with reaches that file", failures[0])
+
+    def test_a_tree_pinning_no_dashboard_is_vacuous_not_clean(self):
+        _, failures = self.verdict(
+            self.workspace(self.config(), dashboard="kind: GrafanaDashboard\n")
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            "dashboards/ holds no GrafanaDashboard that pins a grafana.com board", failures[0]
+        )
+
+    def test_every_shipped_dashboard_revision_is_watched(self):
+        families = cov.dashboard_families()
+        self.assertGreaterEqual(len(families), 10)
+        seen, failures = self.verdict(ROOT)
+        self.assertEqual(failures, [])
+        self.assertGreaterEqual(seen, len(families))
 
     def test_a_family_whose_file_is_gone_is_reported(self):
         root = self.workspace(self.config())

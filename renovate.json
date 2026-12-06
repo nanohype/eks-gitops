@@ -29,6 +29,19 @@
       "/^requirements\\.txt$/"
     ]
   },
+  "customDatasources": {
+    "grafana-dashboards": {
+      "description": [
+        "grafana.com's revisions of one community dashboard. A GrafanaDashboard CR pins spec.grafanaCom.id and spec.grafanaCom.revision, and the API lists every revision that dashboard has published, with the time it was published.",
+        "The transform hands Renovate each revision as a release, so minimumReleaseAge applies to a new revision as it does to a chart. scripts/validate-dashboards.py then checks the revision a pull request proposes: that it downloads, that Amazon Managed Grafana can save it, and that the id still names the dashboard its title annotation records."
+      ],
+      "defaultRegistryUrlTemplate": "https://grafana.com/api/dashboards/{{packageName}}/revisions",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": [items.{\"version\": $string(revision), \"releaseTimestamp\": createdAt}]}"
+      ]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -109,6 +122,20 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "apache/druid"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "The revision each GrafanaDashboard CR under dashboards/ pins on grafana.com: spec.grafanaCom.id is the package, spec.grafanaCom.revision its version. The match reads id and then revision, the layout every dashboard here is written in, and check-renovate-coverage.py fails a grafanaCom block written in any other layout, since this pattern would read nothing from it.",
+        "A revision is a single integer, so every move is a major under the regex versioning below. The packageRule for this datasource groups them into one pull request."
+      ],
+      "managerFilePatterns": ["/^dashboards/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "grafanaCom:\\s*\\n\\s+id:\\s*(?<packageName>\\d+)\\s*\\n\\s+revision:\\s*(?<currentValue>\\d+)"
+      ],
+      "datasourceTemplate": "custom.grafana-dashboards",
+      "depNameTemplate": "grafana.com/dashboards/{{{packageName}}}",
+      "versioningTemplate": "regex:^(?<major>\\d+)$"
     }
   ],
   "packageRules": [
@@ -326,6 +353,14 @@
         "major"
       ],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": [
+        "Every grafana.com dashboard revision moves in one pull request. Each move is a major under the regex versioning, and the org preset gives each major a pull request of its own, which would be one per dashboard per revision.",
+        "Reviewing one means reading what changed on the board. CI's dashboard gate has already checked that the new revision downloads, saves in Amazon Managed Grafana, and is still the dashboard its title annotation records."
+      ],
+      "matchDatasources": ["custom.grafana-dashboards"],
+      "groupName": "grafana.com dashboards"
     }
   ]
 }
