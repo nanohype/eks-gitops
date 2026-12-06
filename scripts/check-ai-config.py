@@ -39,9 +39,18 @@ WHAT IT ASSERTS
     * Every Platform carries a budget reference, and its BudgetPolicy sets
       killSwitchEnabled. A spend ceiling nothing enforces is a dashboard.
 
-The corpus is asserted, not assumed: finding no Platform CRs fails rather than
-passing, because a glob that stops matching reports exactly what a clean tree
-reports.
+WHAT IT READS
+
+  Each overlay under addons/ai-platform/*/overlays/, rendered by kustomize, is
+  checked on its own, because the render is what the API server receives. A
+  patch is invisible in the files it patches: an overlay that drops a model
+  from the Platform's allowlist leaves base/platform.yaml unchanged, and only
+  that environment's routes are denied. So every reference above resolves
+  inside one overlay's render, and every finding names its overlay.
+
+The corpus is asserted, not assumed: finding no overlay, or no Platform CR in
+any overlay's render, fails rather than passing, because a glob that stops
+matching reports exactly what a clean tree reports.
 """
 
 from __future__ import annotations
@@ -51,6 +60,7 @@ import pathlib
 import sys
 
 import gatelib
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -130,14 +140,42 @@ GEO_PREFIX = "us."
 
 AI_KINDS = {"Platform", "Tenant", "BudgetPolicy", "ModelGateway", "AgentFleet"}
 
+# The bound on one overlay's kustomize build. A build that runs it out produced
+# nothing to read, so the gate cannot run (gatelib.run).
+RENDER_TIMEOUT = 120
 
-def load(paths) -> list[tuple[pathlib.Path, dict]]:
-    docs = []
-    for p in paths:
-        for d in gatelib.read_yaml_all(p):
-            if isinstance(d, dict) and d.get("kind") in AI_KINDS:
-                docs.append((p, d))
-    return docs
+
+def overlays(root: pathlib.Path) -> list[pathlib.Path]:
+    """Every kustomize overlay an ai-platform addon is deployed from.
+
+    Derived from the tree rather than listed, so an addon or an environment
+    added under addons/ai-platform/ is checked without this file changing.
+    """
+    return sorted(
+        k.parent for k in (root / "addons/ai-platform").glob("*/overlays/*/kustomization.yaml")
+    )
+
+
+def render(overlay: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """The AI control-plane CRs one overlay renders, as the API server receives them."""
+    where = overlay.relative_to(root)
+    proc = gatelib.run(
+        ["kustomize", "build", str(overlay)],
+        timeout=RENDER_TIMEOUT,
+        what=f"kustomize build {where}",
+    )
+    if proc.returncode != 0:
+        print(
+            f"Cannot run: kustomize build {where} failed, so the CRs that overlay "
+            f"delivers could not be read."
+        )
+        print(proc.stderr.strip()[:500])
+        sys.exit(gatelib.CANNOT_RUN)
+    return [
+        doc
+        for doc in yaml.safe_load_all(proc.stdout)
+        if isinstance(doc, dict) and doc.get("kind") in AI_KINDS
+    ]
 
 
 def model_ids(doc: dict):
@@ -150,40 +188,24 @@ def model_ids(doc: dict):
             yield f"routes[{route.get('name', '?')}].modelId", route["modelId"]
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--root", default=str(ROOT))
-    args = ap.parse_args()
-    root = pathlib.Path(args.root).resolve()
+def check(overlay: pathlib.Path, docs: list[dict]) -> tuple[int, list[str]]:
+    """(assertions made, problems found) for the CRs one overlay renders.
 
-    base = root / "addons/ai-platform"
-    paths = sorted(p for p in base.rglob("*.yaml")) if base.is_dir() else []
-    docs = load(paths)
-
-    platforms = {d["metadata"]["name"]: (p, d) for p, d in docs if d["kind"] == "Platform"}
-    tenants = {d["metadata"]["name"] for _, d in docs if d["kind"] == "Tenant"}
-    budgets = {d["metadata"]["name"]: d for _, d in docs if d["kind"] == "BudgetPolicy"}
-    gateways = [(p, d) for p, d in docs if d["kind"] == "ModelGateway"]
-
-    if not platforms:
-        print(
-            "FAIL  found no Platform CRs under addons/ai-platform/ — the AI control "
-            "plane is either gone or this gate stopped matching it, and both report "
-            "the same clean result."
-        )
-        return 2
-
-    failures, drift_note = check_policy_drift()
+    Every reference is resolved inside the same render, so a Platform another
+    overlay defines, or one this overlay's patches renamed, satisfies nothing.
+    """
+    platforms = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Platform"}
+    tenants = {d["metadata"]["name"] for d in docs if d["kind"] == "Tenant"}
+    budgets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "BudgetPolicy"}
+    gateways = [d for d in docs if d["kind"] == "ModelGateway"]
+    failures: list[str] = []
     checked = 0
 
-    def rel(p):
-        return p.relative_to(root)
-
     # ── model ids ────────────────────────────────────────────────────────────
-    for path, doc in docs:
+    for doc in docs:
         for where, mid in model_ids(doc):
             checked += 1
-            loc = f"{rel(path)} {doc['kind']}/{doc['metadata']['name']} {where}"
+            loc = f"{overlay} {doc['kind']}/{doc['metadata']['name']} {where}"
             if "." not in mid.split(".", 1)[0] and not mid.startswith(
                 ("us.", "eu.", "apac.", "global.")
             ):
@@ -207,55 +229,54 @@ def main() -> int:
                 )
 
     # ── internal references ──────────────────────────────────────────────────
-    for path, doc in gateways:
+    for doc in gateways:
         name = doc["metadata"]["name"]
         spec = doc.get("spec") or {}
         ref = (spec.get("platformRef") or {}).get("name")
         checked += 1
         if ref not in platforms:
             failures.append(
-                f"{rel(path)} ModelGateway/{name}: platformRef names {ref!r}, which no "
+                f"{overlay} ModelGateway/{name}: platformRef names {ref!r}, which no "
                 f"Platform in this overlay defines."
             )
             continue
         allowed = set(
-            ((platforms[ref][1].get("spec") or {}).get("identity") or {}).get("allowedModels") or []
+            ((platforms[ref].get("spec") or {}).get("identity") or {}).get("allowedModels") or []
         )
         for route in spec.get("routes") or []:
             checked += 1
             mid = route.get("modelId")
             if allowed and mid not in allowed:
                 failures.append(
-                    f"{rel(path)} ModelGateway/{name} route {route.get('name')!r}: "
+                    f"{overlay} ModelGateway/{name} route {route.get('name')!r}: "
                     f"modelId {mid!r} is absent from Platform/{ref}'s allowedModels, so "
                     f"the route resolves and every invocation is denied by IAM."
                 )
 
-    for name, (path, doc) in sorted(platforms.items()):
+    for name, doc in sorted(platforms.items()):
         spec = doc.get("spec") or {}
         checked += 1
         tenant = spec.get("tenant")
         if tenant not in tenants:
             failures.append(
-                f"{rel(path)} Platform/{name}: tenant {tenant!r} names no Tenant CR in "
-                f"this overlay."
+                f"{overlay} Platform/{name}: tenant {tenant!r} names no Tenant CR in this overlay."
             )
         budget = (spec.get("budget") or {}).get("name")
         checked += 1
         if not budget:
             failures.append(
-                f"{rel(path)} Platform/{name}: carries no budget reference, so nothing "
+                f"{overlay} Platform/{name}: carries no budget reference, so nothing "
                 f"bounds its spend."
             )
         elif budget not in budgets:
             failures.append(
-                f"{rel(path)} Platform/{name}: budget {budget!r} names no BudgetPolicy, "
+                f"{overlay} Platform/{name}: budget {budget!r} names no BudgetPolicy, "
                 f"so the kill-switch has nothing to suspend and a budget that cannot "
                 f"fire is indistinguishable from one that has not."
             )
         elif not budgets[budget].get("spec", {}).get("killSwitchEnabled"):
             failures.append(
-                f"{rel(path)} BudgetPolicy/{budget}: killSwitchEnabled is not set. A "
+                f"{overlay} BudgetPolicy/{budget}: killSwitchEnabled is not set. A "
                 f"spend ceiling nothing enforces is a dashboard."
             )
 
@@ -264,14 +285,49 @@ def main() -> int:
         ref = (doc.get("spec") or {}).get("platformRef", {}).get("name")
         if ref not in platforms:
             failures.append(
-                f"BudgetPolicy/{name}: platformRef names {ref!r}, which no Platform "
-                f"defines — the policy applies to nothing."
+                f"{overlay} BudgetPolicy/{name}: platformRef names {ref!r}, which no "
+                f"Platform in this overlay defines — the policy applies to nothing."
             )
+
+    return checked, failures
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--root", default=str(ROOT))
+    args = ap.parse_args()
+    root = pathlib.Path(args.root).resolve()
+
+    found = overlays(root)
+    if not found:
+        print(
+            "FAIL  found no kustomize overlay under addons/ai-platform/*/overlays/ — "
+            "the AI control plane is either gone or this gate stopped matching it, "
+            "and both report the same clean result."
+        )
+        return 2
+    gatelib.require("kustomize")
+    renders = [(overlay.relative_to(root), render(overlay, root)) for overlay in found]
+    if not any(d["kind"] == "Platform" for _, docs in renders for d in docs):
+        print(
+            "FAIL  found no Platform CRs in any overlay under addons/ai-platform/ — "
+            "the AI control plane is either gone or this gate stopped matching it, "
+            "and both report the same clean result."
+        )
+        return 2
+
+    failures, drift_note = check_policy_drift()
+    checked = 0
+    for overlay, docs in renders:
+        made, problems = check(overlay, docs)
+        checked += made
+        failures.extend(problems)
+    crs = sum(len(docs) for _, docs in renders)
+    over = f"{crs} AI control-plane CR(s) in {len(renders)} overlay render(s)"
 
     if failures:
         print(
-            f"AI control-plane configuration has {len(failures)} problem(s) "
-            f"({checked} assertion(s) over {len(docs)} CR(s)):\n"
+            f"AI control-plane configuration has {len(failures)} problem(s) ({checked} assertion(s) over {over}):\n"
         )
         for f in failures:
             print(f"  {f}")
@@ -279,9 +335,9 @@ def main() -> int:
 
     print(f"  llm-policy snapshot: {drift_note}")
     print(
-        f"✓ {checked} assertion(s) over {len(docs)} AI control-plane CR(s): every model "
-        f"id is a {GEO_PREFIX}-prefixed inference profile at an llm-policy tier, every "
-        f"route is allowlisted, and every Platform has an enforcing budget"
+        f"✓ {checked} assertion(s) over {over}: every model id is a "
+        f"{GEO_PREFIX}-prefixed inference profile at an llm-policy tier, every route "
+        f"is allowlisted, and every Platform has an enforcing budget"
     )
     return 0
 

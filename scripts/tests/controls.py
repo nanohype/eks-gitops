@@ -134,6 +134,12 @@ MIN_CONTROLS_RUN = 14
 # beforehand regardless.
 MARKER = "zzcontrolzz"
 
+# The AI config gate reads each overlay's kustomize render, which carries no
+# file names, so its rejection names the overlay and the CR rather than the base
+# file the control edits. Its control plants the marker as a route's name, the
+# most specific thing that rejection prints.
+IDENTIFIES["check-ai-config.py"] = f"route '{MARKER}'"
+
 # Gates whose default invocation resolves a remote chart, registry or API. A
 # control for one of these would need the network, which the testing standard
 # forbids in the default run.
@@ -651,13 +657,17 @@ def m_named_things(root):
 
 
 def m_ai_config(root):
-    """A ModelGateway route naming a model the Platform allowlist omits."""
+    """A ModelGateway route naming a model the Platform allowlist omits.
+
+    The marker is the route's name rather than a comment: the gate reads the
+    kustomize render, and a comment does not survive rendering.
+    """
     return _sub(
         root,
         "addons/ai-platform/agent-platform/base/platform.yaml",
-        "      modelId: us.anthropic.claude-sonnet-5",
-        f"      modelId: us.anthropic.claude-opus-5  # {MARKER}",
-        marker=MARKER,
+        "    - name: reason\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-sonnet-5",
+        f"    - name: {MARKER}\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-opus-5",
+        marker=f"name: {MARKER}",
     )
 
 
