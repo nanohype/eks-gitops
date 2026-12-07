@@ -11,6 +11,8 @@ data:
     {{- .Files.Get "common/log4j2.xml" | toYaml | indent 4 }}
   "jvm.config":
     {{- include "druid.task.jvm" . | indent 4 }}
-  "runtime.properties":
-    {{- toYaml .Values.runtime | nindent 4 }}
-    {{- toYaml .Values.task.base.runtime | indent 4 }}
+  # One block holding both strings, each on lines of its own. A second toYaml
+  # block would put its "|-" header on the end of the first string's last line.
+  "runtime.properties": |
+    {{- .Values.runtime | nindent 4 }}
+    {{- .Values.task.base.runtime | nindent 4 }}

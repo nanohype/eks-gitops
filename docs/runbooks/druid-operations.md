@@ -59,6 +59,8 @@ Timing: startupProbe allows 60s initial delay + 60 failures × 10s ≈ **11 minu
 
 A pod stuck in `Running` but never `Ready` past those windows: check the JVM actually bound the TLS port (`kubectl logs` for keystore errors), then metadata connectivity (`DRUID_METADATA_STORAGE_*` env from the metadata ExternalSecret), then segment-load progress in the coordinator console.
 
+Every probe answered `400` with `Invalid SNI` means Jetty's strict SNI host check is on. The kubelet probes each pod at its IP, and the overlord reaches each peon at its IP. Jetty refuses a request whose Host the certificate does not name, and the chart's certificate cannot name a pod IP. The chart turns the check off (`druid.server.http.enforceStrictSNIHostChecking=false` in `catalog/druid/values.yaml`). `scripts/check-druid-runtime.py` fails a render that turns it back on before every HTTPS probe sends a Host the certificate names and no peon is reached at its IP.
+
 ## Scaling
 
 Per-component `replicas` and `resources` live in the values layering: `catalog/druid/values.yaml` (base) → `catalog/druid/tenants/<tenant>/values.yaml` → `values-{env}.yaml`. Change them there and let ArgoCD sync — `selfHeal: true` reverts manual `kubectl scale` within minutes.

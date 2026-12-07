@@ -76,7 +76,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_digest_rewrite_run test_workflows test_ai_config test_alert_coverage
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
-  test_hardcoded_org test_catalog test_properties test_pod_security)
+  test_hardcoded_org test_catalog test_properties test_pod_security
+  test_druid_runtime)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -870,6 +871,239 @@ p.write_text(m)
 PY
 rejects "pod security main: judge a fleet below the render floor" test_pod_security \
   test_a_fleet_below_the_floor_cannot_run
+res $F
+
+F=scripts/check-druid-runtime.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if line not in allowed:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime runtime lines: let a glued header through" test_druid_runtime \
+  test_a_header_glued_onto_a_line_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    for line in sorted(wanted - reached):\n',
+              '    for line in sorted(set[str]()):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime runtime lines: let a values line reach no file" test_druid_runtime \
+  test_a_values_line_that_reaches_no_file_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if key.endswith("runtime.properties") and isinstance(text, str)\n',
+              '        if key == "runtime.properties" and isinstance(text, str)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime runtime lines: read runtime.properties alone" test_druid_runtime \
+  test_both_names_druid_reads_a_properties_file_by_are_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if PEON_LOG_CONTAINER not in names:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime peon log: accept any container name" test_druid_runtime \
+  test_a_peon_container_under_any_other_name_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if isinstance(doc, dict) and doc.get("kind") == "PodTemplate":\n',
+              '            if isinstance(doc, dict) and doc.get("kind") == "Pod":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime peon log: read no PodTemplate" test_druid_runtime \
+  test_a_peon_container_named_main_passes \
+  test_a_peon_container_under_any_other_name_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif level.lower() not in COARSE_ENOUGH:\n',
+              '        elif level.lower() == "all":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime root level: let debug through" test_druid_runtime \
+  test_a_root_finer_than_info_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if level is None:\n',
+              '        if level is None and False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime root level: let a root with no level through" test_druid_runtime \
+  test_a_root_with_no_level_and_a_file_with_no_root_are_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('STRICT_SNI_DEFAULT = True\n',
+              'STRICT_SNI_DEFAULT = False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime strict sni: read the check as off by default" test_druid_runtime \
+  test_with_the_check_on_by_default_each_probe_at_the_pod_ip_and_the_peon_are_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if host is None:\n',
+              '            if host is None and False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime strict sni: let a probe at the pod IP through" test_druid_runtime \
+  test_with_the_check_on_by_default_each_probe_at_the_pod_ip_and_the_peon_are_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if pod.peon:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime strict sni: let a peon through" test_druid_runtime \
+  test_with_the_check_on_by_default_each_probe_at_the_pod_ip_and_the_peon_are_named \
+  test_with_the_check_on_a_probe_host_the_certificate_names_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if len(set(readings.values())) > 1:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime strict sni: let a value set both ways through" test_druid_runtime \
+  test_a_pod_whose_configmaps_set_it_both_ways_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if doc.get("kind") != "Certificate" or group != "cert-manager.io" or spec.get("isCA"):\n',
+              '        if doc.get("kind") != "Certificate" or group != "cert-manager.io":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime certificates: count a CA's names" test_druid_runtime \
+  test_only_server_certificates_from_cert_manager_count
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if dot and domain in wilds:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime certificates: cover no name under a wildcard" test_druid_runtime \
+  test_a_host_is_covered_as_jetty_matches_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        return ipaddress.ip_address(host) in addresses\n',
+              '        return False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime certificates: cover no IP address" test_druid_runtime \
+  test_a_host_is_covered_as_jetty_matches_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if version != DRUID_READ_AT:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime chart: accept a Druid version nobody read" test_druid_runtime \
+  test_a_druid_version_nobody_read_the_source_at_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not count:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime chart: accept a check that read nothing" test_druid_runtime \
+  test_a_chart_rendering_none_of_what_a_check_reads_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not charts:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime main: pass a catalog with no Druid" test_druid_runtime \
+  test_a_catalog_with_no_druid_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if isinstance(value, dict) and isinstance(out.get(key), dict):\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime values: replace a map instead of merging it" test_druid_runtime \
+  test_maps_merge_key_by_key_and_scalars_are_replaced \
+  test_the_tenant_inputs_land_over_the_chart_values
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                if name in NUMERIC_PROPERTIES and not WHOLE_NUMBER.match(value):\n',
+              '                if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime numbers: let a period through" test_druid_runtime \
+  test_a_period_where_druid_binds_a_number_is_named
 res $F
 
 F=scripts/registry.py

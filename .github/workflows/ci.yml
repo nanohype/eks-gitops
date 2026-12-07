@@ -438,6 +438,33 @@ jobs:
       - name: Every pod names a ServiceAccount its chart creates
         run: ./scripts/check-serviceaccount-bindings.py
 
+  druid-runtime:
+    name: Druid runs what its chart renders
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: ${{ env.HELM_VERSION }} # zizmor: ignore[unpinned-tools]
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install Python dependencies
+        run: pip install --require-hashes -r requirements.txt
+      # The catalog's Druid chart rendered, schema-checked and scanned clean while
+      # Druid could not run it: a properties line ending in a YAML header, a peon
+      # container Druid reads no log from, debug logging at the root, Jetty's
+      # strict SNI check refusing every probe and peon call made at a pod IP, and a
+      # period where Druid binds a number, which stopped the overlord.
+      - name: The Druid chart renders what Druid needs to run
+        run: ./scripts/check-druid-runtime.py
+
   platform-crs:
     name: the catalog's own CRs are admissible
     runs-on: ubuntu-latest
@@ -1563,6 +1590,7 @@ jobs:
         policy-validity,
         gate-tests,
         serviceaccount-bindings,
+        druid-runtime,
         platform-crs,
         catalog-revision,
       ]
@@ -1599,6 +1627,7 @@ jobs:
               'Policy validity (kustomize + kyverno)': '${{ needs.policy-validity.result }}',
               'The gates themselves are tested': '${{ needs.gate-tests.result }}',
               'Pods name ServiceAccounts that exist': '${{ needs.serviceaccount-bindings.result }}',
+              'Druid runs what its chart renders': '${{ needs.druid-runtime.result }}',
               'Catalog CRs admissible against the operator chart': '${{ needs.platform-crs.result }}',
               'Catalog source reads its revision': '${{ needs.catalog-revision.result }}',
             };
@@ -1639,6 +1668,7 @@ jobs:
         lint,
         dashboards,
         serviceaccount-bindings,
+        druid-runtime,
         platform-crs,
         catalog-revision,
         kyverno,
