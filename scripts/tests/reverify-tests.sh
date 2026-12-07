@@ -873,6 +873,69 @@ rejects "pod security main: judge a fleet below the render floor" test_pod_secur
   test_a_fleet_below_the_floor_cannot_run
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(named, list) or not named:\n',
+              '    if not isinstance(named, list):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security kinds: judge by an answer naming no kind" test_pod_security \
+  test_an_answer_naming_no_kind_stops_the_gate
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not isinstance(kind, str) or not kind:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security kinds: keep an entry that names no kind" test_pod_security \
+  test_an_entry_naming_no_kind_stops_the_gate
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('admission.prepare_docs(r.text, r.namespace, landed, template_kinds)',
+              'admission.prepare_docs(r.text, r.namespace, landed)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security fleet: backfill only the kinds Kyverno matches" test_pod_security \
+  test_prepared_backfills_every_kind_the_plugin_reads \
+  test_a_pod_template_is_judged_in_the_namespace_it_lands_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if d.get("kind") not in template_kinds:\n',
+              '        if d.get("kind") not in admission.WORKLOAD_KINDS:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security subjects: judge only the kinds Kyverno matches" test_pod_security \
+  test_a_pod_template_is_judged_in_the_namespace_it_lands_in
+res $F
+
+F=scripts/check-policy-admission.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if doc.get("kind") in kinds:\n',
+              '        if doc.get("kind") in WORKLOAD_KINDS:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy admission prepare: backfill WORKLOAD_KINDS whatever is asked" test_pod_security \
+  test_prepared_backfills_every_kind_the_plugin_reads
+res $F
+
 F=scripts/check-druid-runtime.py
 
 edit $F <<'PY'

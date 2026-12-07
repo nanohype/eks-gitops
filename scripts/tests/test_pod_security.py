@@ -35,6 +35,23 @@ gate = load("check-pod-security")
 
 V = "v1.36"
 
+# The kinds `podsecurity kinds` names: those the PodSecurity admission plugin
+# reads a pod template from.
+KINDS = frozenset(
+    {
+        "CronJob",
+        "DaemonSet",
+        "Deployment",
+        "Job",
+        "Pod",
+        "PodTemplate",
+        "ReplicaSet",
+        "ReplicationController",
+        "StatefulSet",
+    }
+)
+KINDS_ANSWER = {"kinds": [{"apiVersion": "v1", "kind": k} for k in sorted(KINDS)]}
+
 
 def quietly(fn, *args, **kwargs):
     """Run a gate function that narrates to stdout, returning its verdict."""
@@ -459,10 +476,24 @@ class TheFleet(unittest.TestCase):
             namespace="monitoring",
             text="kind: Deployment\nmetadata: {name: d}\n---\nkind: Namespace\nmetadata: {name: n}\n",
         )
-        docs, landed = gate.prepared([render])
+        docs, landed = gate.prepared([render], KINDS)
         self.assertEqual(landed, {"monitoring"})
         self.assertEqual([d.owner for d in docs], ["x@1", "x@1"])
         self.assertEqual(docs[0].obj["metadata"]["namespace"], "monitoring")
+
+    def test_prepared_backfills_every_kind_the_plugin_reads(self):
+        # PodTemplate carries a template the plugin reads, and no Kyverno
+        # policy matches it: the namespace it lands in is still covered.
+        render = mock.Mock(
+            what="x@1 (staging)",
+            owner="x@1",
+            namespace="monitoring",
+            text="kind: PodTemplate\napiVersion: v1\nmetadata: {name: t}\n",
+        )
+        docs, landed = gate.prepared([render], KINDS)
+        self.assertEqual(landed, {"monitoring"})
+        self.assertEqual(docs[0].obj["metadata"]["namespace"], "monitoring")
+        self.assertNotIn("PodTemplate", gate.admission.WORKLOAD_KINDS)
 
     def test_only_namespaces_become_manifests(self):
         docs = [
@@ -673,7 +704,7 @@ class KustomizeRoots(unittest.TestCase):
                 gate.admission, "KUSTOMIZE_WORKLOADS", [("dashboards/base", "g", False)]
             ),
         ):
-            return quietly(gate.kustomize_problems, [self.root / r for r in roots])
+            return quietly(gate.kustomize_problems, [self.root / r for r in roots], KINDS)
 
     def test_a_root_outside_the_renderer_that_renders_pods_is_named(self):
         (problems, docs), _ = self.build(
@@ -740,6 +771,26 @@ class TheGoProgram(unittest.TestCase):
             self.assertEqual(raised.exception.code, gate.gatelib.CANNOT_RUN, answer)
 
 
+class TheKinds(unittest.TestCase):
+    def test_the_kinds_are_the_ones_named(self):
+        self.assertEqual(gate.pod_kinds(KINDS_ANSWER), KINDS)
+
+    def test_an_answer_naming_no_kind_stops_the_gate(self):
+        answers: tuple[dict[str, object], ...] = ({}, {"kinds": []}, {"kinds": "Pod"})
+        for answer in answers:
+            with self.subTest(answer=answer):
+                with self.assertRaises(SystemExit) as raised:
+                    quietly(gate.pod_kinds, answer)
+                self.assertEqual(raised.exception.code, gate.gatelib.CANNOT_RUN)
+
+    def test_an_entry_naming_no_kind_stops_the_gate(self):
+        for entry in ({"apiVersion": "v1"}, {"kind": ""}, {"kind": 7}, "Pod"):
+            with self.subTest(entry=entry):
+                with self.assertRaises(SystemExit) as raised:
+                    quietly(gate.pod_kinds, {"kinds": [{"kind": "Pod"}, entry]})
+                self.assertEqual(raised.exception.code, gate.gatelib.CANNOT_RUN)
+
+
 class TheVerdicts(unittest.TestCase):
     def test_a_pin_newer_than_the_library(self):
         levels = {
@@ -767,7 +818,7 @@ class TheVerdicts(unittest.TestCase):
             doc(pod(kind="ConfigMap", api="v1")),
             doc({"apiVersion": "v1", "kind": "Pod"}),
         ]
-        out, names = gate.subjects(docs, levels)
+        out, names = gate.subjects(docs, levels, KINDS)
         self.assertEqual([s["id"] for s in out], ["0", "1"])
         self.assertEqual(out[0]["level"], "baseline")
         self.assertEqual(out[0]["version"], V)
@@ -817,7 +868,7 @@ class TheWholeRun(unittest.TestCase):
 
         def call(binary, command, request):
             calls.append((command, request))
-            return render_answer if command == "render" else evaluate_answer
+            return {"kinds": KINDS_ANSWER, "render": render_answer}.get(command, evaluate_answer)
 
         with (
             mock.patch.object(gate.gatelib, "require"),
@@ -833,9 +884,13 @@ class TheWholeRun(unittest.TestCase):
             code, out = quietly(gate.main)
         return code, out, calls
 
-    def render(self, namespace="monitoring"):
+    @staticmethod
+    def request(calls, command):
+        return next(r for c, r in calls if c == command)
+
+    def render(self, namespace="monitoring", text=None):
         return mock.Mock(
-            what="x@1 (staging)", owner="x@1", namespace=namespace, text=self.DEPLOYMENT
+            what="x@1 (staging)", owner="x@1", namespace=namespace, text=text or self.DEPLOYMENT
         )
 
     def labelled(self, namespace="monitoring", lab=None):
@@ -866,7 +921,7 @@ class TheWholeRun(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("Pod Security gate PASSED over 1 namespaces and 2 pod templates.", out)
         self.assertIn("monitoring               enforces baseline:v1.36", out)
-        subjects = calls[1][1]["subjects"]
+        subjects = self.request(calls, "evaluate")["subjects"]
         self.assertEqual(subjects[0]["object"]["metadata"]["namespace"], "monitoring")
         runtime = subjects[1]
         self.assertEqual(
@@ -888,10 +943,40 @@ class TheWholeRun(unittest.TestCase):
             },
             floating=floating,
         )
-        self.assertEqual(calls[1][1]["subjects"][1]["version"], gate.LATEST)
+        self.assertEqual(self.request(calls, "evaluate")["subjects"][1]["version"], gate.LATEST)
         # eval-runner is not shipped as a manifest here, so the stale-entry check
         # passes only because an Application labels it.
         self.assertEqual(code, 0, out)
+
+    def test_the_program_names_the_kinds_before_anything_is_judged(self):
+        code, out, calls = self.run_main(
+            [self.render()],
+            self.labelled(),
+            {
+                "library": "v0.37.3",
+                "results": [{"id": "0", "allowed": True}, {"id": "1", "allowed": True}],
+            },
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c for c, _ in calls], ["kinds", "render", "evaluate"])
+        self.assertIn(", ".join(sorted(KINDS)), out)
+
+    def test_a_pod_template_is_judged_in_the_namespace_it_lands_in(self):
+        template = self.render(
+            text="kind: PodTemplate\napiVersion: v1\nmetadata: {name: t}\ntemplate: {}\n"
+        )
+        code, out, calls = self.run_main(
+            [self.render(), template],
+            self.labelled(),
+            {
+                "library": "v0.37.3",
+                "results": [{"id": str(i), "allowed": True} for i in range(3)],
+            },
+        )
+        self.assertEqual(code, 0, out)
+        subjects = self.request(calls, "evaluate")["subjects"]
+        self.assertEqual(subjects[1]["object"]["kind"], "PodTemplate")
+        self.assertEqual(subjects[1]["object"]["metadata"]["namespace"], "monitoring")
 
     def test_a_refused_pod_fails_the_gate(self):
         code, out, _ = self.run_main(
@@ -925,7 +1010,7 @@ class TheWholeRun(unittest.TestCase):
             {"library": "v0.36.7", "results": [{"id": "0", "allowed": True}]},
         )
         self.assertEqual(code, 1, "monitoring lands a workload and nothing labels it")
-        self.assertEqual(calls[1][1]["subjects"][0]["version"], gate.LATEST)
+        self.assertEqual(self.request(calls, "evaluate")["subjects"][0]["version"], gate.LATEST)
 
 
 if __name__ == "__main__":

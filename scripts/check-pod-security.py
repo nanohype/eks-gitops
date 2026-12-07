@@ -36,11 +36,15 @@ WHAT IT CHECKS
            OWNER, below);
          * every source of one namespace's labels writes the same labels.
     2. COVERAGE. Every namespace the fleet lands a pod-bearing workload in
-       enforces a level, kube-system excepted.
+       enforces a level, kube-system excepted. A kind is pod-bearing when the
+       API server's PodSecurity admission plugin reads a pod template from it,
+       and the plugin's own extractor says which kinds those are
+       (scripts/podsecurity, `kinds`).
     3. ADMISSION. The fleet is rendered in every environment through the
        policy-admission gate's renderer, and every workload's pod template is
        evaluated at its namespace's enforce level and version
-       (scripts/podsecurity, `evaluate`). The checks are those of
+       (scripts/podsecurity, `evaluate`). The template is the one the plugin's
+       extractor reads, and the checks are those of
        k8s.io/pod-security-admission at the version scripts/podsecurity/go.mod
        pins: the API server's own, not a re-implementation.
     4. RUNTIME PODS. RUNTIME_PODS lists the pods controllers create at runtime,
@@ -80,7 +84,7 @@ import pathlib
 import re
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from typing import Any
 
 import gatelib
@@ -102,10 +106,6 @@ PROGRAM_DIR = REPO_ROOT / "scripts" / "podsecurity"
 # Pod Security applies in every environment: unlike the Kyverno tiers, nothing
 # makes development Audit-only, so every environment's render is judged.
 ENVIRONMENTS: list[str] = list(admission.render_addons.ENVIRONMENTS)
-
-# The kinds the API server's PodSecurity plugin reads a pod template from, as
-# far as this catalog renders them.
-POD_KINDS: set[str] = set(admission.WORKLOAD_KINDS)
 
 LABEL_PREFIX = "pod-security.kubernetes.io/"
 MODES = ("enforce", "warn", "audit")
@@ -466,14 +466,15 @@ def judge_labels(
 # ── 2-5. The fleet ─────────────────────────────────────────────────────────
 
 
-def prepared(renders: Iterable[Any]) -> tuple[list[Doc], set[str]]:
+def prepared(renders: Iterable[Any], template_kinds: Set[str]) -> tuple[list[Doc], set[str]]:
     """Every object the renders emit, with each pod-bearing workload's namespace
     backfilled as ArgoCD would; and the namespaces those workloads land in."""
     landed: set[str] = set()
     docs: list[Doc] = []
     for r in renders:
         docs += [
-            Doc(r.what, r.owner, d) for d in admission.prepare_docs(r.text, r.namespace, landed)
+            Doc(r.what, r.owner, d)
+            for d in admission.prepare_docs(r.text, r.namespace, landed, template_kinds)
         ]
     return docs, landed
 
@@ -585,7 +586,9 @@ def covered_roots() -> set[str]:
     return out
 
 
-def kustomize_problems(roots: Sequence[pathlib.Path]) -> tuple[list[str], list[Doc]]:
+def kustomize_problems(
+    roots: Sequence[pathlib.Path], template_kinds: Set[str]
+) -> tuple[list[str], list[Doc]]:
     """Builds every root; findings for one that renders a pod-bearing kind or a
     Namespace outside the shared renderer, and every object built, for the
     checks that read Gateways and Issuers."""
@@ -607,7 +610,7 @@ def kustomize_problems(roots: Sequence[pathlib.Path]) -> tuple[list[str], list[D
         if rel in covered:
             continue
         kinds = sorted(
-            {str(d.get("kind")) for d in built if d.get("kind") in POD_KINDS | {"Namespace"}}
+            {str(d.get("kind")) for d in built if d.get("kind") in template_kinds | {"Namespace"}}
         )
         if kinds:
             problems.append(
@@ -657,6 +660,24 @@ def call(binary: pathlib.Path, command: str, request: Mapping[str, Any]) -> dict
     return answer
 
 
+def pod_kinds(answer: Mapping[str, Any]) -> frozenset[str]:
+    """The kinds `podsecurity kinds` names: those the API server's PodSecurity
+    admission plugin reads a pod template from. An answer naming none would
+    judge no pod at all, so it stops the gate rather than passing it."""
+    named = answer.get("kinds")
+    if not isinstance(named, list) or not named:
+        print("Cannot run: podsecurity kinds named no kind, so no pod template would be judged")
+        sys.exit(gatelib.CANNOT_RUN)
+    kinds: set[str] = set()
+    for entry in named:
+        kind = entry.get("kind") if isinstance(entry, dict) else None
+        if not isinstance(kind, str) or not kind:
+            print(f"Cannot run: podsecurity kinds answered {entry!r}, which names no kind")
+            sys.exit(gatelib.CANNOT_RUN)
+        kinds.add(kind)
+    return frozenset(kinds)
+
+
 def library_problems(library: str, levels: Mapping[str, tuple[str, str]]) -> list[str]:
     """A pinned version newer than the checks that judged it."""
     lib = re.fullmatch(r"v0\.(\d+)\.\d+.*", library)
@@ -676,7 +697,7 @@ def library_problems(library: str, levels: Mapping[str, tuple[str, str]]) -> lis
 
 
 def subjects(
-    docs: Iterable[Doc], levels: Mapping[str, tuple[str, str]]
+    docs: Iterable[Doc], levels: Mapping[str, tuple[str, str]], template_kinds: Set[str]
 ) -> tuple[list[dict], list[str]]:
     """One `evaluate` subject per distinct pod-bearing workload in a labelled
     namespace, and its display name."""
@@ -685,7 +706,7 @@ def subjects(
     seen: set[str] = set()
     for doc in docs:
         what, d = doc.what, doc.obj
-        if d.get("kind") not in POD_KINDS:
+        if d.get("kind") not in template_kinds:
             continue
         meta = d.get("metadata") or {}
         ns = str(meta.get("namespace") or "")
@@ -741,13 +762,16 @@ def main() -> int:
             "about this one."
         )
         return gatelib.CANNOT_RUN
-    docs, landed = prepared(renders)
-    roots = kustomize_roots()
-    root_findings, root_docs = kustomize_problems(roots)
-    items, names, unreadable = render_requests()
 
     with tempfile.TemporaryDirectory() as tmp:
         binary = build_program(pathlib.Path(tmp))
+        template_kinds = pod_kinds(call(binary, "kinds", {}))
+        print("── The kinds the PodSecurity plugin reads a pod template from ──")
+        print(f"  {', '.join(sorted(template_kinds))}\n")
+        docs, landed = prepared(renders, template_kinds)
+        roots = kustomize_roots()
+        root_findings, root_docs = kustomize_problems(roots, template_kinds)
+        items, names, unreadable = render_requests()
         apps, unrendered = applications(call(binary, "render", {"items": items}), names)
 
         label_findings, levels = judge_labels(apps, namespace_manifests(docs))
@@ -756,7 +780,7 @@ def main() -> int:
         # catalog pins where the catalog does not label its namespace.
         pinned = min((v for _, v in levels.values() if v != LATEST), default=LATEST)
 
-        evaluate, evaluate_names = subjects(docs, levels)
+        evaluate, evaluate_names = subjects(docs, levels, template_kinds)
         for pod in shown:
             version = levels.get(pod.namespace, (pod.needs, pinned))[1]
             evaluate.append(

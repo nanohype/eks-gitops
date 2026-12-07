@@ -1,9 +1,11 @@
-// Command podsecurity answers the two questions about this catalog's Pod
-// Security Admission labels that only Go can answer the way the cluster does.
+// Command podsecurity answers the questions about this catalog's Pod Security
+// Admission labels that only Go can answer the way the cluster does.
 //
 //	podsecurity render     what namespace metadata each ApplicationSet element
 //	                       renders, as the ArgoCD ApplicationSet controller
 //	                       renders it (render.go)
+//	podsecurity kinds      which kinds the API server's PodSecurity admission
+//	                       plugin reads a pod template from (evaluate.go)
 //	podsecurity evaluate   whether a pod, or the pod template of a workload, is
 //	                       admitted at a Pod Security level and version, by the
 //	                       checks the API server's PodSecurity admission plugin
@@ -37,7 +39,7 @@ func main() {
 // response to stdout, and returns the exit status.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: podsecurity render|evaluate < request.json")
+		fmt.Fprintln(stderr, "usage: podsecurity render|kinds|evaluate < request.json")
 		return cannotRun
 	}
 	var (
@@ -50,13 +52,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err = decode(stdin, &req); err == nil {
 			response = renderAll(req)
 		}
+	case "kinds":
+		var req struct{}
+		if err = decode(stdin, &req); err == nil {
+			response = podKinds()
+		}
 	case "evaluate":
 		var req evaluateRequest
 		if err = decode(stdin, &req); err == nil {
 			response, err = evaluateAll(req)
 		}
 	default:
-		fmt.Fprintf(stderr, "podsecurity: unknown command %q, want render or evaluate\n", args[0])
+		fmt.Fprintf(stderr, "podsecurity: unknown command %q, want render, kinds or evaluate\n", args[0])
 		return cannotRun
 	}
 	if err != nil {
