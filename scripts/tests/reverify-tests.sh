@@ -77,7 +77,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
-  test_druid_runtime test_sync_waves)
+  test_druid_runtime test_sync_waves test_render_determinism)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -5079,6 +5079,122 @@ p.write_text(m)
 PY
 rejects "sync waves: pass a remote source nothing renders" test_sync_waves \
   test_remote_sources
+res $F
+
+# The render-determinism gate: what it renders, that it renders everything twice,
+# and that it holds each difference to the record in both directions.
+F=scripts/check-render-determinism.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        ok, message, again = r.render()\n", '        ok, message, again = True, "rendered", manifest\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: compare the first pass with itself" test_render_determinism \
+  test_every_source_renders_once_before_any_renders_again \
+  test_a_difference_is_recorded_by_source_environment_and_object
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if listed is None or key not in listed.objects:\n", "                if listed is None:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: pass an object the record does not list" test_render_determinism \
+  test_an_object_the_record_does_not_list
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if listed is None or key not in listed.objects:\n", "                if listed is not None and key not in listed.objects:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: pass a source the record does not name" test_render_determinism \
+  test_a_source_the_record_does_not_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        for key in sorted(known.objects - seen):\n", "        for key in sorted(known.objects - seen - known.objects):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: keep an entry its fix made stale" test_render_determinism \
+  test_a_listed_object_that_renders_the_same_every_time \
+  test_a_listed_source_that_is_fixed_entirely
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if source not in result.rendered:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: keep an entry for a source nothing renders" test_render_determinism \
+  test_a_listed_source_nothing_renders
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if result.failures:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: read renders that failed as the same" test_render_determinism \
+  test_renders_that_did_not_complete
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not result.renders:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: pass having compared nothing" test_render_determinism \
+  test_every_environment_had_nothing_to_render
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    out += [kustomize_source(path) for path in kustomize_paths()]\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: leave the in-tree kustomizations out" test_render_determinism \
+  test_units_overlays_and_catalog_charts_in_every_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            ["kustomize", "build", "--enable-helm", str(ROOT / path)],\n', '            ["kustomize", "build", str(ROOT / path)],\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: build without the charts a kustomization inflates" test_render_determinism \
+  test_an_overlay_builds_with_helm_enabled
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("""    return f"{doc.get('kind')}/{namespace}/{name}" if namespace else f"{doc.get('kind')}/{name}"\n""", """    return f"{doc.get('kind')}/{name}"\n""", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: key objects without their namespace" test_render_determinism \
+  test_a_namespaced_object
 res $F
 
 # scripts/check-workflow-id-masking.py and scripts/mask-aws-ids.py carry no

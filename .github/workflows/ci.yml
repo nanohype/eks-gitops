@@ -1076,6 +1076,13 @@ jobs:
       # needs the chart cache, helm and kustomize, which is this job.
       - name: Every CRD consumer the fleet renders is recorded
         run: ./scripts/check-sync-waves.py --rendered
+      # The repo-server renders again on every manifest-cache miss, and a chart
+      # that generates a seed or a certificate at render time generates a new
+      # one each time, which self-heal then applies with nothing in Git having
+      # changed. Every source is rendered twice here and compared object by
+      # object; what differs must be listed, with what removes it.
+      - name: Every render of the same tree is the same render
+        run: ./scripts/check-render-determinism.py
       # Tag immutability is a fact about the commit under test, so it blocks
       # here. What the image CONTAINS is a separate question with a separate
       # job — image-vulnerabilities — because it has to pull every image and is
