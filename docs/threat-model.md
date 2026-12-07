@@ -183,14 +183,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 ## 4. Admission / pod security  (`policies/kyverno/{best-practices,pod-security-standards}/`)
 
 - **Elevation of privilege** — a root or unconstrained pod. Mitigated by Kyverno
-  ValidatingPolicies, one check each: `runAsNonRoot: true` (require-non-root.yaml:101-109),
-  a CPU limit and a memory limit on every container (require-cpu-limit.yaml:104-115,
-  require-memory-limit.yaml:104-115), readiness and liveness probes on every
-  long-running controller (require-readiness-probe.yaml:136-147,
+  ValidatingPolicies, one check each: `runAsNonRoot: true` (require-non-root.yaml:102-110),
+  a CPU limit and a memory limit on every container (require-cpu-limit.yaml:105-116,
+  require-memory-limit.yaml:105-116), readiness and liveness probes on every
+  long-running controller (require-readiness-probe.yaml:137-148,
   require-liveness-probe.yaml), and the five-label org tier —
   `app.kubernetes.io/name`, `managed-by`, `component`,
   `platform.nanohype.dev/environment`, `platform.nanohype.dev/team`
-  (require-labels.yaml:109-125).
+  (require-labels.yaml:110-126).
   Base is `[Audit]`; each group's **production overlay patches every
   ValidatingPolicy to `validationActions: [Deny]`** — both
   `best-practices/overlays/production/kustomization.yaml:8-15` (require-labels and
