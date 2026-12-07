@@ -238,6 +238,11 @@ tasks:
       - ./scripts/check-sync-waves.py
       - ./scripts/check-sync-waves.py --rendered
 
+  validate:render-determinism:
+    desc: "Render-determinism gate — every source rendered twice per environment, and what differs held to its record"
+    cmds:
+      - ./scripts/check-render-determinism.py
+
   validate:label-values:
     desc: "Label-value gate — every k8s label value satisfies the API server's grammar"
     cmds:
@@ -295,8 +300,8 @@ tasks:
   validate:
     desc: >-
       Run every gate this repo can run offline — lint, build, helm-render, schema,
-      sync waves, label values, appset render, policy admission, pod security, the
-      Druid runtime, and the reference/derivation gates
+      sync waves, render determinism, label values, appset render, policy admission,
+      pod security, the Druid runtime, and the reference/derivation gates
     deps:
       - lint:yaml
       - lint:python
@@ -306,6 +311,7 @@ tasks:
       - validate:helm-render
       - validate:appset-schema
       - validate:sync-waves
+      - validate:render-determinism
       - validate:label-values
       - validate:appset-render
       - validate:policy-admission
