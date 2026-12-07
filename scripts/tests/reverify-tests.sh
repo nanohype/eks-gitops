@@ -5037,12 +5037,46 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('    if isinstance(patch, str) and "syncPolicy" in patch:\n', "    if False:\n", 1)
+m = s.replace('        replaced = sorted(written & {"syncOptions", "retry"})\n', "        replaced: list[str] = []\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "sync waves: read a policy a templatePatch rewrites" test_sync_waves \
-  test_a_template_patch_writing_the_sync_policy_cannot_be_judged
+  test_a_template_patch_writing_the_retry_cannot_be_judged \
+  test_a_template_patch_writing_both_protections
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if replaced:\n", "        if written:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: refuse a templatePatch that only sets prune" test_sync_waves \
+  test_a_template_patch_setting_only_prune_is_read_through
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if not field_ref:\n                return None\n", "            if not field_ref:\n                continue\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read past an action that can change the keys" test_sync_waves \
+  test_a_template_patch_whose_keys_depend_on_its_render
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return set(policy) if isinstance(policy, dict) else None\n", "    return set(policy) if isinstance(policy, dict) else set()\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: take a removed syncPolicy for an untouched one" test_sync_waves \
+  test_a_template_patch_that_removes_or_is_not_a_policy
 res $F
 
 edit $F <<'PY'
@@ -5462,6 +5496,20 @@ p.write_text(m)
 PY
 rejects "render determinism: build without the charts a kustomization inflates" test_render_determinism \
   test_an_overlay_builds_with_helm_enabled
+res $F
+
+# The ExternalSecret-keys gate reads an overlay as delivering its addon's base.
+F=scripts/check-externalsecret-keys.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return [path.split("/overlays/", 1)[0] for path in resolved]\n', "    return resolved\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "externalsecret-keys: miss the base an overlay builds" test_externalsecret_keys \
+  test_an_overlay_delivers_its_addon_whole
 res $F
 
 # scripts/check-workflow-id-masking.py and scripts/mask-aws-ids.py carry no

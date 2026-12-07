@@ -115,6 +115,14 @@ class DeliveredDirs(unittest.TestCase):
     def test_a_literal_path_is_its_own_directory(self):
         self.assertEqual(gate.delivered_dirs(appset("/addons/fixed/")), ["addons/fixed"])
 
+    def test_an_overlay_delivers_its_addon_whole(self):
+        # The overlay builds ../../base, so the ExternalSecret a base declares is
+        # delivered by the Application that renders the overlay.
+        per_env = '{{ .path }}/overlays/{{ index .metadata.labels "environment" }}'
+        doc = appset(per_env, elements=[{"path": "addons/a/seeds"}])
+        self.assertEqual(gate.delivered_dirs(doc), ["addons/a/seeds"])
+        self.assertEqual(gate.delivered_dirs(appset("addons/b/overlays/production")), ["addons/b"])
+
     def test_no_source_path_delivers_nothing(self):
         self.assertEqual(gate.delivered_dirs({"spec": {"template": {"spec": {"sources": []}}}}), [])
 
