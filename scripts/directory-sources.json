@@ -3,7 +3,7 @@
   "sources": {
     "argo-workflows-crds": {
       "repoURL": "https://github.com/argoproj/argo-workflows",
-      "targetRevision": "v4.1.6",
+      "targetRevision": "v4.1.7",
       "path": "manifests/base/crds/full",
       "recurse": false,
       "include": "argoproj.io_*.yaml",

@@ -172,8 +172,8 @@ CRD_PRECEDENCE: dict[str, dict[str, Any]] = {
         "version_lock": {
             "appset": "addons-argo-workflows.yaml",
             "chart": "argo-workflows",
-            "chart_version": "2.0.18",
-            "app_version": "v4.1.6",
+            "chart_version": "2.0.20",
+            "app_version": "v4.1.7",
         },
     },
     "gateway-api-crds.yaml": {
