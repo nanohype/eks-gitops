@@ -276,7 +276,8 @@
         "Cilium is the CNI and does not ride the batch. Two things are encoded here, and the org preset's ordering note is what makes it possible: a consumer's packageRules are appended after the preset's, and later rules win \u2014 so this ungroups a package the preset grouped.",
         "It moves alone. The preset extends group:allNonMajor, which folds cilium in with every other non-major chart; the last cilium minor arrived alongside five unrelated bumps. A CNI minor cannot be reviewed, staged or reverted independently once it is in a batch, and this is the one chart on which every pod's networking depends.",
         "It moves with landing-zone. components/aws/cluster-bootstrap installs Cilium on every bootstrapped cluster and then never touches it again (ignore_changes = all); this catalog owns it from the first sync on everything except the hub. Both pins decide what version a cluster ends up on, so moving this one alone makes a freshly bootstrapped cluster jump straight from the cluster-bootstrap pin to this one. Cilium's upgrade documentation forbids that: consecutive minors only, newest patch of the current minor first. A skew that is dormant at patch level becomes a rule-violating minor jump on every new install, with every gate in both repos green.",
-        "dependencyDashboardApproval rather than enabled:false. The update stays listed on the Dependency Dashboard with a checkbox, so it is visible and can be released the moment both pins are ready to move together. Turning the package off would make the update silently stop existing, which is the failure this rule is written to prevent."
+        "dependencyDashboardApproval rather than enabled:false. The update stays listed on the Dependency Dashboard with a checkbox, so it is visible and can be released the moment both pins are ready to move together. Turning the package off would make the update silently stop existing, which is the failure this rule is written to prevent.",
+        "A patch arrives on its own (separateMinorPatch). Cilium's upgrade order, newest patch of the current minor before the next minor, makes that patch a step of its own. Without this, Renovate offers only the newest version, so the patch a minor upgrade must start from can never be released alone."
       ],
       "matchDatasources": [
         "helm"
@@ -286,13 +287,14 @@
       ],
       "groupName": null,
       "dependencyDashboardApproval": true,
+      "separateMinorPatch": true,
       "labels": [
         "dependencies",
         "charts",
         "cni"
       ],
       "prBodyNotes": [
-        "**This PR moves only one of the two pins that decide a cluster's Cilium version.** `landing-zone/components/aws/cluster-bootstrap` carries the other and installs Cilium on every bootstrapped cluster. Merging this alone makes a freshly bootstrapped cluster cross a minor in one hop, which Cilium's upgrade documentation forbids \u2014 consecutive minors only, newest patch of the current minor first.",
+        "**This PR moves only one of the two pins that decide a cluster's Cilium version.** `landing-zone/components/aws/cluster-bootstrap` carries the other and installs Cilium on every bootstrapped cluster. Merging this alone upgrades a freshly bootstrapped cluster from that pin to this one at its first sync, and across a minor that is a jump Cilium's upgrade documentation forbids \u2014 consecutive minors only, newest patch of the current minor first.",
         "Move both pins in one step, or hold this until the other is ready."
       ]
     },
