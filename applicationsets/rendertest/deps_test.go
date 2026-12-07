@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// TestNoArchivedYAMLModuleIsLinked keeps the harness on go.yaml.in/yaml/v3, the
-// YAML organization's maintained continuation of the archived gopkg.in/yaml.v3.
+// TestNoArchivedYAMLModuleIsLinked keeps the harness on go.yaml.in/yaml/v4, the
+// YAML organization's maintained line that continues the archived
+// gopkg.in/yaml.v3.
 //
 // Renovate cannot hold that move. Its gomod manager does not apply replacement
 // updates: renovate 44.239.1 logs "gomod manager does not support replacement
@@ -26,7 +27,7 @@ func TestNoArchivedYAMLModuleIsLinked(t *testing.T) {
 	}
 	for _, pkg := range pkgs {
 		if strings.HasPrefix(pkg, "gopkg.in/yaml.") {
-			t.Errorf("%s is linked; parse YAML with go.yaml.in/yaml/v3", pkg)
+			t.Errorf("%s is linked; parse YAML with go.yaml.in/yaml/v4", pkg)
 		}
 	}
 }
