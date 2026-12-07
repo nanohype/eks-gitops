@@ -102,9 +102,9 @@ func evaluateOne(evaluator policy.Evaluator, s subject) (bool, string, error) {
 
 // podSpecOf decodes an object and returns its pod metadata and spec, as
 // admission.DefaultPodSpecExtractor.ExtractPodSpec does (admission/admission.go
-// in k8s.io/pod-security-admission v0.36.7): the kinds it reads, and the
+// in k8s.io/pod-security-admission v0.37.3): the kinds it reads, and the
 // template each keeps. That extractor is not imported because its package
-// links client-go and the archived gopkg.in/yaml.v3 (see deps_test.go).
+// links client-go, which this module does not otherwise build.
 func podSpecOf(raw json.RawMessage) (*metav1.ObjectMeta, *corev1.PodSpec, error) {
 	var tm metav1.TypeMeta
 	if err := json.Unmarshal(raw, &tm); err != nil {

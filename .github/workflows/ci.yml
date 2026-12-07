@@ -64,7 +64,7 @@ env:
   # renovate: datasource=github-releases depName=kubernetes-sigs/kustomize
   KUSTOMIZE_VERSION: 5.8.3
   # renovate: datasource=npm depName=renovate
-  RENOVATE_VERSION: 44.264.1
+  RENOVATE_VERSION: 45.14.1
 
 jobs:
   placeholders:
@@ -276,7 +276,7 @@ jobs:
         name: Assume the ECR Public pull role
         id: ecr-public
         if: steps.ecr-public-role.outputs.configured == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ECR_PUBLIC_PULL_ROLE_ARN }} # zizmor: ignore[secrets-outside-env]
           aws-region: &ecr-public-region us-east-1
@@ -791,7 +791,7 @@ jobs:
       # repository changing; read from .node-version it is a pin like the others,
       # and the renovate-coverage gate below asserts a manager watches it.
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       # Installed rather than run through `npx --package`, because two steps
