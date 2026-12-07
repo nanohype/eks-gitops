@@ -10,8 +10,7 @@ import (
 // applicationsets/rendertest holds itself to: no package it compiles, its tests
 // included, comes from the archived gopkg.in/yaml path. Renovate's gomod
 // manager cannot apply a replacement update, so the build graph is read
-// instead. It is also why evaluate.go does not import
-// k8s.io/pod-security-admission/admission: that package links it.
+// instead.
 func TestNoArchivedYAMLModuleIsLinked(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", "-test", "./...").Output()
 	if err != nil {
