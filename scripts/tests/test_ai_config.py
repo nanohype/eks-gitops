@@ -1,12 +1,14 @@
 """Unit tests for the AI control-plane gate, scripts/check-ai-config.py.
 
-The gate reads the Platform, Tenant, BudgetPolicy and ModelGateway CRs under
-addons/ai-platform/ and holds them to llm-policy and to each other. Each edit it
-refuses breaks somewhere no other gate looks: a bare or wrongly-prefixed model id
-is refused by Bedrock at the first call, a route naming a model the allowlist
-omits is denied by IAM, and a dangling budget reference leaves the kill switch
-with nothing to suspend. These build an overlay holding one consistent set of
-CRs, break one reference at a time, and require the gate to name it.
+The gate renders each overlay under addons/ai-platform/*/overlays/ with
+kustomize, and holds the Platform, Tenant, BudgetPolicy and ModelGateway CRs in
+each render to llm-policy and to each other. Each edit it refuses breaks
+somewhere no other gate looks: a bare or wrongly-prefixed model id is refused by
+Bedrock at the first call, a route naming a model the allowlist omits is denied
+by IAM, and a dangling budget reference leaves the kill switch with nothing to
+suspend. These build a base holding one consistent set of CRs and an overlay
+over it, break one reference at a time, in the base or in an overlay's patch,
+and require the gate to name it.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import copy
 import io
 import json
 import pathlib
+import shutil
 import tempfile
 import unittest
 from collections.abc import Sequence
@@ -29,12 +32,23 @@ gate = load("check-ai-config")
 SONNET = "us.anthropic.claude-sonnet-5"
 HAIKU = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 
+# The gate renders each overlay, so the fixtures are rendered too rather than
+# read as files. The job running these installs kustomize; a checkout without it
+# skips rather than aborting the runner on the gate's exit-2 refusal.
+HAS_KUSTOMIZE = shutil.which("kustomize") is not None
+
 
 def control_plane() -> list[dict]:
     """A Tenant, its Platform, the Platform's BudgetPolicy and a ModelGateway over it."""
     return [
-        {"kind": "Tenant", "metadata": {"name": "platform-ops"}, "spec": {}},
         {
+            "apiVersion": "platform.nanohype.dev/v1alpha1",
+            "kind": "Tenant",
+            "metadata": {"name": "platform-ops"},
+            "spec": {},
+        },
+        {
+            "apiVersion": "platform.nanohype.dev/v1alpha1",
             "kind": "Platform",
             "metadata": {"name": "ops"},
             "spec": {
@@ -44,11 +58,13 @@ def control_plane() -> list[dict]:
             },
         },
         {
+            "apiVersion": "governance.nanohype.dev/v1alpha1",
             "kind": "BudgetPolicy",
             "metadata": {"name": "ops-budget"},
             "spec": {"platformRef": {"name": "ops"}, "killSwitchEnabled": True},
         },
         {
+            "apiVersion": "agents.nanohype.dev/v1alpha1",
             "kind": "ModelGateway",
             "metadata": {"name": "ops"},
             "spec": {
@@ -62,6 +78,7 @@ def control_plane() -> list[dict]:
     ]
 
 
+@unittest.skipUnless(HAS_KUSTOMIZE, "kustomize is not on PATH")
 class AnOverlay(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -74,12 +91,32 @@ class AnOverlay(unittest.TestCase):
         self.no_standard.start()
         self.addCleanup(self.no_standard.stop)
 
-    def write(
-        self, docs: Sequence[object], name: str = "agent-platform/base/platform.yaml"
-    ) -> None:
+    def put(self, name: str, text: str) -> None:
         path = self.root / "addons" / "ai-platform" / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(yaml.safe_dump_all(docs))
+        path.write_text(text)
+
+    def write(self, docs: Sequence[object]) -> None:
+        """The base holding `docs`, and a development overlay over it."""
+        self.put("agent-platform/base/platform.yaml", yaml.safe_dump_all(docs))
+        self.put(
+            "agent-platform/base/kustomization.yaml",
+            yaml.safe_dump({"resources": ["platform.yaml"]}),
+        )
+        self.overlay("development")
+
+    def overlay(self, env: str, *patches: dict) -> None:
+        """An overlay over the base, applying each patch to the CR it names."""
+        kustomization: dict = {"resources": ["../../base"]}
+        if patches:
+            kustomization["patches"] = [
+                {
+                    "patch": yaml.safe_dump(patch),
+                    "target": {"kind": patch["kind"], "name": patch["metadata"]["name"]},
+                }
+                for patch in patches
+            ]
+        self.put(f"agent-platform/overlays/{env}/kustomization.yaml", yaml.safe_dump(kustomization))
 
     def check(self, docs: Sequence[object] | None = None) -> tuple[int, str]:
         if docs is not None:
@@ -102,25 +139,95 @@ class AConsistentControlPlane(AnOverlay):
     def test_passes_and_says_what_it_checked(self):
         rc, said = self.check(control_plane())
         self.assertEqual(rc, 0, said)
-        self.assertIn("assertion(s) over 4 AI control-plane CR(s)", said)
+        self.assertIn("assertion(s) over 4 AI control-plane CR(s) in 1 overlay render(s)", said)
         self.assertIn("NOT COMPARED", said)
 
     def test_documents_of_other_kinds_are_not_read(self):
-        rc, said = self.check(
-            [*control_plane(), {"kind": "ConfigMap", "metadata": {"name": "x"}}, "a string"]
-        )
+        configmap = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "x"}}
+        rc, said = self.check([*control_plane(), configmap])
         self.assertEqual(rc, 0, said)
         self.assertIn("over 4 AI control-plane CR(s)", said)
+
+    def test_each_overlay_is_rendered_and_counted(self):
+        self.write(control_plane())
+        self.overlay("production")
+        rc, said = self.check()
+        self.assertEqual(rc, 0, said)
+        self.assertIn("over 8 AI control-plane CR(s) in 2 overlay render(s)", said)
 
     def test_no_platform_cannot_run(self):
         rc, said = self.check([d for d in control_plane() if d["kind"] != "Platform"])
         self.assertEqual(rc, 2, said)
-        self.assertIn("found no Platform CRs", said)
+        self.assertIn("found no Platform CRs in any overlay", said)
 
-    def test_no_ai_platform_directory_cannot_run(self):
+    def test_no_overlay_cannot_run(self):
         rc, said = self.check()
         self.assertEqual(rc, 2, said)
-        self.assertIn("found no Platform CRs", said)
+        self.assertIn("found no kustomize overlay under addons/ai-platform/*/overlays/", said)
+
+    def test_an_overlay_that_does_not_render_cannot_run(self):
+        self.write(control_plane())
+        self.put(
+            "agent-platform/overlays/staging/kustomization.yaml",
+            yaml.safe_dump({"resources": ["../../missing"]}),
+        )
+        # A render that fails ends the run with gatelib's CANNOT_RUN, as a timeout
+        # or a kustomize that cannot start does inside gatelib.run.
+        out = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch("sys.argv", ["check-ai-config.py", "--root", str(self.root)]),
+            self.assertRaises(SystemExit) as ended,
+        ):
+            gate.main()
+        self.assertEqual(ended.exception.code, 2)
+        self.assertIn(
+            "kustomize build addons/ai-platform/agent-platform/overlays/staging failed",
+            out.getvalue(),
+        )
+
+
+class AnOverlaysPatch(AnOverlay):
+    """A patch is invisible in the files it patches; the render is not."""
+
+    def test_an_allowlist_one_overlay_narrows_is_denied_there_alone(self):
+        self.write(control_plane())
+        self.overlay(
+            "production",
+            {
+                "apiVersion": "platform.nanohype.dev/v1alpha1",
+                "kind": "Platform",
+                "metadata": {"name": "ops"},
+                "spec": {"identity": {"allowedModels": [SONNET]}},
+            },
+        )
+        rc, said = self.check()
+        self.assertEqual(rc, 1, said)
+        self.assertIn(
+            "addons/ai-platform/agent-platform/overlays/production ModelGateway/ops route "
+            f"'cheap': modelId '{HAIKU}' is absent from Platform/ops's allowedModels",
+            said,
+        )
+        self.assertIn("has 1 problem(s)", said)
+
+    def test_a_budget_one_overlay_disarms_is_refused_there(self):
+        self.write(control_plane())
+        self.overlay(
+            "staging",
+            {
+                "apiVersion": "governance.nanohype.dev/v1alpha1",
+                "kind": "BudgetPolicy",
+                "metadata": {"name": "ops-budget"},
+                "spec": {"killSwitchEnabled": False},
+            },
+        )
+        rc, said = self.check()
+        self.assertEqual(rc, 1, said)
+        self.assertIn(
+            "addons/ai-platform/agent-platform/overlays/staging BudgetPolicy/ops-budget: "
+            "killSwitchEnabled is not set",
+            said,
+        )
 
 
 class AModelId(AnOverlay):
