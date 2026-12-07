@@ -59,9 +59,10 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import re
 import sys
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any
 
@@ -95,27 +96,34 @@ dms = _load("check_directory_manifest_size", "check-directory-manifest-size.py")
 
 @dataclass(frozen=True)
 class Known:
-    """Objects a source is known to render differently each time, and why."""
+    """Fields a source is known to render differently each time, and why."""
 
-    objects: frozenset[str]
+    # Each object, by key, mapped to the paths in it that change between renders.
+    # A path is written as the gate reports one; `[*]` stands for any list index.
+    paths: Mapping[str, tuple[str, ...]]
     why: str
     removed_by: str
 
 
 # Keyed on the path a source renders from: the addon directory for a Helm unit or
 # a Kustomize source, the chart directory for a catalog chart. Each object is
-# Kind/namespace/name as the render names it, or Kind/name when it names no
-# namespace.
+# apiVersion/Kind/namespace/name as the render names it, or apiVersion/Kind/name
+# when it names no namespace.
+CERT = (".data.ca.crt", ".data.tls.crt", ".data.tls.key")
+CA_BUNDLES = (".webhooks[*].clientConfig.caBundle",)
 NONDETERMINISTIC: dict[str, Known] = {
     "addons/ai-platform/envoy-ai-gateway": Known(
-        objects=frozenset(
-            {
-                "MutatingWebhookConfiguration/envoy-ai-gateway-gateway-pod-mutator.envoy-gateway-system",
-                "Secret/envoy-gateway-system/ai-gateway-controller-file-id-encryption",
-                "Secret/envoy-gateway-system/ai-gateway-controller-mcp-session-encryption",
-                "Secret/envoy-gateway-system/self-signed-cert-for-mutating-webhook",
-            }
-        ),
+        paths={
+            "admissionregistration.k8s.io/v1/MutatingWebhookConfiguration/"
+            "envoy-ai-gateway-gateway-pod-mutator.envoy-gateway-system": CA_BUNDLES,
+            "v1/Secret/envoy-gateway-system/ai-gateway-controller-file-id-encryption": (
+                ".data.seed",
+            ),
+            "v1/Secret/envoy-gateway-system/ai-gateway-controller-mcp-session-encryption": (
+                ".data.seed",
+            ),
+            "v1/Secret/envoy-gateway-system/self-signed-cert-for-mutating-webhook": CERT,
+        },
         why=(
             "ai-gateway-helm keeps both encryption seeds and the pod mutator's serving "
             "certificate by looking up the Secrets it generated before, which finds "
@@ -129,13 +137,13 @@ NONDETERMINISTIC: dict[str, Known] = {
         ),
     ),
     "addons/networking/aws-load-balancer-controller": Known(
-        objects=frozenset(
-            {
-                "MutatingWebhookConfiguration/aws-load-balancer-webhook",
-                "Secret/kube-system/aws-load-balancer-tls",
-                "ValidatingWebhookConfiguration/aws-load-balancer-webhook",
-            }
-        ),
+        paths={
+            "admissionregistration.k8s.io/v1/MutatingWebhookConfiguration/"
+            "aws-load-balancer-webhook": CA_BUNDLES,
+            "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration/"
+            "aws-load-balancer-webhook": CA_BUNDLES,
+            "v1/Secret/kube-system/aws-load-balancer-tls": CERT,
+        },
         why=(
             "aws-load-balancer-controller generates its webhook's CA and serving "
             "certificate with genCA and genSignedCert, and both webhook configurations "
@@ -144,13 +152,11 @@ NONDETERMINISTIC: dict[str, Known] = {
         removed_by="the certificate through cert-manager (enableCertManager)",
     ),
     "addons/networking/cilium": Known(
-        objects=frozenset(
-            {
-                "Secret/kube-system/cilium-ca",
-                "Secret/kube-system/hubble-relay-client-certs",
-                "Secret/kube-system/hubble-server-certs",
-            }
-        ),
+        paths={
+            "v1/Secret/kube-system/cilium-ca": (".data.ca.crt", ".data.ca.key"),
+            "v1/Secret/kube-system/hubble-relay-client-certs": CERT,
+            "v1/Secret/kube-system/hubble-server-certs": CERT,
+        },
         why=(
             "Cilium generates the Hubble CA and the server and relay certificates it "
             "signs with genCA and genSignedCert while hubble.tls.auto.method is helm"
@@ -241,21 +247,43 @@ def renderings() -> list[Rendering]:
     return out
 
 
+class DuplicateObject(ValueError):
+    """One render named the same object twice; the API server keeps one of them."""
+
+
 def object_key(doc: dict) -> str:
     md = doc.get("metadata") or {}
     name = md.get("name") or md.get("generateName") or "?"
     namespace = md.get("namespace")
-    return f"{doc.get('kind')}/{namespace}/{name}" if namespace else f"{doc.get('kind')}/{name}"
+    kind = f"{doc.get('apiVersion')}/{doc.get('kind')}"
+    return f"{kind}/{namespace}/{name}" if namespace else f"{kind}/{name}"
 
 
 def objects(manifest: str) -> dict[str, Any]:
-    """Every object in a rendered stream, by key."""
+    """Every object in a rendered stream, by key.
+
+    An object the API server would find by its name may appear once. One the
+    render leaves unnamed, a Job with only a generateName, has no identity until
+    the API server gives it one, so each is told apart by where it falls."""
     out: dict[str, Any] = {}
+    unnamed: dict[str, int] = {}
     # render-addons.py's loader, which reads a bare `=` the way the API server does.
     for doc in yaml.load_all(manifest, Loader=ra._ManifestLoader):
-        if isinstance(doc, dict) and doc.get("kind"):
-            out[object_key(doc)] = doc
+        if not (isinstance(doc, dict) and doc.get("kind")):
+            continue
+        key = object_key(doc)
+        if not (doc.get("metadata") or {}).get("name"):
+            unnamed[key] = unnamed.get(key, 0) + 1
+            key = f"{key}#{unnamed[key]}"
+        elif key in out:
+            raise DuplicateObject(key)
+        out[key] = doc
     return out
+
+
+def path_pattern(pattern: str) -> re.Pattern[str]:
+    """A recorded path as a regular expression: `[*]` matches any list index."""
+    return re.compile(re.escape(pattern).replace(r"\[\*\]", r"\[\d+\]") + "$")
 
 
 def leaves(node: Any, path: str = "") -> Iterator[tuple[str, Any]]:
@@ -277,9 +305,8 @@ def changed(first: Any, second: Any) -> list[str]:
     return sorted(p for p in set(a) | set(b) if a.get(p) != b.get(p))
 
 
-def differences(first: str, second: str) -> dict[str, list[str]]:
-    """Each object the two renders disagree on, and where."""
-    a, b = objects(first), objects(second)
+def differences(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each object two renders, read by objects(), disagree on, and where."""
     return {
         key: changed(a.get(key), b.get(key))
         for key in sorted(set(a) | set(b))
@@ -296,6 +323,9 @@ class Comparison:
     # source -> environment -> object -> the paths that differed
     differed: dict[str, dict[str, dict[str, list[str]]]]
     failures: list[str]
+    # source -> every object either pass rendered, in any environment
+    seen: dict[str, set[str]] = field(default_factory=dict)
+    duplicates: list[str] = field(default_factory=list)
 
 
 def compare(work: Sequence[Rendering]) -> Comparison:
@@ -320,28 +350,44 @@ def compare(work: Sequence[Rendering]) -> Comparison:
         result.rendered.add(r.source)
         result.renders += 1
         try:
-            diff = differences(manifest, again)
+            a, b = objects(manifest), objects(again)
         except yaml.YAMLError as exc:
             failures.append(f"{r.what} ({r.env}) rendered a stream that is not YAML: {exc}")
             continue
+        except DuplicateObject as exc:
+            result.duplicates.append(
+                f"{r.source} ({r.env}): one render names {exc} twice, and the API server "
+                f"keeps only one of them, so the render is not what lands"
+            )
+            continue
+        result.seen.setdefault(r.source, set()).update(a, b)
+        diff = differences(a, b)
         if diff:
             result.differed.setdefault(r.source, {})[r.env] = diff
     return result
 
 
 def problems(result: Comparison, record: dict[str, Known]) -> list[str]:
-    out = []
+    out = list(result.duplicates)
+    matched: dict[tuple[str, str], set[str]] = {}  # (source, object) -> patterns that matched
     for source, by_env in sorted(result.differed.items()):
         listed = record.get(source)
         for env, diff in sorted(by_env.items()):
             for key, paths in sorted(diff.items()):
-                if listed is None or key not in listed.objects:
+                patterns = listed.paths.get(key, ()) if listed is not None else ()
+                unexpected = []
+                for path in paths:
+                    hits = [pat for pat in patterns if path_pattern(pat).match(path)]
+                    matched.setdefault((source, key), set()).update(hits)
+                    if not hits:
+                        unexpected.append(path)
+                if unexpected:
                     out.append(
-                        f"{source} ({env}): {key} renders differently each time "
-                        f"({', '.join(paths[:4])}). ArgoCD renders on every cache miss, "
+                        f"{source} ({env}): {key} renders differently each time at "
+                        f"{', '.join(unexpected[:4])}. ArgoCD renders on every cache miss, "
                         f"so each render replaces it. Give the chart the value instead of "
                         f"letting it generate one (an existingSecret, cert-manager), or "
-                        f"list it in NONDETERMINISTIC with why it cannot be"
+                        f"list the path in NONDETERMINISTIC with why it cannot be"
                     )
     for source, known in sorted(record.items()):
         if source not in result.rendered:
@@ -349,12 +395,23 @@ def problems(result: Comparison, record: dict[str, Known]) -> list[str]:
                 f"NONDETERMINISTIC lists {source}, which nothing here renders: remove the entry"
             )
             continue
-        seen = {key for diff in result.differed.get(source, {}).values() for key in diff}
-        for key in sorted(known.objects - seen):
-            out.append(
-                f"NONDETERMINISTIC lists {key} under {source}, and it renders identically "
-                f"every time: remove it from the entry, which goes when its last object does"
-            )
+        for key, patterns in sorted(known.paths.items()):
+            if key not in result.seen.get(source, set()):
+                out.append(
+                    f"NONDETERMINISTIC lists {key} under {source}, which no longer renders: "
+                    f"remove it from the entry, which goes when its last object does"
+                )
+            elif (source, key) not in matched:
+                out.append(
+                    f"NONDETERMINISTIC lists {key} under {source}, and it renders identically "
+                    f"every time: remove it from the entry, which goes when its last object does"
+                )
+            else:
+                for pattern in sorted(set(patterns) - matched[(source, key)]):
+                    out.append(
+                        f"NONDETERMINISTIC lists {pattern} for {key} under {source}, and no "
+                        f"render changes it: remove the path"
+                    )
     return out
 
 
@@ -364,8 +421,8 @@ def report(result: Comparison, record: dict[str, Known]) -> None:
         if not envs:
             continue
         print(f"  known   {source} ({', '.join(envs)})")
-        for key in sorted(known.objects):
-            print(f"            {key}")
+        for key, paths in sorted(known.paths.items()):
+            print(f"            {key}: {', '.join(paths)}")
         print(f"            why: {known.why}")
         print(f"            removed by: {known.removed_by}")
 
@@ -402,8 +459,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print(
         f"\n{result.renders} renders of {len(result.rendered)} sources each came out the same "
-        f"twice, but for the {sum(len(k.objects) for k in NONDETERMINISTIC.values())} objects "
-        f"NONDETERMINISTIC lists."
+        f"twice, but at the paths NONDETERMINISTIC lists in "
+        f"{sum(len(k.paths) for k in NONDETERMINISTIC.values())} objects."
     )
     return 0
 
