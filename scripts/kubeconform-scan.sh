@@ -41,9 +41,9 @@ SKIP="${KUBECONFORM_SKIP-$DEFAULT_SKIP}"
 # this scan against it. Each `# renovate:` line is read by the git-refs
 # customManager in renovate.json, which owns the ref on the line below it.
 # renovate: datasource=git-refs depName=yannh/kubernetes-json-schema packageName=https://github.com/yannh/kubernetes-json-schema branch=master
-K8S_SCHEMA_REF="6ea44f54bb5cdedb2f61fba42c9b342e97959262"
+K8S_SCHEMA_REF="e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1"
 # renovate: datasource=git-refs depName=datreeio/CRDs-catalog packageName=https://github.com/datreeio/CRDs-catalog branch=main
-CRD_CATALOG_REF="3e8a8916ca1b7af6464606c2c2f5869dbafa9653"
+CRD_CATALOG_REF="b47880ea17febcd167ee477066b2dee882a5c37a"
 
 # kubeconform's `default` schema location, with the branch replaced by the pin.
 K8S_SCHEMAS="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMA_REF}/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json"
