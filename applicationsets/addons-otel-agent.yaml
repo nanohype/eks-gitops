@@ -9,6 +9,14 @@
 #
 # It carries no per-cluster input, so unlike loki, tempo and the gateway it needs
 # no valuesObject.
+#
+# It runs in a namespace of its own, otel-agent, not in monitoring with the rest
+# of the telemetry stack. It is the one observability workload that mounts host
+# paths: it tails /var/log/pods and the container logs under it. A namespace's
+# Pod Security level applies to every pod in it, so in monitoring the agent would
+# set the level for the gateway, Loki, Tempo and every other pod there. It
+# reaches the gateway by its full Service name
+# (otel-gateway.monitoring.svc.cluster.local), which the move does not change.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -51,7 +59,7 @@ spec:
           ref: values
       destination:
         server: https://kubernetes.default.svc
-        namespace: monitoring
+        namespace: otel-agent
       syncPolicy:
         automated:
           prune: true

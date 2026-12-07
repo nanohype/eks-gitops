@@ -59,6 +59,7 @@ spec:
             - falco
             # observability
             - monitoring
+            - otel-agent
             - grafana-operator
             - opencost
             - amazon-cloudwatch
