@@ -26,6 +26,7 @@ func TestARequestThatCannotBeReadAnswersNothing(t *testing.T) {
 		"a field nobody reads":   {[]string{"render"}, `{"items":[],"extra":1}`},
 		"two requests":           {[]string{"evaluate"}, `{"subjects":[]} {"subjects":[]}`},
 		"an evaluate field typo": {[]string{"evaluate"}, `{"subject":[]}`},
+		"a kinds field":          {[]string{"kinds"}, `{"kind":"Pod"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stdout, stderr := call(tc.args, tc.stdin)
@@ -49,6 +50,23 @@ func TestRenderAnswersOnStdout(t *testing.T) {
 	if len(resp.Items) != 1 || resp.Items[0].Spec.Destination.Namespace != "velero" {
 		t.Fatalf("%+v", resp)
 	}
+}
+
+func TestKindsAnswersOnStdout(t *testing.T) {
+	code, stdout, stderr := call([]string{"kinds"}, `{}`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var resp kindsResponse
+	if err := json.Unmarshal([]byte(stdout), &resp); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range resp.Kinds {
+		if k == (kindRef{APIVersion: "apps/v1", Kind: "Deployment"}) {
+			return
+		}
+	}
+	t.Fatalf("no apps/v1 Deployment among %+v", resp.Kinds)
 }
 
 func TestEvaluateAnswersOnStdout(t *testing.T) {

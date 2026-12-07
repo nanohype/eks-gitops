@@ -1,10 +1,12 @@
 package main
 
 // evaluate: whether a pod, or the pod a workload's template describes, is
-// admitted at a Pod Security level and version. The checks are
-// k8s.io/pod-security-admission's policy package at the version go.mod pins,
-// the code the API server's PodSecurity admission plugin runs, so a verdict
-// here is the API server's own and not a re-implementation of the standard.
+// admitted at a Pod Security level and version. Both halves are
+// k8s.io/pod-security-admission's, at the version go.mod pins: the template is
+// the one its admission package extracts, and the checks are its policy
+// package. That is the code the API server's PodSecurity admission plugin
+// runs, so a verdict here is the API server's own and not a re-implementation
+// of the standard.
 //
 // A workload is judged by its pod template, the way the admission plugin
 // judges one when it warns or audits: the pods a controller creates from the
@@ -13,18 +15,65 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"runtime/debug"
+	"sort"
 
-	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/pod-security-admission/admission"
 	"k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
 )
 
 // libraryModule is the module whose checks answer every evaluation.
 const libraryModule = "k8s.io/pod-security-admission"
+
+// extractor is the admission plugin's own: which objects carry a pod template,
+// and which template each one carries.
+var extractor = admission.DefaultPodSpecExtractor{}
+
+// decoder reads an object of any built-in kind into its Go type, with no
+// conversion and no defaulting.
+var decoder = scheme.Codecs.UniversalDeserializer()
+
+// kindsResponse names every kind the extractor reads a pod template from.
+type kindsResponse struct {
+	Kinds []kindRef `json:"kinds"`
+}
+
+type kindRef struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+}
+
+// podKinds is every built-in kind the extractor reads a pod template from:
+// each type client-go's scheme registers, offered to the extractor empty, and
+// kept when the extractor reads it rather than refusing it. The list is the
+// extractor's answer, so a version of the library that reads another kind
+// moves it.
+func podKinds() kindsResponse {
+	out := kindsResponse{Kinds: []kindRef{}}
+	for gvk, typ := range scheme.Scheme.AllKnownTypes() {
+		obj, ok := reflect.New(typ).Interface().(runtime.Object)
+		if !ok {
+			continue
+		}
+		if _, _, err := extractor.ExtractPodSpec(obj); err == nil {
+			out.Kinds = append(out.Kinds, kindRef{APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind})
+		}
+	}
+	sort.Slice(out.Kinds, func(i, j int) bool {
+		a, b := out.Kinds[i], out.Kinds[j]
+		if a.APIVersion != b.APIVersion {
+			return a.APIVersion < b.APIVersion
+		}
+		return a.Kind < b.Kind
+	})
+	return out
+}
 
 type evaluateRequest struct {
 	Subjects []subject `json:"subjects"`
@@ -100,87 +149,19 @@ func evaluateOne(evaluator policy.Evaluator, s subject) (bool, string, error) {
 	return result.Allowed, result.ForbiddenDetail(), nil
 }
 
-// podSpecOf decodes an object and returns its pod metadata and spec, as
-// admission.DefaultPodSpecExtractor.ExtractPodSpec does (admission/admission.go
-// in k8s.io/pod-security-admission v0.37.3): the kinds it reads, and the
-// template each keeps. That extractor is not imported because its package
-// links client-go, which this module does not otherwise build.
+// podSpecOf decodes an object into its built-in Go type and returns the pod
+// metadata and spec the admission plugin's extractor reads from it, or none
+// when the object carries no template.
 func podSpecOf(raw json.RawMessage) (*metav1.ObjectMeta, *corev1.PodSpec, error) {
-	var tm metav1.TypeMeta
-	if err := json.Unmarshal(raw, &tm); err != nil {
+	obj, gvk, err := decoder.Decode(raw, nil, nil)
+	if err != nil {
 		return nil, nil, fmt.Errorf("decode the object: %w", err)
 	}
-	decode := func(into any) error {
-		if err := json.Unmarshal(raw, into); err != nil {
-			return fmt.Errorf("decode %s %s: %w", tm.APIVersion, tm.Kind, err)
-		}
-		return nil
+	meta, spec, err := extractor.ExtractPodSpec(obj)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s %s holds no pod template the PodSecurity admission plugin reads", gvk.GroupVersion(), gvk.Kind)
 	}
-	switch gvk := tm.APIVersion + "/" + tm.Kind; gvk {
-	case "v1/Pod":
-		var o corev1.Pod
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return &o.ObjectMeta, &o.Spec, nil
-	case "v1/PodTemplate":
-		var o corev1.PodTemplate
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Template)
-	case "v1/ReplicationController":
-		var o corev1.ReplicationController
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(o.Spec.Template)
-	case "apps/v1/ReplicaSet":
-		var o appsv1.ReplicaSet
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.Template)
-	case "apps/v1/Deployment":
-		var o appsv1.Deployment
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.Template)
-	case "apps/v1/DaemonSet":
-		var o appsv1.DaemonSet
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.Template)
-	case "apps/v1/StatefulSet":
-		var o appsv1.StatefulSet
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.Template)
-	case "batch/v1/Job":
-		var o batchv1.Job
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.Template)
-	case "batch/v1/CronJob":
-		var o batchv1.CronJob
-		if err := decode(&o); err != nil {
-			return nil, nil, err
-		}
-		return fromTemplate(&o.Spec.JobTemplate.Spec.Template)
-	default:
-		return nil, nil, fmt.Errorf("%s holds no pod template the PodSecurity admission plugin reads", gvk)
-	}
-}
-
-func fromTemplate(t *corev1.PodTemplateSpec) (*metav1.ObjectMeta, *corev1.PodSpec, error) {
-	if t == nil {
-		return nil, nil, nil
-	}
-	return &t.ObjectMeta, &t.Spec, nil
+	return meta, spec, nil
 }
 
 // libraryVersion is the version of k8s.io/pod-security-admission this binary

@@ -118,7 +118,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 
 import gatelib
 import yaml
@@ -584,7 +584,9 @@ def _prepare(rendered: str, namespace: str, landed: set[str]) -> str:
     return "\n---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs)
 
 
-def prepare_docs(rendered: str, namespace: str, landed: set[str]) -> list[dict]:
+def prepare_docs(
+    rendered: str, namespace: str, landed: set[str], kinds: Set[str] = WORKLOAD_KINDS
+) -> list[dict]:
     """Normalise a chart/kustomize render into the manifest set ArgoCD actually
     syncs, evaluated in the right namespace:
 
@@ -594,7 +596,9 @@ def prepare_docs(rendered: str, namespace: str, landed: set[str]) -> list[dict]:
         so the Kyverno namespace exclusion matches (helm -n stamps most, not all);
         an explicit namespace the chart sets is left untouched.
 
-    Every namespace a workload kind actually lands in is recorded into `landed`,
+    The workload kinds are `kinds`: WORKLOAD_KINDS, the ones Kyverno's policies
+    match, unless a caller judging something else names its own. Every
+    namespace a workload kind actually lands in is recorded into `landed`,
     which is what the coverage check compares against the exclusion list. It is
     collected here rather than from the ApplicationSet destination because a chart
     is free to place a workload somewhere other than the release namespace, and
@@ -611,7 +615,7 @@ def prepare_docs(rendered: str, namespace: str, landed: set[str]) -> list[dict]:
         anns = (doc.get("metadata") or {}).get("annotations") or {}
         if "test" in str(anns.get("helm.sh/hook", "")):
             continue
-        if doc.get("kind") in WORKLOAD_KINDS:
+        if doc.get("kind") in kinds:
             doc.setdefault("metadata", {}).setdefault("namespace", namespace)
             landed.add(doc["metadata"]["namespace"])
         docs.append(doc)

@@ -54,8 +54,8 @@ The operator chart's eval-runner labels carry no version, so they follow the clu
 `task validate:pod-security` runs `scripts/check-pod-security.py`. CI runs it in the `pod-security` job. The gate checks five things:
 
 1. **Labels.** It renders every ApplicationSet element's namespace metadata as the ApplicationSet controller does, through the Go program in `scripts/podsecurity`. It then holds every source of a namespace's labels to the rules above.
-2. **Coverage.** Every namespace the fleet lands a pod-bearing workload in enforces a level, kube-system excepted.
-3. **Admission.** It renders the fleet in every environment through the policy-admission gate's renderer. Every workload's pod template is evaluated at its namespace's level by `k8s.io/pod-security-admission`, the API server's own checks.
+2. **Coverage.** Every namespace the fleet lands a pod-bearing workload in enforces a level, kube-system excepted. A kind is pod-bearing when the API server's PodSecurity admission plugin reads a pod template from it. The Go program's `kinds` command asks the plugin's own extractor which kinds those are, so a library version that reads another kind moves the gate with it.
+3. **Admission.** It renders the fleet in every environment through the policy-admission gate's renderer. Every workload's pod template, as the plugin's extractor reads it, is evaluated at its namespace's level by `k8s.io/pod-security-admission`, the API server's own checks.
 4. **Runtime pods.** Controllers create some pods at runtime, and no render shows them. These are trivy's node collector, Velero's data movers and Argo Workflows' step pods. Each is listed in `RUNTIME_PODS` with the level it needs and why. The gate fails when a namespace's level drops below what its runtime pods need. Envoy Gateway's proxies and cert-manager's ACME solvers run nowhere the catalog labels, and the gate checks that the catalog still renders no Gateway and no HTTP-01 issuer.
 5. **Kustomize roots.** A kustomize root that renders pods or a Namespace must be one the fleet render includes.
 

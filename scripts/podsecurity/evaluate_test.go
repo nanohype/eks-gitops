@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/pod-security-admission/policy"
 )
 
@@ -35,23 +37,70 @@ func judge(t *testing.T, level, version, object string) (bool, string, error) {
 	return evaluateOne(newEvaluator(t), subject{Level: level, Version: version, Object: json.RawMessage(object)})
 }
 
+// hostPathObjects is an object of every kind the admission plugin reads a pod
+// template from, written by hand, each with that template mounting a host
+// path.
+func hostPathObjects() map[kindRef]string {
+	tmpl := `{"metadata":{"labels":{"app":"a"}},"spec":` + hostPathSpec + `}`
+	return map[kindRef]string{
+		{"v1", "Pod"}:                   `{"apiVersion":"v1","kind":"Pod","spec":` + hostPathSpec + `}`,
+		{"v1", "PodTemplate"}:           `{"apiVersion":"v1","kind":"PodTemplate","template":` + tmpl + `}`,
+		{"v1", "ReplicationController"}: `{"apiVersion":"v1","kind":"ReplicationController","spec":{"template":` + tmpl + `}}`,
+		{"apps/v1", "ReplicaSet"}:       `{"apiVersion":"apps/v1","kind":"ReplicaSet","spec":{"template":` + tmpl + `}}`,
+		{"apps/v1", "Deployment"}:       `{"apiVersion":"apps/v1","kind":"Deployment","spec":{"template":` + tmpl + `}}`,
+		{"apps/v1", "DaemonSet"}:        `{"apiVersion":"apps/v1","kind":"DaemonSet","spec":{"template":` + tmpl + `}}`,
+		{"apps/v1", "StatefulSet"}:      `{"apiVersion":"apps/v1","kind":"StatefulSet","spec":{"template":` + tmpl + `}}`,
+		{"batch/v1", "Job"}:             `{"apiVersion":"batch/v1","kind":"Job","spec":{"template":` + tmpl + `}}`,
+		{"batch/v1", "CronJob"}:         `{"apiVersion":"batch/v1","kind":"CronJob","spec":{"jobTemplate":{"spec":{"template":` + tmpl + `}}}}`,
+	}
+}
+
+// The kinds are the extractor's answer, and the hand-written objects below
+// name each of them once. A version of the library that reads another kind
+// fails here until an object of that kind shows its template is the one read.
+func TestTheKindsAreTheOnesTheExtractorReads(t *testing.T) {
+	kinds := podKinds().Kinds
+	objects := hostPathObjects()
+	seen := map[kindRef]bool{}
+	for _, k := range kinds {
+		seen[k] = true
+		if _, ok := objects[k]; !ok {
+			t.Errorf("the extractor reads %s %s, and no object here shows which template", k.APIVersion, k.Kind)
+		}
+	}
+	for k := range objects {
+		if !seen[k] {
+			t.Errorf("%s %s is written here, and the extractor does not read it", k.APIVersion, k.Kind)
+		}
+	}
+	// The plugin asks HasPodSpec of a request's resource before it extracts
+	// anything: every kind read is one of those resources, and every one of
+	// those resources is a kind read.
+	resources := map[schema.GroupResource]bool{}
+	for _, gr := range extractor.PodSpecResources() {
+		resources[gr] = true
+	}
+	for _, k := range kinds {
+		gv, err := schema.ParseGroupVersion(k.APIVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plural, _ := meta.UnsafeGuessKindToResource(gv.WithKind(k.Kind))
+		if !resources[plural.GroupResource()] {
+			t.Errorf("%s %s is read, and its resource %s is not one the plugin asks about", k.APIVersion, k.Kind, plural.GroupResource())
+		}
+	}
+	if len(kinds) != len(resources) {
+		t.Errorf("%d kinds read for the plugin's %d resources", len(kinds), len(resources))
+	}
+}
+
 // Every kind the admission plugin reads a pod template from, with that
 // template mounting a host path: each must be refused at baseline, which shows
 // the template was the thing read.
 func TestEveryKindIsJudgedByItsPodTemplate(t *testing.T) {
-	tmpl := `{"metadata":{"labels":{"app":"a"}},"spec":` + hostPathSpec + `}`
-	for kind, object := range map[string]string{
-		"Pod":                   `{"apiVersion":"v1","kind":"Pod","spec":` + hostPathSpec + `}`,
-		"PodTemplate":           `{"apiVersion":"v1","kind":"PodTemplate","template":` + tmpl + `}`,
-		"ReplicationController": `{"apiVersion":"v1","kind":"ReplicationController","spec":{"template":` + tmpl + `}}`,
-		"ReplicaSet":            `{"apiVersion":"apps/v1","kind":"ReplicaSet","spec":{"template":` + tmpl + `}}`,
-		"Deployment":            `{"apiVersion":"apps/v1","kind":"Deployment","spec":{"template":` + tmpl + `}}`,
-		"DaemonSet":             `{"apiVersion":"apps/v1","kind":"DaemonSet","spec":{"template":` + tmpl + `}}`,
-		"StatefulSet":           `{"apiVersion":"apps/v1","kind":"StatefulSet","spec":{"template":` + tmpl + `}}`,
-		"Job":                   `{"apiVersion":"batch/v1","kind":"Job","spec":{"template":` + tmpl + `}}`,
-		"CronJob":               `{"apiVersion":"batch/v1","kind":"CronJob","spec":{"jobTemplate":{"spec":{"template":` + tmpl + `}}}}`,
-	} {
-		t.Run(kind, func(t *testing.T) {
+	for k, object := range hostPathObjects() {
+		t.Run(k.Kind, func(t *testing.T) {
 			allowed, forbidden, err := judge(t, "baseline", "v1.36", object)
 			if err != nil {
 				t.Fatal(err)
@@ -117,20 +166,15 @@ func TestWhatCannotBeJudgedIsAnError(t *testing.T) {
 	}
 }
 
-// Each kind the extractor decodes refuses a body of the wrong shape, rather
-// than judging a zero template.
+// Each kind the extractor reads refuses a body of the wrong shape, rather than
+// judging a zero template.
 func TestEveryKindRefusesAMalformedBody(t *testing.T) {
-	for _, gv := range []string{
-		`"apiVersion":"v1","kind":"Pod"`,
-		`"apiVersion":"v1","kind":"PodTemplate"`,
-		`"apiVersion":"v1","kind":"ReplicationController"`,
-		`"apiVersion":"apps/v1","kind":"ReplicaSet"`,
-		`"apiVersion":"apps/v1","kind":"Deployment"`,
-		`"apiVersion":"apps/v1","kind":"DaemonSet"`,
-		`"apiVersion":"apps/v1","kind":"StatefulSet"`,
-		`"apiVersion":"batch/v1","kind":"Job"`,
-		`"apiVersion":"batch/v1","kind":"CronJob"`,
-	} {
+	kinds := podKinds().Kinds
+	if len(kinds) == 0 {
+		t.Fatal("the extractor reads no kind, so nothing was checked")
+	}
+	for _, k := range kinds {
+		gv := `"apiVersion":"` + k.APIVersion + `","kind":"` + k.Kind + `"`
 		if _, _, err := podSpecOf(json.RawMessage(`{` + gv + `,"metadata":"not an object"}`)); err == nil {
 			t.Errorf("{%s} with a string for metadata decoded", gv)
 		}
