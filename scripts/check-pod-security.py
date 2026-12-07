@@ -544,15 +544,18 @@ def absent_runtime_problems(docs: Iterable[Doc]) -> list[str]:
     problems: list[str] = []
     for doc in docs:
         what, d = doc.what, doc.obj
-        kind, api = d.get("kind"), str(d.get("apiVersion") or "")
+        kind = d.get("kind")
+        # The API group, compared whole: "cert-manager.io" out of
+        # "cert-manager.io/v1", and "" for the core group's "v1".
+        group = str(d.get("apiVersion") or "").rpartition("/")[0]
         name = (d.get("metadata") or {}).get("name")
-        if kind == "Gateway" and api.startswith("gateway.networking.k8s.io/"):
+        if kind == "Gateway" and group == "gateway.networking.k8s.io":
             why = NO_RUNTIME_PODS["Envoy Gateway's proxies"]
             problems.append(
                 f"{what}: renders Gateway {name}, and Envoy Gateway runs its proxy in "
                 f"that Gateway's namespace. {why}"
             )
-        if kind in ("Issuer", "ClusterIssuer") and api.startswith("cert-manager.io/"):
+        if kind in ("Issuer", "ClusterIssuer") and group == "cert-manager.io":
             solvers = (((d.get("spec") or {}).get("acme") or {}).get("solvers")) or []
             if any(isinstance(s, dict) and "http01" in s for s in solvers):
                 problems.append(

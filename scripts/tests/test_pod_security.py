@@ -233,7 +233,9 @@ class ReadingWhatRendered(unittest.TestCase):
             ]
         }
         apps, problems = gate.applications(response, ["zero", "one", "two", "three"])
-        self.assertEqual(problems, ["zero: does not render: execute: map has no entry for key podSecurity"])
+        self.assertEqual(
+            problems, ["zero: does not render: execute: map has no entry for key podSecurity"]
+        )
         one, two, three = apps
         self.assertEqual(
             (one.where, one.namespace, one.creates, one.labels, one.annotations),
@@ -303,9 +305,8 @@ class JudgingTheLabels(unittest.TestCase):
     """Every source of a namespace's labels, held to one set and to the rules."""
 
     def setUp(self):
-        patcher = mock.patch.object(gate, "FLOATING_VERSION", {})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # No namespace floats unless a test names one.
+        self.enterContext(mock.patch.dict(gate.FLOATING_VERSION, clear=True))
 
     def test_applications_that_agree_label_their_namespace(self):
         problems, levels = gate.judge_labels(
@@ -409,7 +410,9 @@ class JudgingTheLabels(unittest.TestCase):
     def test_bad_labels_give_no_level(self):
         problems, levels = gate.judge_labels([app("a", "ns", lab=labels("strict"))], [])
         self.assertEqual(levels, {})
-        self.assertEqual(problems, ["ns (a): enforce is 'strict', not one of privileged, baseline, restricted"])
+        self.assertEqual(
+            problems, ["ns (a): enforce is 'strict', not one of privileged, baseline, restricted"]
+        )
 
     def test_every_namespace_pins_one_version(self):
         problems, _ = gate.judge_labels(
@@ -422,7 +425,8 @@ class JudgingTheLabels(unittest.TestCase):
         unpinned = labels("restricted", enforce_version=None, warn_version=None, audit_version=None)
         with mock.patch.object(gate, "FLOATING_VERSION", {"eval-runner": "why"}):
             problems, levels = gate.judge_labels(
-                [app("a", "monitoring", lab=labels())], [manifest("eval-runner", "op@1", lab=unpinned)]
+                [app("a", "monitoring", lab=labels())],
+                [manifest("eval-runner", "op@1", lab=unpinned)],
             )
         self.assertEqual(problems, [])
         self.assertEqual(levels["eval-runner"], ("restricted", gate.LATEST))
@@ -430,7 +434,9 @@ class JudgingTheLabels(unittest.TestCase):
     def test_a_floating_entry_nothing_ships_is_stale(self):
         with mock.patch.object(gate, "FLOATING_VERSION", {"gone": "why"}):
             problems, _ = gate.judge_labels([], [])
-        self.assertEqual(problems, ["gone: on FLOATING_VERSION, and nothing in the catalog ships it"])
+        self.assertEqual(
+            problems, ["gone: on FLOATING_VERSION, and nothing in the catalog ships it"]
+        )
 
     def test_a_floating_entry_whose_labels_now_pin_is_stale(self):
         with mock.patch.object(gate, "FLOATING_VERSION", {"ns": "why"}):
@@ -460,13 +466,22 @@ class TheFleet(unittest.TestCase):
 
     def test_only_namespaces_become_manifests(self):
         docs = [
-            doc({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "n", "labels": {"a": 1}}}),
+            doc(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Namespace",
+                    "metadata": {"name": "n", "labels": {"a": 1}},
+                }
+            ),
             doc({"apiVersion": "v1", "kind": "Namespace"}),
             doc({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "n"}}),
             doc({"apiVersion": "v2", "kind": "Namespace"}),
         ]
         out = gate.namespace_manifests(docs)
-        self.assertEqual([(m.name, m.labels, m.owner) for m in out], [("n", {"a": "1"}, "chart@1"), ("None", {}, "chart@1")])
+        self.assertEqual(
+            [(m.name, m.labels, m.owner) for m in out],
+            [("n", {"a": "1"}, "chart@1"), ("None", {}, "chart@1")],
+        )
 
     def test_coverage_names_a_landed_namespace_with_no_level(self):
         self.assertEqual(
@@ -532,10 +547,41 @@ class RuntimePods(unittest.TestCase):
 
 
 class PodsThatMustNotExist(unittest.TestCase):
+    def test_the_api_group_is_compared_whole(self):
+        """A group that only begins with the one meant is another group, and a
+        beta version of the one meant is the same group."""
+        problems = gate.absent_runtime_problems(
+            [
+                doc(
+                    {
+                        "apiVersion": "gateway.networking.k8s.io/v1beta1",
+                        "kind": "Gateway",
+                        "metadata": {"name": "beta"},
+                    }
+                ),
+                doc({"apiVersion": "gateway.networking.k8s.io.example.com/v1", "kind": "Gateway"}),
+                doc(
+                    {
+                        "apiVersion": "cert-manager.io.example.com/v1",
+                        "kind": "Issuer",
+                        "spec": {"acme": {"solvers": [{"http01": {}}]}},
+                    }
+                ),
+            ]
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("renders Gateway beta", problems[0])
+
     def test_a_gateway_lands_a_proxy_where_the_catalog_cannot_see_it(self):
         problems = gate.absent_runtime_problems(
             [
-                doc({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway", "metadata": {"name": "g"}}),
+                doc(
+                    {
+                        "apiVersion": "gateway.networking.k8s.io/v1",
+                        "kind": "Gateway",
+                        "metadata": {"name": "g"},
+                    }
+                ),
                 doc({"apiVersion": "example.com/v1", "kind": "Gateway"}),
             ]
         )
@@ -545,12 +591,36 @@ class PodsThatMustNotExist(unittest.TestCase):
     def test_an_http01_issuer_creates_solver_pods(self):
         problems = gate.absent_runtime_problems(
             [
-                doc({"apiVersion": "cert-manager.io/v1", "kind": "ClusterIssuer", "metadata": {"name": "le"},
-                     "spec": {"acme": {"solvers": [{"dns01": {}}, {"http01": {}}]}}}),
-                doc({"apiVersion": "cert-manager.io/v1", "kind": "Issuer", "spec": {"acme": {"solvers": ["x", {"dns01": {}}]}}}),
-                doc({"apiVersion": "cert-manager.io/v1", "kind": "Issuer", "spec": {"selfSigned": {}}}),
+                doc(
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "kind": "ClusterIssuer",
+                        "metadata": {"name": "le"},
+                        "spec": {"acme": {"solvers": [{"dns01": {}}, {"http01": {}}]}},
+                    }
+                ),
+                doc(
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "kind": "Issuer",
+                        "spec": {"acme": {"solvers": ["x", {"dns01": {}}]}},
+                    }
+                ),
+                doc(
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "kind": "Issuer",
+                        "spec": {"selfSigned": {}},
+                    }
+                ),
                 doc({"apiVersion": "cert-manager.io/v1", "kind": "Issuer"}),
-                doc({"apiVersion": "example.com/v1", "kind": "Issuer", "spec": {"acme": {"solvers": [{"http01": {}}]}}}),
+                doc(
+                    {
+                        "apiVersion": "example.com/v1",
+                        "kind": "Issuer",
+                        "spec": {"acme": {"solvers": [{"http01": {}}]}},
+                    }
+                ),
             ]
         )
         self.assertEqual(len(problems), 1)
@@ -567,15 +637,25 @@ class KustomizeRoots(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_every_kustomization_under_the_three_trees(self):
-        for rel in ("addons/x/y/base", "addons/x/y/overlays/dev", "dashboards/base", "catalog/z", "policies/p"):
+        for rel in (
+            "addons/x/y/base",
+            "addons/x/y/overlays/dev",
+            "dashboards/base",
+            "catalog/z",
+            "policies/p",
+        ):
             (self.root / rel).mkdir(parents=True)
             (self.root / rel / "kustomization.yaml").write_text("{}\n")
         found = [p.relative_to(self.root).as_posix() for p in gate.kustomize_roots()]
-        self.assertEqual(found, ["addons/x/y/base", "addons/x/y/overlays/dev", "dashboards/base", "policies/p"])
+        self.assertEqual(
+            found, ["addons/x/y/base", "addons/x/y/overlays/dev", "dashboards/base", "policies/p"]
+        )
 
     def test_covered_roots_follow_the_shared_renderers_list(self):
         with mock.patch.object(
-            gate.admission, "KUSTOMIZE_WORKLOADS", [("dashboards/base", "g", False), ("addons/a/b", "b", True)]
+            gate.admission,
+            "KUSTOMIZE_WORKLOADS",
+            [("dashboards/base", "g", False), ("addons/a/b", "b", True)],
         ):
             covered = gate.covered_roots()
         self.assertIn("dashboards/base", covered)
@@ -589,7 +669,9 @@ class KustomizeRoots(unittest.TestCase):
 
         with (
             mock.patch.object(gate.gatelib, "run", run),
-            mock.patch.object(gate.admission, "KUSTOMIZE_WORKLOADS", [("dashboards/base", "g", False)]),
+            mock.patch.object(
+                gate.admission, "KUSTOMIZE_WORKLOADS", [("dashboards/base", "g", False)]
+            ),
         ):
             return quietly(gate.kustomize_problems, [self.root / r for r in roots])
 
@@ -597,7 +679,9 @@ class KustomizeRoots(unittest.TestCase):
         (problems, docs), _ = self.build(
             {
                 "dashboards/base": completed(stdout="kind: CronJob\n---\nkind: Namespace\n"),
-                "addons/x/overlays/dev": completed(stdout="kind: Deployment\n---\nkind: Namespace\n---\n"),
+                "addons/x/overlays/dev": completed(
+                    stdout="kind: Deployment\n---\nkind: Namespace\n---\n"
+                ),
                 "policies/p": completed(stdout="kind: ValidatingPolicy\n"),
             },
             ["dashboards/base", "addons/x/overlays/dev", "policies/p"],
@@ -629,7 +713,9 @@ class TheGoProgram(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["cwd"], gate.PROGRAM_DIR)
 
     def test_a_call_answers_its_json(self):
-        with mock.patch.object(gate.gatelib, "run", return_value=completed(stdout='{"items": []}')) as run:
+        with mock.patch.object(
+            gate.gatelib, "run", return_value=completed(stdout='{"items": []}')
+        ) as run:
             self.assertEqual(gate.call(pathlib.Path("p"), "render", {"when": 1}), {"items": []})
         self.assertEqual(json.loads(run.call_args.kwargs["input"]), {"when": 1})
 
@@ -641,7 +727,11 @@ class TheGoProgram(unittest.TestCase):
         self.assertEqual(json.loads(run.call_args.kwargs["input"]), {"at": "2026-01-02"})
 
     def test_a_call_that_does_not_answer_stops_the_gate(self):
-        for answer in (completed(2, stderr="read the request"), completed(stdout="not json"), completed(stdout="[1]")):
+        for answer in (
+            completed(2, stderr="read the request"),
+            completed(stdout="not json"),
+            completed(stdout="[1]"),
+        ):
             with (
                 mock.patch.object(gate.gatelib, "run", return_value=answer),
                 self.assertRaises(SystemExit) as raised,
@@ -652,10 +742,16 @@ class TheGoProgram(unittest.TestCase):
 
 class TheVerdicts(unittest.TestCase):
     def test_a_pin_newer_than_the_library(self):
-        levels = {"a": ("baseline", "v1.37"), "b": ("baseline", V), "c": ("restricted", gate.LATEST)}
+        levels = {
+            "a": ("baseline", "v1.37"),
+            "b": ("baseline", V),
+            "c": ("restricted", gate.LATEST),
+        }
         problems = gate.library_problems("v0.36.7", levels)
         self.assertEqual(len(problems), 1)
-        self.assertIn("pin v1.37, newer than the checks k8s.io/pod-security-admission v0.36.7", problems[0])
+        self.assertIn(
+            "pin v1.37, newer than the checks k8s.io/pod-security-admission v0.36.7", problems[0]
+        )
         self.assertEqual(gate.library_problems("v0.37.0", levels), [])
 
     def test_a_library_version_that_is_not_one(self):
@@ -691,7 +787,8 @@ class TheVerdicts(unittest.TestCase):
         )
         self.assertEqual(judged, 3)
         self.assertEqual(
-            problems, ['one: refused: hostPath volumes (volume "v")', "two: not judged: no pod template"]
+            problems,
+            ['one: refused: hostPath volumes (volume "v")', "two: not judged: no pod template"],
         )
 
     def test_an_answer_with_no_results_judged_nothing(self):
@@ -737,7 +834,9 @@ class TheWholeRun(unittest.TestCase):
         return code, out, calls
 
     def render(self, namespace="monitoring"):
-        return mock.Mock(what="x@1 (staging)", owner="x@1", namespace=namespace, text=self.DEPLOYMENT)
+        return mock.Mock(
+            what="x@1 (staging)", owner="x@1", namespace=namespace, text=self.DEPLOYMENT
+        )
 
     def labelled(self, namespace="monitoring", lab=None):
         return {
@@ -759,7 +858,10 @@ class TheWholeRun(unittest.TestCase):
         code, out, calls = self.run_main(
             [self.render()],
             self.labelled(),
-            {"library": "v0.36.7", "results": [{"id": "0", "allowed": True}, {"id": "1", "allowed": True}]},
+            {
+                "library": "v0.36.7",
+                "results": [{"id": "0", "allowed": True}, {"id": "1", "allowed": True}],
+            },
         )
         self.assertEqual(code, 0, out)
         self.assertIn("Pod Security gate PASSED over 1 namespaces and 2 pod templates.", out)
@@ -780,7 +882,10 @@ class TheWholeRun(unittest.TestCase):
         code, out, calls = self.run_main(
             [self.render("eval-runner")],
             render_answer,
-            {"library": "v0.36.7", "results": [{"id": "0", "allowed": True}, {"id": "1", "allowed": True}]},
+            {
+                "library": "v0.36.7",
+                "results": [{"id": "0", "allowed": True}, {"id": "1", "allowed": True}],
+            },
             floating=floating,
         )
         self.assertEqual(calls[1][1]["subjects"][1]["version"], gate.LATEST)
@@ -794,7 +899,10 @@ class TheWholeRun(unittest.TestCase):
             self.labelled(),
             {
                 "library": "v0.36.7",
-                "results": [{"id": "0", "allowed": False, "forbidden": "privileged"}, {"id": "1", "allowed": True}],
+                "results": [
+                    {"id": "0", "allowed": False, "forbidden": "privileged"},
+                    {"id": "1", "allowed": True},
+                ],
             },
         )
         self.assertEqual(code, 1)
