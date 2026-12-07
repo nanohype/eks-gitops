@@ -25,7 +25,7 @@ image:
   # Pinned to the digest the tag resolved to, so every node runs the same bytes
   # and a re-pushed tag changes nothing here. Always would only re-pull that
   # digest on every restart; IfNotPresent is the deterministic match for it.
-  uri: apache/druid:39.0.0@sha256:2e5d57a0a5554f2a3dfbd36ce5cfd571654c3cc27308fa6ff4030ad8e914706c
+  uri: apache/druid:39.0.0@sha256:f0bcd580403bd47a4a75a5d1eec486eac949677ef463733a1386508d55155576
   pullPolicy: IfNotPresent
 
 labels:
