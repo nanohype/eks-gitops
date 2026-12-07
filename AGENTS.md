@@ -28,7 +28,7 @@ Every addon:
 - Lives at `addons/<category>/<name>/`
 - Has a base `values.yaml` plus per-env deltas: `values-development.yaml`, `values-staging.yaml`, `values-production.yaml`, and `values-hub.yaml` where it deploys to the hub
 - Is referenced by an ApplicationSet in `applicationsets/addons-<category>.yaml` with a sync wave
-- Sync waves run in order — bootstrap before security before observability before tenant workloads
+- Sync waves order when Applications are created — bootstrap before security before observability before tenant workloads — not when they finish syncing, so an Application that renders another's custom resources carries `SkipDryRunOnMissingResource=true` and the consumer retry (`CRD_PRECEDENCE` in `scripts/check-sync-waves.py`)
 
 Every tenant workload (an application chart, an AgentFleet, etc.):
 
@@ -55,7 +55,7 @@ Every tenant workload (an application chart, an AgentFleet, etc.):
 The workload's source repo owns the ApplicationSet entry — typically `<app>/gitops/applicationset-entry.yaml`. From this repo's side, you only need to:
 
 1. Add the workload's matrix generator entry to `applicationsets/opt-in/apps-tenants.yaml` (cluster label selector + workload list). This is an **opt-in** appset — a default install does not apply it, so a fork enabling tenant workloads repoints its org-specific URLs first (see [`applicationsets/opt-in/README.md`](applicationsets/opt-in/README.md)).
-2. The matrix scales `clusters × [workload]`. Sync waves: apps default to wave `100` (after all platform addons).
+2. The matrix scales `clusters × [workload]`. Sync waves: apps default to wave `100`, created after every platform addon.
 3. Confirm the app's chart conforms to the [platform-tenant-contract](https://github.com/nanohype/nanohype/blob/main/standards/platform-tenant-contract.json).
 
 ## Conventions
@@ -63,7 +63,7 @@ The workload's source repo owns the ApplicationSet entry — typically `<app>/gi
 - Helm values: 2-space indent. ApplicationSet manifests: 2-space indent.
 - Every addon has the three spoke env deltas (`values-development.yaml`, `values-staging.yaml`, `values-production.yaml`) — empty is fine, but the file must exist. `values-hub.yaml` is required exactly where the addon's ApplicationSet selector reaches the hub. Most appsets exclude it with `environment NotIn [hub]`; the bootstrap and otel-agent appsets do not, so their addons carry a hub delta. `scripts/check-env-coverage.py` compares each appset's selector reach against the values files present and fails when they disagree — `scripts/render-addons.py` cannot, because it reads a missing delta as "not deployed to this environment" and passes.
 - Cluster labels drive ApplicationSet matrix generators. The `environment` label (`development|staging|production|hub`) selects the per-env values; opt-in addon groups select on additional labels (both set by cluster-bootstrap) — `eks-agent-platform/enabled: "true"` gates the operator onto agent-platform clusters.
-- Sync waves matter — addons that everything depends on (cert-manager, external-secrets) run first (wave 0–10); apps run last (wave 100+).
+- Sync waves order creation — addons that everything depends on (cert-manager, external-secrets) are created first (wave 0); the tenant boundary and opt-in apps last (wave 100). A wave does not wait for the one before it to finish syncing, so a CRD consumer waits through its own retries instead.
 - Kyverno policies in `policies/` enforce cluster-wide invariants (no root pods, required labels, probes and limits, and a release-workflow signature plus SPDX SBOM attestation on every `ghcr.io/nanohype/*` image).
 
 ## Pointers

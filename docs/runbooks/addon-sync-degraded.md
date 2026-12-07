@@ -4,7 +4,7 @@
 
 ## Symptoms
 
-- `argocd app list` shows an addon `OutOfSync` for longer than one sync + retry cycle (retry limit is 5 with exponential backoff capped at 3m — roughly 10 minutes end to end)
+- `argocd app list` shows an addon `OutOfSync` for longer than one sync + retry cycle. Most Applications retry 5 times, 5s doubling to a 3m cap: about 2.5 minutes. An Application that renders a kind whose CRD another Application installs (`CRD_PRECEDENCE` in `scripts/check-sync-waves.py`) retries 10 times: about 17 minutes
 - Application health is `Degraded` or `Progressing` without converging
 - An expected Application does not exist at all
 - Resources the addon owns keep flapping between applied and reverted
@@ -33,7 +33,7 @@ The `environment` label is mandatory — it resolves `values-{env}.yaml` paths a
 
 **OutOfSync with sync errors** — read `operationState`. The recurring shapes:
 
-- *CRD kind not found* — a CRD-dependent resource synced before its CRD chart. Sync waves order this: `prometheus-operator-crds` (bootstrap, wave 0-2) before anything shipping ServiceMonitors, `envoy-gateway-crds` and `envoy-ai-gateway-crds` before `envoy-gateway`/`envoy-ai-gateway`, `cert-manager` before any Certificate. Waves only order creation during a coordinated sync — on a fresh cluster, confirm the CRD app itself is Synced/Healthy before chasing the consumer.
+- *CRD kind not found* — the Application synced before the one that installs the CRD. A sync wave orders only when Applications are created, not when their syncs finish, so on a fresh cluster this race is expected: `prometheus-operator-crds` (bootstrap, wave 0) installs ServiceMonitor, `gateway-api-crds` (wave 30) GatewayClass, the operator (wave 21) the agent platform's kinds, and each consumer can start before its provider is done. Every consumer `CRD_PRECEDENCE` in `scripts/check-sync-waves.py` records carries `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and retries for about 17 minutes. Past that, confirm the provider's Application is Synced/Healthy, then sync the consumer again: automated sync does not retry a revision whose last sync failed, so otherwise it waits for the next commit.
 - *ComparisonError / values ref failure* — the `$values` multi-source ref points at this repo on `main`; a missing `values-{env}.yaml` for the cluster's environment breaks comparison. Every Helm addon needs `values.yaml` plus the env delta file.
 - *ServerSideApply field conflict* — another controller owns a field. Check `operationState.message` for the conflicting manager.
 - *SharedResourceWarning on a CRD* — two Applications install the same CRD and overwrite each other on every self-heal, each at its own release. The usual source is a chart bundling CRDs another Application owns (gateway-helm bundles the Gateway API CRDs; `gateway-api-crds` owns them). Turn the bundle off in the chart's values or set `skipCrds` on its source; `scripts/render-addons.py` renders charts with `--include-crds`, as ArgoCD does, and fails a CRD with two owners.

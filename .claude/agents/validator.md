@@ -60,7 +60,9 @@ live in `scripts/check-sync-waves.py`; keep this list in sync with it):
 - apps (dashboards): 50-60
 - tenants: 100
 
-Flag any addon or policy with a sync wave outside its category's range.
+Flag any addon or policy with a sync wave outside its category's range, and any
+ApplicationSet `CRD_PRECEDENCE` names as a CRD consumer that lacks
+`SkipDryRunOnMissingResource=true` or the consumer retry (`limit: 10`).
 
 ### 8. Policy Enforcement Modes
 Verify Kyverno policy overlays use the correct enforcement modes:

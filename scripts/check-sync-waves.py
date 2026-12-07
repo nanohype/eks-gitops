@@ -1,43 +1,49 @@
 #!/usr/bin/env python3
-"""Sync-wave gate — assert the documented deploy ordering holds across the
-applied ApplicationSets.
+"""Sync-wave gate — assert the documented order in which the applied
+ApplicationSets create their Applications, and that every Application that
+renders another Application's custom resources can wait for their CRDs.
 
-Sync waves are how the catalog expresses "X before Y": cert-manager and the CNI
-must be up before anything that needs TLS or pod networking; security admission
-before the workloads it guards; the autoscaler before the pods it schedules. The
-ordering is documented in CLAUDE.md ("Sync Waves") and lives, unenforced, as a
-per-ApplicationSet annotation plus per-Application waves. A wave typo — an
-observability chart set below security, an operations addon jumped ahead of the
-CNI — renders clean, schema-validates clean, and only surfaces as a stuck sync or
-a crash-loop on a real cluster. This gate catches it at PR time.
+WHAT A SYNC WAVE ORDERS
+    landing-zone's app-of-apps applies every ApplicationSet here at its sync
+    wave, and Argo CD moves to the next wave once every resource in the current
+    one is Healthy. An ApplicationSet is Healthy once it has generated its
+    Applications, not once they have synced. So a wave orders when Applications
+    are created. Each generated Application then syncs under its own automated
+    policy, alongside all the others, and nothing makes it wait for another to
+    finish: on a new cluster, an Application that renders a custom resource can
+    sync before the Application that installs its CRD.
+
+    What carries an Application across that race is its own sync policy (C
+    below). SkipDryRunOnMissingResource=true lets the rest of its sync apply,
+    where a dry run of the missing kind would otherwise fail all of it, and its
+    retries give the provider time to install the CRD. Automated sync does not
+    retry a revision whose last sync failed (Argo CD's auto_sync.md), so a
+    consumer whose retries run out stays failed until the next commit.
 
 Four assertions:
 
-  A. CATEGORY ORDERING. The primary addon categories deploy in the documented
-     sequence: bootstrap, networking, security, observability, operations,
-     ai-platform, argo-platform, apps. Each category's wave is read from its
-     primary ApplicationSet's own sync-wave annotation, and none may be lower
-     than the wave of the category before it. Two categories may share a wave,
-     and then sync together: operations and ai-platform both sit at 40.
+  A. CATEGORY ORDERING. The primary addon categories are created in the
+     documented sequence: bootstrap, networking, security, observability,
+     operations, ai-platform, argo-platform, apps. Each category's wave is read
+     from its primary ApplicationSet's own sync-wave annotation, and none may be
+     lower than the wave of the category before it. Two categories may share a
+     wave, and their Applications are then created together: operations and
+     ai-platform both sit at 40.
 
   B. PER-APPLICATION BANDS. Every Application's wave sits inside its category's
      documented band (CLAUDE.md), so no single addon can be nudged into a
-     conflicting slot. The one intentional cross-band deployer — karpenter, which
-     the catalog documents at wave 5 so the autoscaler is ready before the
-     workloads it must provision nodes for — is allow-listed explicitly.
+     conflicting slot. The one intentional cross-band Application — karpenter,
+     which the catalog documents at wave 5 so it is created ahead of the
+     workloads it provisions nodes for — is allow-listed explicitly.
 
-  C. CRD PRECEDENCE. Both of the above order Applications WITHIN their own
-     category. Neither can see the one ordering that actually breaks a sync: an
-     Application that RENDERS a custom resource syncing before the Application
-     that installs its CRD. That is not a band violation — both sides can sit
-     perfectly inside their documented bands and still be inverted — A and B stay
-     green while, say, an operator chart rendering a WorkflowTemplate at wave 21
-     waits on argoproj.io CRDs that would otherwise arrive at 52.
-
-     CRD_PRECEDENCE names each CRD-providing ApplicationSet and the ApplicationSets
-     that render manifests of its group. The provider must sync STRICTLY BEFORE
-     every consumer. Both sides are named files, so a wave edit on either side
-     fails here, and every `*-crds.yaml` ApplicationSet must be accounted for.
+  C. CRD CONSUMERS. CRD_PRECEDENCE records, for each CRD group, the
+     ApplicationSet whose Application installs its CRDs and the ApplicationSets
+     whose Applications render an object of one of its kinds. Every consumer is
+     created after its provider (its ApplicationSet's wave is strictly greater,
+     which is all a wave can order), carries SkipDryRunOnMissingResource=true,
+     and retries for at least CONSUMER_RETRY_SECONDS. Every `*-crds.yaml`
+     ApplicationSet must be a provider here, so a CRD Application cannot arrive
+     without someone deciding who depends on it.
 
      A controller that merely WATCHES a CRD is not a consumer — it starts, finds
      no such kind, and retries. Conflating the two produces false conflicts; see
@@ -46,16 +52,35 @@ Four assertions:
 
   D. CHART LOCKS. A controller chart and the CRD-only chart its CRDs were split
      into are one release, so CHART_LOCKS holds each pair to one version.
+
+THE RECORD AGAINST THE RENDERS
+    `--rendered` derives C's edges from what the fleet renders: every Helm unit
+    scripts/render-addons.py discovers, in every environment, every in-tree
+    Kustomize or directory source an ApplicationSet reads, the directory sources
+    render-addons.py records as CRD owners, and the groups the record says a
+    controller registers at runtime. An edge one of the two has and the other
+    lacks fails, so a chart bump that starts rendering, say, a ServiceMonitor
+    cannot reach a cluster without the protections above. A kind whose CRD no
+    Application installs and the record does not name looks built-in to this
+    derivation. It needs the chart cache, helm and kustomize, so CI runs it in
+    the helm-render job; the rest of this gate is offline.
 """
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
+import math
 import pathlib
 import re
 import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any
 
 import gatelib
+import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPSET_DIR = REPO_ROOT / "applicationsets"
@@ -100,8 +125,8 @@ BANDS = {
 
 # Documented cross-band exceptions: (category, addon, wave). karpenter is
 # catalogued under operations but deploys at wave 5 — after the CNI, before
-# security and workloads — so the autoscaler can provision nodes for everything
-# that follows.
+# security and workloads — so the autoscaler is created ahead of everything that
+# follows.
 EXCEPTIONS = {("operations", "karpenter", 5)}
 
 # ApplicationSets whose category is not derivable from an addons/<category>/ path.
@@ -116,45 +141,62 @@ FILE_CATEGORY = {
     "portal-tenants.yaml": "tenants",
 }
 
-# C. Which ApplicationSet installs a CRD, and which ones RENDER A MANIFEST of a
-# kind in that group. The provider must sync strictly before every consumer.
+# ── C. CRD consumers ───────────────────────────────────────────────────────
+
+SKIP_DRY_RUN = "SkipDryRunOnMissingResource=true"
+
+# The retry every consumer carries: ten retries, 5s doubling to a 3m cap, which
+# is 5 + 10 + 20 + 40 + 80 + 160 + 4 x 180 = 1035 seconds, about 17 minutes. The
+# five retries every ApplicationSet used to carry came to 155 seconds, less
+# than a chart pull and a controller's first start on a cold node.
+CONSUMER_RETRY: dict[str, Any] = {
+    "limit": 10,
+    "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"},
+}
+
+
+@dataclass(frozen=True)
+class CrdEdge:
+    """A CRD group, the ApplicationSet whose Application installs its CRDs, and
+    the ApplicationSets whose Applications render objects of its kinds, each
+    with the evidence that put it there."""
+
+    group: str
+    provider: str
+    consumers: Mapping[str, str] = field(default_factory=dict)
+    # Why the provider's render holds none of these CRDs: a controller it runs
+    # registers them when it starts.
+    registered_at_runtime: str = ""
+    # Why `consumers` is empty, which a record must say when it is.
+    note: str = ""
+    # For a CRD-only directory source split out of a controller's chart: the
+    # chart pin it was read at, and the appVersion its CRDs must track.
+    version_lock: Mapping[str, str] | None = None
+
+
+# A controller that merely WATCHES a CRD is not a consumer: only a manifest
+# Argo CD applies at sync time can be refused by an API server that has never
+# heard of its kind. Envoy Gateway and the operator's ModelGateway controller
+# create Gateway and HTTPRoute objects at runtime, which is why the operator
+# reports phase=Pending rather than failing to sync.
 #
-# "Renders a manifest" is the whole distinction, and getting it wrong produces
-# false conflicts. A CONTROLLER that merely watches a CRD is not a consumer here:
-# it starts, finds no such kind, and retries. Envoy Gateway and the operator's
-# ModelGateway controller are both in that category — they CREATE Gateway and
-# HTTPRoute objects at runtime, which is why the operator reports phase=Pending
-# rather than failing to sync. Only a manifest ArgoCD applies at sync time can be
-# rejected by an API server that has never heard of its kind.
-#
-# Consumers are declared rather than derived because the one that matters renders
-# from a chart in another repository: charts/operator lives in
-# eks-agent-platform, so this repo's CI cannot template it. Each edge therefore
-# carries the evidence that put it there. Every claim below was checked by
-# rendering, not by reading a values file.
-#
-# Every `*-crds.yaml` ApplicationSet must appear here, with an empty consumer map
-# and a `note` if it has none — so adding a CRD Application without thinking about
-# who depends on it fails rather than passing silently.
-CRD_PRECEDENCE: dict[str, dict[str, Any]] = {
-    # Not a `*-crds.yaml` ApplicationSet: the kyverno chart installs the
-    # policies.kyverno.io CRDs with its controllers, so the provider is the
-    # security ApplicationSet that carries the chart.
-    "addons-security.yaml": {
-        "group": "policies.kyverno.io",
-        "consumers": {
-            # `kustomize build` of every policies/kyverno overlay renders
-            # ValidatingPolicy, MutatingPolicy and ImageValidatingPolicy.
+# `--rendered` holds this record to the renders, so every edge here is one a
+# render shows, except a consumer in UNRENDERED.
+CRD_PRECEDENCE: list[CrdEdge] = [
+    # The kyverno chart installs the policies.kyverno.io CRDs with its
+    # controllers, so the provider is the security ApplicationSet.
+    CrdEdge(
+        "policies.kyverno.io",
+        "addons-security.yaml",
+        {
             "kyverno-policies.yaml": "policies/kyverno renders ValidatingPolicy, MutatingPolicy and "
-            "ImageValidatingPolicy (policies.kyverno.io/v1)",
+            "ImageValidatingPolicy",
         },
-    },
-    "argo-workflows-crds.yaml": {
-        "group": "argoproj.io",
-        "consumers": {
-            # `helm template op charts/operator` renders kind: WorkflowTemplate.
-            "addons-agent-operator.yaml": "charts/operator renders a WorkflowTemplate (eks-agent-platform)",
-        },
+    ),
+    CrdEdge(
+        "argoproj.io",
+        "argo-workflows-crds.yaml",
+        {"addons-agent-operator.yaml": "the operator chart renders a WorkflowTemplate"},
         # These CRDs are sourced from argoproj/argo-workflows at the tag of the
         # controller the chart installs, so the two must move together.
         # Splitting the CRDs out of the chart created that coupling; this is
@@ -163,36 +205,303 @@ CRD_PRECEDENCE: dict[str, dict[str, Any]] = {
         # with nothing complaining.
         #
         # The controller's tag is the chart's appVersion, which no file in this
-        # repository carries, and this gate reads no registry (the appsets job is
-        # offline by design). So the pair is recorded: `chart_version` is the pin
-        # it was read at, `app_version` what that chart's Chart.yaml declares.
-        # Moving the chart pin fails here until the pair is re-read
+        # repository carries, and the offline half reads no registry. So the
+        # pair is recorded: `chart_version` is the pin it was read at,
+        # `app_version` what that chart's Chart.yaml declares. Moving the chart
+        # pin fails here until the pair is re-read
         #     helm show chart argo-workflows --repo https://argoproj.github.io/argo-helm --version <pin>
         # and the CRD source moved to the new appVersion with it.
-        "version_lock": {
+        version_lock={
             "appset": "addons-argo-workflows.yaml",
             "chart": "argo-workflows",
             "chart_version": "2.0.20",
             "app_version": "v4.1.7",
         },
-    },
-    "gateway-api-crds.yaml": {
-        "group": "gateway.networking.k8s.io",
-        "consumers": {
-            # `kustomize build addons/ai-platform/gateway-classes/overlays/<env>`
-            # renders kind: GatewayClass (gateway.networking.k8s.io/v1).
-            "addons-ai-platform-kustomize.yaml": "addons/ai-platform/gateway-classes renders the envoy-ai-gateway "
-            "GatewayClass (gateway.networking.k8s.io/v1)",
+    ),
+    # The other Gateway API users are controllers, not consumers: gateway-helm
+    # and ai-gateway-helm render no Gateway API object, the operator chart names
+    # the group only in an RBAC rule, and Envoy Gateway and the ModelGateway
+    # controller create Gateway and HTTPRoute at runtime. gateway-helm's bundled
+    # copy of these CRDs is turned off (crds.enabled: false) so this
+    # ApplicationSet is their only owner; render-addons.py fails a chart that
+    # installs one.
+    CrdEdge(
+        "gateway.networking.k8s.io",
+        "gateway-api-crds.yaml",
+        {
+            "addons-ai-platform-kustomize.yaml": "addons/ai-platform/gateway-classes renders the "
+            "envoy-ai-gateway GatewayClass",
         },
-        # The other Gateway API users are controllers, not consumers in this
-        # sense: gateway-helm and ai-gateway-helm render no Gateway API object
-        # (checked), the operator chart names the group only in an RBAC rule,
-        # and Envoy Gateway and the ModelGateway controller create Gateway and
-        # HTTPRoute at RUNTIME. gateway-helm's bundled copy of these CRDs is
-        # turned off (crds.enabled: false) so this ApplicationSet is their only
-        # owner; render-addons.py fails a chart that installs one.
-    },
+    ),
+    # prometheus-operator-crds, a bootstrap element.
+    CrdEdge(
+        "monitoring.coreos.com",
+        "addons-bootstrap.yaml",
+        {"addons-agent-operator.yaml": "the operator chart renders a ServiceMonitor"},
+    ),
+    # The external-secrets chart, a bootstrap element, installs its CRDs.
+    CrdEdge(
+        "external-secrets.io",
+        "addons-bootstrap.yaml",
+        {
+            "secret-stores.yaml": "addons/bootstrap/secret-stores renders the ClusterSecretStores, "
+            "and secret-stores-managed an ExternalSecret",
+            "dashboards.yaml": "dashboards/base renders the Grafana token's ExternalSecret",
+        },
+    ),
+    CrdEdge(
+        "cilium.io",
+        "addons-networking.yaml",
+        {"addons-agent-operator.yaml": "the operator chart renders a CiliumNetworkPolicy"},
+        registered_at_runtime="the Cilium operator registers the cilium.io CRDs when it starts, "
+        "and the chart renders none",
+    ),
+    CrdEdge(
+        "karpenter.sh",
+        "addons-karpenter.yaml",
+        {
+            "addons-operations-kustomize.yaml": "addons/operations/karpenter-resources renders the "
+            "NodePools",
+        },
+    ),
+    CrdEdge(
+        "karpenter.k8s.aws",
+        "addons-karpenter.yaml",
+        {
+            "addons-operations-kustomize.yaml": "addons/operations/karpenter-resources renders the "
+            "EC2NodeClasses",
+        },
+    ),
+    CrdEdge(
+        "grafana.integreatly.org",
+        "addons-observability.yaml",
+        {
+            "dashboards.yaml": "dashboards/base renders the Grafana CR, its datasources, folders, "
+            "dashboards, alert rule groups, contact points and notification policy",
+        },
+    ),
+    # The operator chart installs the agent platform's CRDs.
+    CrdEdge(
+        "platform.nanohype.dev",
+        "addons-agent-operator.yaml",
+        {
+            "agent-platform.yaml": "addons/ai-platform/agent-platform renders the Platform and its "
+            "Tenant",
+            "portal-tenants.yaml": "the tenant boundary manifests declare Platform and Tenant objects",
+        },
+    ),
+    CrdEdge(
+        "governance.nanohype.dev",
+        "addons-agent-operator.yaml",
+        {
+            "agent-platform.yaml": "addons/ai-platform/agent-platform renders the BudgetPolicy",
+            "portal-tenants.yaml": "the tenant boundary manifests declare BudgetPolicy objects",
+        },
+    ),
+    CrdEdge(
+        "agents.nanohype.dev",
+        "addons-agent-operator.yaml",
+        {
+            "agent-platform.yaml": "addons/ai-platform/agent-platform renders the ModelGateway",
+            "portal-tenants.yaml": "the tenant boundary manifests declare the agent-plane objects",
+        },
+    ),
+]
+
+# Consumers whose manifests no render here can see, so `--rendered` takes their
+# edges from the record alone. Their protections are checked like any other.
+UNRENDERED = {
+    "portal-tenants.yaml": "it applies the tenants repository each cluster's Secret names "
+    "(gitops/tenants-repo-url), which this checkout never holds",
 }
+
+
+def go_duration(text: Any) -> float:
+    """Seconds in a backoff duration as Argo CD parses one: a bare integer is
+    seconds, anything else is a Go duration such as "5s", "3m" or "1m30s"
+    (argo-cd v3.4.2, pkg/apis/application/v1alpha1/types.go,
+    parseStringToDuration)."""
+    s = str(text).strip()
+    if re.fullmatch(r"\d+", s):
+        return float(s)
+    units = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0}
+    part = r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)"
+    if not re.fullmatch(f"(?:{part})+", s):
+        raise ValueError(f"{text!r} is not a duration Argo CD parses")
+    return sum(float(n) * units[u] for n, u in re.findall(part, s))
+
+
+def retry_budget(retry: Mapping[str, Any]) -> float:
+    """Seconds an Application waits across every retry its policy allows.
+
+    Argo CD waits duration * factor^n before retry n, counting from 0, capped
+    at maxDuration when that is positive (argo-cd v3.4.2,
+    pkg/apis/application/v1alpha1/types.go, RetryStrategy.NextRetryAt). A
+    negative limit retries without end. Every field must be stated: the defaults
+    Argo CD falls back on live in another file, and this gate reads none of it."""
+    limit = int(retry["limit"])
+    if limit < 0:
+        return math.inf
+    backoff = retry["backoff"]
+    duration = go_duration(backoff["duration"])
+    factor = float(backoff["factor"])
+    cap = go_duration(backoff["maxDuration"])
+    total = 0.0
+    for n in range(limit):
+        wait = duration * factor**n
+        total += min(cap, wait) if cap > 0 else wait
+    return total
+
+
+CONSUMER_RETRY_SECONDS = retry_budget(CONSUMER_RETRY)
+
+
+def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
+    """Why the Applications `doc` generates could not wait for a CRD another
+    Application installs; empty when they can."""
+    spec = doc.get("spec") or {}
+    patch = spec.get("templatePatch")
+    if isinstance(patch, str) and "syncPolicy" in patch:
+        return [
+            f"{name}: its templatePatch writes syncPolicy, which this gate reads from the "
+            f"template alone, so what a consumer's Applications carry cannot be judged here"
+        ]
+    policy = ((spec.get("template") or {}).get("spec") or {}).get("syncPolicy") or {}
+    problems = []
+    if SKIP_DRY_RUN not in (policy.get("syncOptions") or []):
+        problems.append(
+            f"{name}: renders a kind another Application installs but does not set "
+            f"{SKIP_DRY_RUN}, so on a new cluster a dry run of the missing kind fails "
+            f"its whole sync"
+        )
+    retry = policy.get("retry")
+    try:
+        budget = retry_budget(retry) if isinstance(retry, Mapping) else 0.0
+    except (KeyError, TypeError, ValueError) as exc:
+        return problems + [
+            f"{name}: its retry policy does not state limit, duration, factor and "
+            f"maxDuration in a form Argo CD reads ({exc!r})"
+        ]
+    if budget < CONSUMER_RETRY_SECONDS:
+        problems.append(
+            f"{name}: retries for {budget:.0f}s in all, under the {CONSUMER_RETRY_SECONDS:.0f}s "
+            f"a consumer needs (limit {CONSUMER_RETRY['limit']}, backoff "
+            f"{CONSUMER_RETRY['backoff']}) for its provider to install the CRD"
+        )
+    return problems
+
+
+def crd_problems(
+    edges: Iterable[CrdEdge], appset_waves: Mapping[str, int], docs: Mapping[str, Any]
+) -> tuple[list[str], list[str]]:
+    """C: (problems, report lines) for every edge in the record."""
+    problems: list[str] = []
+    lines: list[str] = []
+    edges = list(edges)
+    providers = {e.provider for e in edges}
+    for name in sorted(appset_waves):
+        if name.endswith("-crds.yaml") and name not in providers:
+            problems.append(
+                f"CRD consumers: {name} installs CRDs but provides no group in "
+                f"CRD_PRECEDENCE — declare which ApplicationSets render its kinds, or "
+                f"record why none do"
+            )
+            lines.append(f"  UNDECLARED  {name}")
+
+    consumers: set[str] = set()
+    for edge in sorted(edges, key=lambda e: (e.group, e.provider)):
+        if edge.provider not in appset_waves:
+            problems.append(
+                f"CRD consumers: provider {edge.provider} ({edge.group}) is not an "
+                f"ApplicationSet with a sync-wave annotation"
+            )
+            lines.append(f"  MISSING     {edge.group:28} provider {edge.provider}")
+            continue
+        pw = appset_waves[edge.provider]
+        if not edge.consumers:
+            if not edge.note:
+                problems.append(
+                    f"CRD consumers: {edge.provider} lists no consumers of {edge.group} and "
+                    f"gives no reason — an empty edge must say why it is empty"
+                )
+                lines.append(f"  UNEXPLAINED {edge.group:28} {edge.provider} @{pw}")
+            else:
+                lines.append(f"  none        {edge.group:28} {edge.provider} @{pw}")
+            continue
+        for consumer, evidence in sorted(edge.consumers.items()):
+            if consumer not in appset_waves:
+                problems.append(
+                    f"CRD consumers: consumer {consumer} named for {edge.group} is not an "
+                    f"ApplicationSet with a sync-wave annotation"
+                )
+                lines.append(f"  MISSING     {edge.group:28} consumer {consumer}")
+                continue
+            consumers.add(consumer)
+            cw = appset_waves[consumer]
+            if pw >= cw:
+                problems.append(
+                    f"CRD consumers: {consumer} (wave {cw}) renders {edge.group} objects but "
+                    f"is not created after {edge.provider} (wave {pw}), which installs those "
+                    f"CRDs ({evidence})"
+                )
+                lines.append(
+                    f"  CONFLICT    {edge.group:28} {edge.provider} @{pw} -> {consumer} @{cw}"
+                )
+            else:
+                lines.append(
+                    f"  ok          {edge.group:28} {edge.provider} @{pw} -> {consumer} @{cw}"
+                )
+        problems.extend(version_lock_problems(edge, lines))
+
+    for consumer in sorted(consumers):
+        found = consumer_problems(consumer, docs.get(consumer) or {})
+        problems.extend(found)
+        mark = "CONFLICT" if found else "ok"
+        lines.append(
+            f"  {mark:11} {consumer} sets {SKIP_DRY_RUN} and retries for "
+            f"{CONSUMER_RETRY_SECONDS:.0f}s or more"
+        )
+    return problems, lines
+
+
+def version_lock_problems(edge: CrdEdge, lines: list[str]) -> list[str]:
+    """A CRD source split from a controller's chart, at the controller's tag."""
+    lock = edge.version_lock
+    if not lock:
+        return []
+    got = _target_revision(APPSET_DIR / edge.provider)
+    chart_ver = _chart_version(APPSET_DIR / lock["appset"], lock["chart"])
+    if chart_ver is None:
+        lines.append(f"  MISSING     version lock  {lock['chart']} in {lock['appset']}")
+        return [
+            f"CRD version lock: chart '{lock['chart']}' not found in {lock['appset']} — the "
+            f"lock cannot be evaluated"
+        ]
+    if chart_ver != lock["chart_version"]:
+        lines.append(
+            f"  STALE       version lock  records {lock['chart']} {lock['chart_version']}, "
+            f"pin is {chart_ver}"
+        )
+        return [
+            f"CRD version lock: {lock['appset']} pins chart {lock['chart']} {chart_ver}, but the "
+            f"lock records the appVersion of {lock['chart_version']} — read `helm show chart "
+            f"{lock['chart']} --version {chart_ver}`, record its appVersion here, and move "
+            f"{edge.provider} to that tag in the same commit"
+        ]
+    if got != lock["app_version"]:
+        lines.append(f"  CONFLICT    version lock  {got} != {lock['app_version']}")
+        return [
+            f"CRD version lock: {edge.provider} is pinned to '{got}' but {lock['appset']} pins "
+            f"chart {lock['chart']} {chart_ver}, whose appVersion is '{lock['app_version']}' — "
+            f"the controller and its CRDs would be different generations"
+        ]
+    lines.append(
+        f"  ok          version lock  {edge.provider} @ {got} tracks {lock['chart']} {chart_ver}"
+    )
+    return []
+
+
+# ── D. Chart locks ─────────────────────────────────────────────────────────
 
 # Pairs of charts that are one release split in two — a controller and the
 # CRD-only chart its CRDs moved into — and so must carry the same version. Each
@@ -281,7 +590,7 @@ def _single_path(spec: dict) -> str | None:
 
 
 # The README publishes a sync-wave table. It is the first thing a reader consults
-# to learn what deploys when, and nothing has ever compared it to the catalog —
+# to learn what is created when, and nothing has ever compared it to the catalog —
 # so a band whose addons were deleted goes on being documented. Wave 6 read
 # "Accelerators (gpu-operator, nvidia-dra-driver)" for as long as those addons
 # have not existed.
@@ -319,56 +628,61 @@ def documented_waves_exist(apps) -> list[str]:
     return problems
 
 
-def main() -> int:
-    appset_waves: dict[str, int] = {}
-    apps: list[tuple[str, str, str, int]] = []  # appset, category, addon, wave
-    # Applications whose wave cannot be read at all. Collected here and folded
-    # into `errors` below, where that list exists.
-    unannotated: list[str] = []
+@dataclass
+class Catalog:
+    """What the offline assertions read out of applicationsets/."""
 
-    for appset_file in sorted(APPSET_DIR.glob("*.yaml")):
+    appset_waves: dict[str, int] = field(default_factory=dict)
+    apps: list[tuple[str, str, str, int]] = field(
+        default_factory=list
+    )  # appset, category, addon, wave
+    docs: dict[str, Any] = field(default_factory=dict)
+    # Applications whose wave cannot be read at all.
+    unannotated: list[str] = field(default_factory=list)
+
+
+def read_catalog(appset_dir: pathlib.Path) -> Catalog:
+    cat = Catalog()
+    for appset_file in sorted(appset_dir.glob("*.yaml")):
         docs = gatelib.read_yaml_all(appset_file)
         doc = docs[0] if docs else {}
         if not doc or doc.get("kind") != "ApplicationSet":
             continue
         name = appset_file.name
+        cat.docs[name] = doc
         spec = doc["spec"]
         ann = doc["metadata"].get("annotations", {}) or {}
         if WAVE_ANNOTATION in ann:
-            appset_waves[name] = int(ann[WAVE_ANNOTATION])
+            cat.appset_waves[name] = int(ann[WAVE_ANNOTATION])
 
         elements = _list_elements(spec)
         if elements:
             for el in elements:
                 path = el.get("path")
-                cat = _category(name, path)
+                category = _category(name, path)
                 addon = (path or el.get("appName", "")).rsplit("/", 1)[-1]
-                apps.append((name, cat or "", addon, int(el["syncWave"])))
-        else:
-            path = _single_path(spec)
-            cat = _category(name, path)
-            tmpl_ann = spec.get("template", {}).get("metadata", {}).get("annotations", {}) or {}
-            wave = tmpl_ann.get(WAVE_ANNOTATION, ann.get(WAVE_ANNOTATION))
-            addon = (path or name).rsplit("/", 1)[-1]
-            if wave is None:
-                unannotated.append(name)
-                continue
-            apps.append((name, cat or "", addon, int(wave)))
+                cat.apps.append((name, category or "", addon, int(el["syncWave"])))
+            continue
+        path = _single_path(spec)
+        category = _category(name, path)
+        tmpl_ann = spec.get("template", {}).get("metadata", {}).get("annotations", {}) or {}
+        wave = tmpl_ann.get(WAVE_ANNOTATION, ann.get(WAVE_ANNOTATION))
+        addon = (path or name).rsplit("/", 1)[-1]
+        if wave is None:
+            cat.unannotated.append(name)
+            continue
+        cat.apps.append((name, category or "", addon, int(wave)))
+    return cat
 
-    errors: list[str] = []
-    errors.extend(
-        f"{n}: single-source Application carries no {WAVE_ANNOTATION} annotation, "
-        f"so its band cannot be checked"
-        for n in unannotated
-    )
-    errors.extend(documented_waves_exist(apps))
 
-    # A. Category ordering.
+def category_problems(appset_waves: Mapping[str, int]) -> list[str]:
+    """A: the primary ApplicationSets' waves never go backwards."""
+    problems = []
     print("Category ordering (primary appset anchors):")
     prev_cat, prev_wave = None, None
     for cat, primary in PRIMARY_ORDER:
         if primary not in appset_waves:
-            errors.append(
+            problems.append(
                 f"category '{cat}': primary appset {primary} not found or has no sync-wave"
             )
             continue
@@ -376,124 +690,52 @@ def main() -> int:
         marker = "ok"
         if prev_wave is not None and wave < prev_wave:
             marker = "CONFLICT"
-            errors.append(
-                f"category ordering: {cat} (wave {wave}) deploys before {prev_cat} "
+            problems.append(
+                f"category ordering: {cat} (wave {wave}) is created before {prev_cat} "
                 f"(wave {prev_wave}) — must be >= it"
             )
         print(f"  {marker:9} {cat:15} wave {wave:>3}  ({primary})")
         prev_cat, prev_wave = cat, wave
+    return problems
 
-    # B. Per-Application bands.
+
+def band_problems(apps: Iterable[tuple[str, str, str, int]]) -> list[str]:
+    """B: every Application's wave inside its category's band."""
+    problems = []
     print("\nPer-Application wave bands:")
     for name, cat, addon, wave in apps:
-        if cat is None:
-            errors.append(f"{name}: cannot classify addon '{addon}' into a category")
+        if not cat:
+            problems.append(f"{name}: cannot classify addon '{addon}' into a category")
             continue
         if (cat, addon, wave) in EXCEPTIONS:
             print(f"  allow     {cat:15} {addon:24} wave {wave:>3}  (documented exception)")
             continue
         if cat not in BANDS:
-            errors.append(f"{name}: category '{cat}' has no documented wave band")
+            problems.append(f"{name}: category '{cat}' has no documented wave band")
             continue
         lo, hi = BANDS[cat]
         if not lo <= wave <= hi:
-            errors.append(f"{name}: {addon} wave {wave} outside {cat} band [{lo}, {hi}]")
+            problems.append(f"{name}: {addon} wave {wave} outside {cat} band [{lo}, {hi}]")
             print(f"  CONFLICT  {cat:15} {addon:24} wave {wave:>3}  (band [{lo}, {hi}])")
+    return problems
 
-    # C. CRD precedence — the ordering A and B structurally cannot see.
-    print("\nCRD precedence (provider before every consumer):")
 
-    # Every CRD-only ApplicationSet has to be accounted for, so a new one cannot
-    # arrive without someone deciding who depends on it.
-    for name in sorted(appset_waves):
-        if name.endswith("-crds.yaml") and name not in CRD_PRECEDENCE:
-            errors.append(
-                f"CRD precedence: {name} installs CRDs but is not in "
-                f"CRD_PRECEDENCE — declare which ApplicationSets render its "
-                f"kinds, or record why none do"
-            )
-            print(f"  UNDECLARED  {name}")
+def check_offline() -> int:
+    cat = read_catalog(APPSET_DIR)
+    errors: list[str] = [
+        f"{n}: single-source Application carries no {WAVE_ANNOTATION} annotation, "
+        f"so its band cannot be checked"
+        for n in cat.unannotated
+    ]
+    errors.extend(documented_waves_exist(cat.apps))
+    errors.extend(category_problems(cat.appset_waves))
+    errors.extend(band_problems(cat.apps))
 
-    for provider, edge in sorted(CRD_PRECEDENCE.items()):
-        group = edge["group"]
-        if provider not in appset_waves:
-            errors.append(
-                f"CRD precedence: provider {provider} ({group}) is not an "
-                f"ApplicationSet with a sync-wave annotation"
-            )
-            print(f"  MISSING   {group:28} provider {provider}")
-            continue
-        pw = appset_waves[provider]
-        if not edge["consumers"]:
-            if not edge.get("note"):
-                errors.append(
-                    f"CRD precedence: {provider} lists no consumers and gives no "
-                    f"reason — an empty edge must say why it is empty"
-                )
-                print(f"  UNEXPLAINED {group:28} {provider} @{pw}")
-            else:
-                print(
-                    f"  none      {group:28} {provider} @{pw} "
-                    f"(no ApplicationSet renders this group)"
-                )
-            continue
-        for consumer, evidence in sorted(edge["consumers"].items()):
-            if consumer not in appset_waves:
-                errors.append(
-                    f"CRD precedence: consumer {consumer} named for {group} is "
-                    f"not an ApplicationSet with a sync-wave annotation"
-                )
-                print(f"  MISSING   {group:28} consumer {consumer}")
-                continue
-            cw = appset_waves[consumer]
-            if pw >= cw:
-                errors.append(
-                    f"CRD precedence: {consumer} (wave {cw}) renders {group} "
-                    f"manifests but {provider} installs those CRDs at wave {pw} "
-                    f"— the CRDs must exist first ({evidence})"
-                )
-                print(f"  CONFLICT  {group:28} {provider} @{pw} -> {consumer} @{cw}")
-            else:
-                print(f"  ok        {group:28} {provider} @{pw} -> {consumer} @{cw}")
-
-        lock = edge.get("version_lock")
-        if not lock:
-            continue
-        got = _target_revision(APPSET_DIR / provider)
-        chart_ver = _chart_version(APPSET_DIR / lock["appset"], lock["chart"])
-        if chart_ver is None:
-            errors.append(
-                f"CRD version lock: chart '{lock['chart']}' not found in "
-                f"{lock['appset']} — the lock cannot be evaluated"
-            )
-            print(f"  MISSING   version lock  {lock['chart']} in {lock['appset']}")
-            continue
-        if chart_ver != lock["chart_version"]:
-            errors.append(
-                f"CRD version lock: {lock['appset']} pins chart {lock['chart']} "
-                f"{chart_ver}, but the lock records the appVersion of "
-                f"{lock['chart_version']} — read `helm show chart {lock['chart']} "
-                f"--version {chart_ver}`, record its appVersion here, and move "
-                f"{provider} to that tag in the same commit"
-            )
-            print(
-                f"  STALE     version lock  records {lock['chart']} "
-                f"{lock['chart_version']}, pin is {chart_ver}"
-            )
-            continue
-        want = lock["app_version"]
-        if got != want:
-            errors.append(
-                f"CRD version lock: {provider} is pinned to '{got}' but "
-                f"{lock['appset']} pins chart {lock['chart']} {chart_ver}, whose "
-                f"appVersion is '{want}' — the controller and its CRDs "
-                f"would be different generations"
-            )
-            print(f"  CONFLICT  version lock  {got} != {want}")
-        else:
-            print(
-                f"  ok        version lock  {provider} @ {got} tracks {lock['chart']} {chart_ver}"
-            )
+    print("\nCRD consumers (created after the provider, and able to wait for it):")
+    crd, lines = crd_problems(CRD_PRECEDENCE, cat.appset_waves, cat.docs)
+    errors.extend(crd)
+    for line in lines:
+        print(line)
 
     print("\nChart locks (a controller and its CRD chart at one version):")
     lock_problems = chart_locks()
@@ -507,8 +749,258 @@ def main() -> int:
         for e in errors:
             print(f"  - {e}", file=sys.stderr)
         return 1
-    print(f"\nAll {len(apps)} Applications respect the documented wave ordering.")
+    print(f"\nAll {len(cat.apps)} Applications respect the documented wave ordering.")
     return 0
+
+
+# ── --rendered: the record against the renders ─────────────────────────────
+
+# Seconds one kustomize build may run before the gate gives up on it.
+KUSTOMIZE_TIMEOUT = 300
+
+Edge = tuple[str, str, str]  # (group, provider ApplicationSet, consumer ApplicationSet)
+App = tuple[str, str]  # (ApplicationSet, the Application's source path)
+
+
+def _load(name: str, file: str) -> ModuleType:
+    """A sibling gate, loaded by path: its file name is hyphenated."""
+    path = pathlib.Path(__file__).resolve().parent / file
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader, f"{path} is not loadable as a module"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # a dataclass resolves its annotations here
+    spec.loader.exec_module(module)
+    return module
+
+
+_ManifestLoader: Any = type("_ManifestLoader", (getattr(yaml, "CSafeLoader", yaml.SafeLoader),), {})
+# A plain `=` scalar resolves to YAML 1.1's value tag, which a safe loader has no
+# constructor for; the API server reads it as the string "=".
+_ManifestLoader.add_constructor(
+    "tag:yaml.org,2002:value", lambda loader, node: loader.construct_scalar(node)
+)
+
+
+def manifest_kinds(text: str) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """(the (group, kind) of every object, the (group, kind) every CRD defines)."""
+    kinds: set[tuple[str, str]] = set()
+    crds: set[tuple[str, str]] = set()
+    for doc in yaml.load_all(text, Loader=_ManifestLoader):
+        if not isinstance(doc, dict) or not doc.get("kind"):
+            continue
+        api_version = str(doc.get("apiVersion", ""))
+        group = api_version.partition("/")[0] if "/" in api_version else ""
+        kinds.add((group, str(doc["kind"])))
+        if doc["kind"] == "CustomResourceDefinition" and group == "apiextensions.k8s.io":
+            spec = doc.get("spec") or {}
+            crds.add((str(spec.get("group")), str((spec.get("names") or {}).get("kind"))))
+    return kinds, crds
+
+
+def plurals(kind: str) -> set[str]:
+    """The plural names a CRD for `kind` could carry, for a CRD recorded by name."""
+    lower = kind.lower()
+    out = {lower + "s", lower + "es"}
+    if lower.endswith("y"):
+        out.add(lower[:-1] + "ies")
+    return out
+
+
+@dataclass
+class Fleet:
+    """What every Application renders and installs, by Application."""
+
+    renders: dict[App, set[tuple[str, str]]] = field(default_factory=dict)
+    installs: dict[App, set[tuple[str, str]]] = field(default_factory=dict)
+    # CRDs recorded rather than rendered: a whole group, or a CRD by name.
+    group_owners: dict[str, set[App]] = field(default_factory=dict)
+    named_owners: dict[tuple[str, str], set[App]] = field(default_factory=dict)  # (group, plural)
+
+    def add(self, app: App, text: str) -> None:
+        kinds, crds = manifest_kinds(text)
+        self.renders.setdefault(app, set()).update(kinds)
+        self.installs.setdefault(app, set()).update(crds)
+
+    def providers(self, group: str, kind: str) -> set[App]:
+        found = {a for a, crds in self.installs.items() if (group, kind) in crds}
+        found |= self.group_owners.get(group, set())
+        for plural in plurals(kind):
+            found |= self.named_owners.get((group, plural), set())
+        return found
+
+    def edges(self) -> set[Edge]:
+        out: set[Edge] = set()
+        for app, kinds in self.renders.items():
+            for group, kind in kinds:
+                for provider in self.providers(group, kind):
+                    if provider != app:
+                        out.add((group, provider[0], app[0]))
+        return out
+
+
+def render_fleet(edges: Iterable[CrdEdge]) -> tuple[Fleet, list[str]]:
+    """Render every Application this checkout can see; (fleet, what could not be read)."""
+    ra = _load("render_addons", "render-addons.py")
+    dms = _load("check_directory_manifest_size", "check-directory-manifest-size.py")
+    fleet = Fleet()
+    failures: list[str] = []
+
+    for unit in ra.discover():
+        if unit.chart in ra.SKIP_CHARTS:
+            continue
+        for env in ra.ENVIRONMENTS:
+            ok, message, manifest = ra.template(unit, env)
+            if not ok:
+                failures.append(f"{unit.chart}@{unit.version} ({env}) did not render: {message}")
+            elif message == "rendered":
+                fleet.add((unit.appset, unit.path), manifest)
+
+    envs = dms.environments()
+    owners = {d.appset for d in ra.DIRECTORY_OWNERS}
+    for path in sorted(APPSET_DIR.glob("*.yaml")):
+        for doc in gatelib.read_yaml_all(path):
+            if not isinstance(doc, dict) or doc.get("kind") != "ApplicationSet":
+                continue
+            for src in dms.sources_of(doc):
+                failures += _render_source(fleet, dms, path.name, doc, src, envs, owners)
+
+    for d in ra.DIRECTORY_OWNERS:
+        app = (d.appset, d.source[2])
+        for group in d.crd_groups:
+            fleet.group_owners.setdefault(group, set()).add(app)
+        for key in d.objects:
+            kind, _, name = key.partition("/")
+            if kind == "CustomResourceDefinition":
+                plural, _, group = name.partition(".")
+                fleet.named_owners.setdefault((group, plural), set()).add(app)
+    for edge in edges:
+        if edge.registered_at_runtime:
+            fleet.group_owners.setdefault(edge.group, set()).add((edge.provider, "<runtime>"))
+    return fleet, failures
+
+
+def _render_source(
+    fleet: Fleet,
+    dms: ModuleType,
+    appset: str,
+    doc: dict,
+    src: dict,
+    envs: list[str],
+    owners: set[str],
+) -> list[str]:
+    """Render one ApplicationSet source into `fleet`; what could not be read."""
+    if "path" not in src:
+        return []  # a chart source, rendered through render-addons.py's units, or a $values ref
+    if dms.explicit_type(src) == "Helm":
+        return [f"{appset} reads a Helm chart from a path, which nothing here renders"]
+    if dms.URL_ANNOTATION not in str(src.get("repoURL", "")):
+        if appset in owners or appset in UNRENDERED:
+            return []
+        return [
+            f"{appset} reads {src.get('repoURL')} at {src.get('targetRevision')}, which nothing "
+            f"here renders: record what it installs in render-addons.py's DIRECTORY_OWNERS, or "
+            f"why its edges cannot be rendered in UNRENDERED"
+        ]
+    failures = []
+    for expanded in dms.expansions(str(src["path"]), doc, envs):
+        local = REPO_ROOT / expanded
+        if "{{" in expanded or not local.is_dir():
+            continue
+        kind = dms.explicit_type(src) or dms.discovered_type(local)
+        app = (appset, expanded.split("/overlays/", 1)[0])
+        if kind == "Kustomize":
+            proc = gatelib.run(
+                ["kustomize", "build", "--enable-helm", str(local)],
+                timeout=KUSTOMIZE_TIMEOUT,
+                what=f"kustomize build of {expanded}",
+            )
+            if proc.returncode != 0:
+                failures.append(f"kustomize could not build {expanded}: {proc.stderr.strip()}")
+                continue
+            fleet.add(app, proc.stdout)
+            continue
+        recurse = bool((src.get("directory") or {}).get("recurse"))
+        files = local.rglob("*") if recurse else local.glob("*")
+        for f in sorted(files):
+            if f.suffix in (".yaml", ".yml") and f.is_file():
+                fleet.add(app, f.read_text(encoding="utf-8"))
+    return failures
+
+
+def recorded_edges(edges: Iterable[CrdEdge]) -> set[Edge]:
+    """The record's edges a render can show: every one but an UNRENDERED consumer's."""
+    return {
+        (e.group, e.provider, consumer)
+        for e in edges
+        for consumer in e.consumers
+        if consumer not in UNRENDERED
+    }
+
+
+def edge_drift(derived: set[Edge], recorded: set[Edge]) -> list[str]:
+    problems = [
+        f"{consumer} renders {group} objects, whose CRDs {provider} installs, and "
+        f"CRD_PRECEDENCE does not say so: record the edge and give {consumer} "
+        f"{SKIP_DRY_RUN} and the consumer retry"
+        for group, provider, consumer in sorted(derived - recorded)
+    ]
+    problems += [
+        f"CRD_PRECEDENCE says {consumer} renders {group} objects that {provider} installs, "
+        f"and no render shows it: correct the record"
+        for group, provider, consumer in sorted(recorded - derived)
+    ]
+    return problems
+
+
+def check_rendered() -> int:
+    fleet, failures = render_fleet(CRD_PRECEDENCE)
+    if failures:
+        print("Cannot run: the fleet did not render, so its CRD edges cannot be derived:")
+        for f in failures:
+            print(f"  {f}")
+        return gatelib.CANNOT_RUN
+    derived = fleet.edges()
+    if not fleet.renders or not derived:
+        print(
+            f"Cannot run: rendered {len(fleet.renders)} Application(s) and found "
+            f"{len(derived)} CRD edge(s). Every catalog has some, so the derivation read "
+            f"nothing, and a clean comparison would describe the derivation, not the fleet."
+        )
+        return gatelib.CANNOT_RUN
+    recorded = recorded_edges(CRD_PRECEDENCE)
+    print(f"Rendered {len(fleet.renders)} Applications; {len(derived)} CRD edge(s):")
+    for group, provider, consumer in sorted(derived):
+        mark = "ok" if (group, provider, consumer) in recorded else "UNRECORDED"
+        print(f"  {mark:10} {group:28} {provider} -> {consumer}")
+    for consumer, reason in sorted(UNRENDERED.items()):
+        print(f"  recorded   {consumer}: not rendered, because {reason}")
+    problems = edge_drift(derived, recorded)
+    if problems:
+        print(
+            f"\n{len(problems)} difference(s) between the renders and CRD_PRECEDENCE:",
+            file=sys.stderr,
+        )
+        for p in problems:
+            print(f"  - {p}", file=sys.stderr)
+        return 1
+    print(
+        "\nEvery CRD edge the fleet renders is in CRD_PRECEDENCE, and every recorded edge renders."
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--rendered",
+        action="store_true",
+        help="derive the CRD edges from the fleet's renders and compare them with CRD_PRECEDENCE "
+        "(needs the chart cache, helm and kustomize)",
+    )
+    args = ap.parse_args(argv)
+    return check_rendered() if args.rendered else check_offline()
 
 
 if __name__ == "__main__":
