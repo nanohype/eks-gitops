@@ -30,7 +30,7 @@ spec:
                   # (docs/configuration/pod-security.md).
                   chartRepo: https://prometheus-community.github.io/helm-charts
                   chart: kube-state-metrics
-                  chartVersion: 8.8.0
+                  chartVersion: 9.1.1
                   path: addons/observability/kube-state-metrics
                   syncWave: "29"
                 # loki and tempo live in their own addons-loki / addons-tempo
