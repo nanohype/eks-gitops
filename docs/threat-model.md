@@ -334,6 +334,15 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   those pods hold leader election and the task runner as well. Separating them
   takes new ServiceAccounts that landing-zone associates with the query and
   ingestion roles.
+- **Residual** — Druid's Jetty runs with its strict SNI host check off
+  (catalog/druid/values.yaml:117), so it no longer refuses a request whose Host
+  its certificate does not name. TLS and the requested client certificate are
+  unchanged. The kubelet probes each pod and the overlord reaches each peon at
+  the pod's IP, which the chart's one certificate cannot carry, and with the
+  check on no pod became Ready. Turning it back on needs a Host header on each
+  probe, stable FQDNs for the broker and router, and per-pod certificates that
+  carry the pod IP for peons. `scripts/check-druid-runtime.py` fails a render
+  that turns it on before then.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

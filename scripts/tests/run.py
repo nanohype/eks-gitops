@@ -164,6 +164,10 @@ EXPECTED = (
     # The one render of the catalog's own charts, which every renderer of them
     # goes through, the image gates included.
     "test_catalog",
+    # What Druid needs from the catalog's Druid chart: whole properties lines,
+    # the container it reads a peon's log from, a root log level, and the hosts
+    # a strict SNI host check would require.
+    "test_druid_runtime",
     # Every AWS account id a workflow reads is a secret masked first, and the
     # vendored mask script is the copy its record names.
     "test_workflow_id_masking",
@@ -277,6 +281,10 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # What the image gates scan of a catalog chart is what this renders, so a
     # branch no test reaches here is a population nothing proves.
     "scripts/catalog.py": (100, 100),
+    # Its tests reach every line and branch: the four checks, the version its
+    # cited Druid source was read at, and the run. Held at 100 rather than a
+    # ratchet, so a branch added without a test fails here.
+    "scripts/check-druid-runtime.py": (100, 100),
     # The control-exempt gates. Six of them read a registry or grafana.com, and
     # each one's test module runs its orchestrator end to end against fakes
     # (TheGateRunWhole), so these floors hold the run as well as the verdict.

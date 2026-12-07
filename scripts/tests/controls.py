@@ -89,6 +89,7 @@ IDENTIFIES = {
     "check-policy-validity.py": "best-practices",
     "check-renovate-coverage.py": "customManager",
     "check-serviceaccount-bindings.py": "druid",
+    "check-druid-runtime.py": "catalog/druid/chart",
     # The mask script's control weakens the script and runs its own --self-test,
     # whose verdict names the cases that stopped holding, not a file.
     "mask-aws-ids.sh": "mask-aws-ids self-test FAILED",
@@ -521,6 +522,22 @@ def m_serviceaccount_bindings(root):
     )
 
 
+def m_druid_runtime(root):
+    """Rename the peon's container away from the one Druid reads its log from.
+
+    The gate renders catalog/*/chart and requires the task runner's PodTemplate
+    to carry a container named main. Under any other name, the log the task
+    runner stores for each task is the API server's error.
+    """
+    return _sub(
+        root,
+        "catalog/druid/chart/templates/task/base/template.yaml",
+        "          - name: main\n",
+        "          - name: " + MARKER + "\n",
+        marker=MARKER,
+    )
+
+
 def m_alert_coverage(root):
     """Break the `== bool 0` rule that covers a sibling's `!= 0` guard.
 
@@ -766,6 +783,7 @@ CONTROLS = {
         "a pod naming an absent ServiceAccount",
         m_serviceaccount_bindings,
     ),
+    "check-druid-runtime.py": ("a peon container Druid reads no log from", m_druid_runtime),
     "check-alert-coverage.py": ("an alert on an unexported KSM field", m_alert_coverage),
     "check-alert-severity-routes.py": (
         "a severity label that routes nowhere",

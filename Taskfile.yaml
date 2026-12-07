@@ -259,6 +259,11 @@ tasks:
       - cd scripts/podsecurity && go test ./...
       - ./scripts/check-pod-security.py
 
+  validate:druid-runtime:
+    desc: "Druid runtime gate — the catalog's Druid chart renders the properties, peon container, root log level and TLS hosts Druid needs to run"
+    cmds:
+      - ./scripts/check-druid-runtime.py
+
   validate:externalsecret-keys:
     desc: "ExternalSecret key gate — each names its remote secret once, and the delivering appset patches it"
     cmds:
@@ -287,7 +292,10 @@ tasks:
       - ./scripts/check-athena-panel-columns.py
 
   validate:
-    desc: Run every gate this repo can run offline — lint, build, helm-render, schema, sync waves, label values, appset render, policy admission, pod security, and the reference/derivation gates
+    desc: >-
+      Run every gate this repo can run offline — lint, build, helm-render, schema,
+      sync waves, label values, appset render, policy admission, pod security, the
+      Druid runtime, and the reference/derivation gates
     deps:
       - lint:yaml
       - lint:python
@@ -301,6 +309,7 @@ tasks:
       - validate:appset-render
       - validate:policy-admission
       - validate:pod-security
+      - validate:druid-runtime
       - validate:externalsecret-keys
       - validate:secret-store-refs
       - validate:directory-manifest-size

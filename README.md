@@ -12,7 +12,7 @@ GitOps configuration for EKS cluster addons, managed by ArgoCD. The EKS ArgoCD a
 - **Sync wave ordering** — deterministic deployment order across addon categories
 - **Four environments** — development, staging, production (workload clusters), plus hub (the eks-fleet control plane, observability + bootstrap only), each with appropriate sizing and policies
 - **Pod Security Admission** — every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it ([docs/configuration/pod-security.md](docs/configuration/pod-security.md))
-- **CI validation** — YAML lint, per-env render → schema → misconfiguration scan, helm-render, policy-admission, pod security, ApplicationSet schema, sync-wave, and secret-scan gates on every PR
+- **CI validation** — YAML lint, per-env render → schema → misconfiguration scan, helm-render, policy-admission, pod security, Druid runtime, ApplicationSet schema, sync-wave, and secret-scan gates on every PR
 
 ## Companion Repository
 
