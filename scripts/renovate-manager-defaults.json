@@ -8,7 +8,7 @@
   ],
   "generated": {
     "by": "scripts/check-renovate-defaults.mjs --write",
-    "renovate": "44.264.1"
+    "renovate": "45.14.1"
   },
   "managers": {
     "argocd": [],
