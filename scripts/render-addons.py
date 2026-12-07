@@ -474,6 +474,28 @@ def directory_owner_drift(
 def render(
     unit: Unit, env: str | None, objects: dict[str, set[str]] | None = None
 ) -> tuple[bool, str]:
+    """Render `unit` for `env` and record the cluster-scoped objects it installs
+    in `objects`. (ok, message): "rendered", "no env delta", or why it failed."""
+    ok, message, manifest = template(unit, env)
+    if not ok or message != "rendered":
+        return (ok, message)
+    if objects is not None:
+        try:
+            keys = cluster_objects(manifest)
+        except yaml.YAMLError as e:
+            return (False, f"the render is not YAML ArgoCD could apply: {e}")
+        for key in keys:
+            objects.setdefault(key, set()).add(unit.owner)
+    return (True, "rendered")
+
+
+def template(unit: Unit, env: str | None) -> tuple[bool, str, str]:
+    """`helm template` `unit` for `env` the way ArgoCD renders it.
+
+    (ok, message, manifest): the manifest stream when message is "rendered",
+    and an empty one when the unit has no delta for `env` or the render failed.
+    scripts/check-sync-waves.py --rendered reads the stream for the kinds each
+    Application renders."""
     # The directory is the discriminator, and it has to be checked first.
     #
     # "this addon has no delta for this environment" and "the ApplicationSet
@@ -489,6 +511,7 @@ def render(
         return (
             False,
             f"path '{unit.path}' does not exist — the ApplicationSet element points at nothing",
+            "",
         )
 
     base = unit_dir / "values.yaml"
@@ -498,7 +521,7 @@ def render(
     if env is not None:
         env_file = unit_dir / f"values-{env}.yaml"
         if not env_file.exists():
-            return (True, "no env delta")  # addon not deployed to this env
+            return (True, "no env delta", "")  # addon not deployed to this env
         value_files.append(env_file)
 
     archive = gatelib.chart_archive_or_exit(unit.source, unit.chart, unit.version)
@@ -523,15 +546,8 @@ def render(
 
     proc = gatelib.run(cmd, timeout=RENDER_TIMEOUT, what=f"helm template of {unit.chart}")
     if proc.returncode != 0:
-        return (False, proc.stderr.strip() or proc.stdout.strip())
-    if objects is not None:
-        try:
-            keys = cluster_objects(proc.stdout)
-        except yaml.YAMLError as e:
-            return (False, f"the render is not YAML ArgoCD could apply: {e}")
-        for key in keys:
-            objects.setdefault(key, set()).add(unit.owner)
-    return (True, "rendered")
+        return (False, proc.stderr.strip() or proc.stdout.strip(), "")
+    return (True, "rendered", proc.stdout)
 
 
 def stale_skips(units: list[Unit]) -> list[tuple[str, str]]:

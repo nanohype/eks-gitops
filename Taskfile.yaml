@@ -233,9 +233,10 @@ tasks:
       - ./scripts/check-renovate-coverage.py
 
   validate:sync-waves:
-    desc: "Sync-wave gate — documented category ordering holds across the appsets"
+    desc: "Sync-wave gate — the documented creation order, every CRD consumer able to wait for its CRDs, and the consumer record held to the fleet's renders"
     cmds:
       - ./scripts/check-sync-waves.py
+      - ./scripts/check-sync-waves.py --rendered
 
   validate:label-values:
     desc: "Label-value gate — every k8s label value satisfies the API server's grammar"

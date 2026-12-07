@@ -59,7 +59,12 @@ development, staging, and production clusters.
 
 ## Sync Wave Ordering
 
-Sync waves ensure addons deploy in the correct dependency order:
+Sync waves order when each category's Applications are created. The app-of-apps moves to
+the next wave once the ApplicationSets in the current one have generated their
+Applications, not once those have synced, so waves do not make one Application wait for
+another's sync. An Application that renders a kind whose CRD another installs carries
+`SkipDryRunOnMissingResource=true` and ten retries instead; `scripts/check-sync-waves.py`
+records every such consumer in `CRD_PRECEDENCE` and holds both.
 
 ```mermaid
 graph LR

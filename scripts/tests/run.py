@@ -255,7 +255,11 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     "scripts/check-named-things.py": (42, 34),
     "scripts/check-renovate-coverage.py": (90, 84),
     "scripts/check-label-values.py": (59, 58),
-    "scripts/check-sync-waves.py": (14, 1),
+    # Its tests reach every line and branch: the four assertions, the retry
+    # arithmetic Argo CD's backoff follows, and the derivation that holds the
+    # CRD record to the fleet's renders, run whole against stand-ins. Held at
+    # 100, so a consumer check added without a test fails here.
+    "scripts/check-sync-waves.py": (100, 100),
     "scripts/gatelib.py": (73, 80),
     # The registry client checks every chart archive against a digest and
     # handles a pull token. That puts it on a security-critical path, the one

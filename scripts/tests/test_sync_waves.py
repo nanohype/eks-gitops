@@ -1,18 +1,52 @@
-"""Unit tests for the sync-wave gate's category resolution.
+"""Unit tests for the sync-wave gate.
 
 `_category` decides which band an Application is checked against. If it returns
 None for something it should classify, that Application is silently unchecked —
-the gate reports success having examined nothing about it.
+the gate reports success having examined nothing about it. The CRD-consumer
+assertion decides whether an Application that renders another Application's
+custom resources can wait for their CRDs, and `--rendered` holds the record it
+reads to what the fleet renders.
 """
 
+from __future__ import annotations
+
+import contextlib
+import io
+import math
 import pathlib
 import re
+import subprocess
+import tempfile
+import types
 import unittest
+from typing import Any
+from unittest import mock
 
 import yaml
 from gateloader import load
 
 sw = load("check-sync-waves")
+
+PROTECTED: dict[str, Any] = {
+    "syncOptions": ["ServerSideApply=true", sw.SKIP_DRY_RUN],
+    "retry": sw.CONSUMER_RETRY,
+}
+
+
+def appset(policy: dict[str, Any] | None = None, patch: str | None = None) -> dict[str, Any]:
+    """An ApplicationSet whose template carries `policy` as its syncPolicy."""
+    spec: dict[str, Any] = {"template": {"spec": {"syncPolicy": policy or {}}}}
+    if patch is not None:
+        spec["templatePatch"] = patch
+    return {"kind": "ApplicationSet", "spec": spec}
+
+
+def quiet(fn, *args, **kwargs):
+    """Call `fn` with its stdout and stderr swallowed; (result, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        result = fn(*args, **kwargs)
+    return result, out.getvalue(), err.getvalue()
 
 
 class CategoryFromPath(unittest.TestCase):
@@ -32,6 +66,9 @@ class CategoryFromPath(unittest.TestCase):
 
     def test_unknown_file_without_path_is_none(self):
         self.assertIsNone(sw._category("not-a-known-appset.yaml", None))
+
+    def test_a_path_outside_addons_falls_back_too(self):
+        self.assertEqual(sw._category("dashboards.yaml", "dashboards/base"), "apps")
 
 
 class BandsAreCoherent(unittest.TestCase):
@@ -67,9 +104,9 @@ class TheCheckedSequenceIsTheDocumentedOne(unittest.TestCase):
 
 class PolicyCRDsPrecedeThePolicies(unittest.TestCase):
     """Every kind the kyverno-policies Applications render comes from the
-    kyverno chart, so its group must be an edge the gate orders."""
+    kyverno chart, so its group must be an edge the gate holds."""
 
-    def test_every_rendered_policy_group_is_an_ordered_edge(self):
+    def test_every_rendered_policy_group_is_a_recorded_edge(self):
         root = pathlib.Path(__file__).resolve().parent.parent.parent / "policies" / "kyverno"
         groups = set()
         for path in root.glob("*/base/*.yaml"):
@@ -79,24 +116,236 @@ class PolicyCRDsPrecedeThePolicies(unittest.TestCase):
                     if group != "kustomize.config.k8s.io":
                         groups.add(group)
         self.assertTrue(groups, "no policy manifest was read")
-        ordered = {
-            edge["group"]
-            for edge in sw.CRD_PRECEDENCE.values()
-            if "kyverno-policies.yaml" in edge["consumers"]
+        held = {
+            edge.group for edge in sw.CRD_PRECEDENCE if "kyverno-policies.yaml" in edge.consumers
         }
-        self.assertEqual(groups - ordered, set())
+        self.assertEqual(groups - held, set())
 
 
-if __name__ == "__main__":
-    unittest.main()
+class Durations(unittest.TestCase):
+    """Argo CD reads a backoff duration as seconds when bare, else as Go does."""
+
+    def test_the_forms_argo_cd_reads(self):
+        for text, seconds in {
+            "5s": 5.0,
+            "3m": 180.0,
+            "1h": 3600.0,
+            "1m30s": 90.0,
+            "1.5m": 90.0,
+            "500ms": 0.5,
+            "250us": 0.00025,
+            "100ns": 1e-7,
+            "7": 7.0,
+            7: 7.0,
+        }.items():
+            with self.subTest(text=text):
+                self.assertAlmostEqual(sw.go_duration(text), seconds)
+
+    def test_what_argo_cd_refuses(self):
+        for text in ("", "5 s", "5x", "-5s", "s", "1.5"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                sw.go_duration(text)
+
+
+class RetryBudget(unittest.TestCase):
+    """Retry n waits duration * factor^n, from n = 0, capped at maxDuration."""
+
+    def test_the_consumer_retry_is_about_seventeen_minutes(self):
+        self.assertEqual(sw.CONSUMER_RETRY_SECONDS, 1035)
+
+    def test_the_five_retries_every_appset_carried(self):
+        retry = {"limit": 5, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+        self.assertEqual(sw.retry_budget(retry), 155)
+
+    def test_no_retries_wait_nothing(self):
+        self.assertEqual(sw.retry_budget({**sw.CONSUMER_RETRY, "limit": 0}), 0)
+
+    def test_a_negative_limit_retries_without_end(self):
+        self.assertEqual(sw.retry_budget({**sw.CONSUMER_RETRY, "limit": -1}), math.inf)
+
+    def test_a_cap_of_zero_caps_nothing(self):
+        retry = {"limit": 3, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "0s"}}
+        self.assertEqual(sw.retry_budget(retry), 5 + 10 + 20)
+
+    def test_an_unstated_field_is_not_guessed(self):
+        with self.assertRaises(KeyError):
+            sw.retry_budget({"limit": 10, "backoff": {"duration": "5s", "factor": 2}})
+
+
+class ConsumerProblems(unittest.TestCase):
+    def test_a_protected_consumer_has_none(self):
+        self.assertEqual(sw.consumer_problems("a.yaml", appset(PROTECTED)), [])
+
+    def test_a_consumer_without_the_dry_run_skip(self):
+        problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "syncOptions": []}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn(sw.SKIP_DRY_RUN, problems[0])
+
+    def test_a_consumer_with_the_old_retry(self):
+        retry = {"limit": 5, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+        problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "retry": retry}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("retries for 155s in all, under the 1035s", problems[0])
+
+    def test_a_consumer_with_no_retry_at_all(self):
+        problems = sw.consumer_problems("a.yaml", appset({"syncOptions": [sw.SKIP_DRY_RUN]}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("retries for 0s", problems[0])
+
+    def test_a_retry_argo_cd_cannot_read(self):
+        problems = sw.consumer_problems(
+            "a.yaml",
+            appset({"syncOptions": [], "retry": {"limit": 10, "backoff": {"duration": "x"}}}),
+        )
+        self.assertEqual(len(problems), 2)
+        self.assertIn(sw.SKIP_DRY_RUN, problems[0])
+        self.assertIn("does not state limit, duration, factor and maxDuration", problems[1])
+
+    def test_a_template_patch_writing_the_sync_policy_cannot_be_judged(self):
+        problems = sw.consumer_problems(
+            "a.yaml", appset(PROTECTED, patch="spec:\n  syncPolicy:\n    retry: {}\n")
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("templatePatch writes syncPolicy", problems[0])
+
+    def test_a_template_patch_elsewhere_is_read_through(self):
+        self.assertEqual(
+            sw.consumer_problems("a.yaml", appset(PROTECTED, patch="metadata:\n  labels: {}\n")),
+            [],
+        )
+
+    def test_an_appset_with_no_spec(self):
+        self.assertEqual(len(sw.consumer_problems("a.yaml", {})), 2)
+
+
+class CrdProblems(unittest.TestCase):
+    WAVES = {"p.yaml": 1, "c.yaml": 5, "d.yaml": 5, "x-crds.yaml": 0}
+
+    def judge(self, edges, waves=None, docs=None):
+        if docs is None:
+            docs = {"c.yaml": appset(PROTECTED), "d.yaml": appset(PROTECTED)}
+        return sw.crd_problems(edges, self.WAVES if waves is None else waves, docs)
+
+    def test_a_held_edge(self):
+        problems, lines = self.judge(
+            [
+                sw.CrdEdge("g.io", "p.yaml", {"c.yaml": "renders a G"}),
+                sw.CrdEdge("h.io", "x-crds.yaml", note="nothing renders an H yet"),
+            ]
+        )
+        self.assertEqual(problems, [])
+        self.assertTrue(any(line.startswith("  ok          g.io") for line in lines))
+        self.assertTrue(any(line.startswith("  none        h.io") for line in lines))
+        self.assertTrue(
+            any("c.yaml sets SkipDryRunOnMissingResource=true" in line for line in lines)
+        )
+
+    def test_a_consumer_created_with_its_provider(self):
+        problems, _ = self.judge(
+            [
+                sw.CrdEdge("g.io", "p.yaml", {"c.yaml": "renders a G"}),
+                sw.CrdEdge("h.io", "x-crds.yaml", note="n"),
+            ],
+            waves={**self.WAVES, "c.yaml": 1},
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is not created after p.yaml (wave 1)", problems[0])
+
+    def test_a_crd_appset_that_provides_nothing(self):
+        problems, lines = self.judge([sw.CrdEdge("g.io", "p.yaml", {"c.yaml": "renders a G"})])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x-crds.yaml installs CRDs but provides no group", problems[0])
+        self.assertIn("  UNDECLARED  x-crds.yaml", lines)
+
+    def test_names_that_are_not_annotated_appsets(self):
+        problems, _ = self.judge(
+            [
+                sw.CrdEdge("g.io", "gone.yaml", {"c.yaml": "renders a G"}),
+                sw.CrdEdge("h.io", "x-crds.yaml", {"gone.yaml": "renders an H"}),
+            ]
+        )
+        self.assertEqual(len(problems), 2)
+        self.assertIn("provider gone.yaml (g.io) is not an ApplicationSet", problems[0])
+        self.assertIn("consumer gone.yaml named for h.io is not an ApplicationSet", problems[1])
+
+    def test_an_empty_edge_must_say_why(self):
+        problems, _ = self.judge([sw.CrdEdge("h.io", "x-crds.yaml")])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("gives no reason", problems[0])
+
+    def test_a_consumer_is_judged_once_whatever_its_edges(self):
+        problems, _ = self.judge(
+            [
+                sw.CrdEdge("g.io", "p.yaml", {"c.yaml": "renders a G"}),
+                sw.CrdEdge("h.io", "x-crds.yaml", {"c.yaml": "renders an H"}),
+            ],
+            docs={"c.yaml": appset({})},
+        )
+        self.assertEqual(len(problems), 2)  # the dry-run skip and the retry, once each
+
+
+class VersionLock(unittest.TestCase):
+    """A CRD source split from a controller's chart moves with the chart."""
+
+    LOCK = {
+        "appset": "chart.yaml",
+        "chart": "wf",
+        "chart_version": "2.0.0",
+        "app_version": "v4.0.0",
+    }
+
+    def problems(self, chart_version: str, crd_revision: str, chart: str = "wf"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        source = {
+            "repoURL": "https://github.com/argoproj/argo-workflows",
+            "targetRevision": crd_revision,
+        }
+        crds = {"spec": {"template": {"spec": {"source": source}}}}
+        (root / "crds.yaml").write_text(yaml.safe_dump(crds))
+        pin = {"chart": chart, "targetRevision": chart_version}
+        (root / "chart.yaml").write_text(
+            yaml.safe_dump({"spec": {"template": {"spec": {"sources": [pin]}}}})
+        )
+        edge = sw.CrdEdge("argoproj.io", "crds.yaml", {"c.yaml": "e"}, version_lock=self.LOCK)
+        lines: list[str] = []
+        with mock.patch.object(sw, "APPSET_DIR", root):
+            return sw.version_lock_problems(edge, lines), lines
+
+    def test_the_pair_moves_together(self):
+        problems, lines = self.problems("2.0.0", "v4.0.0")
+        self.assertEqual(problems, [])
+        self.assertIn("tracks wf 2.0.0", lines[0])
+
+    def test_a_chart_bump_without_its_crds(self):
+        problems, _ = self.problems("2.1.0", "v4.0.0")
+        self.assertIn("record its appVersion here", problems[0])
+
+    def test_crds_at_another_tag(self):
+        problems, _ = self.problems("2.0.0", "v4.1.0")
+        self.assertIn("different generations", problems[0])
+
+    def test_a_chart_that_is_not_pinned(self):
+        problems, _ = self.problems("2.0.0", "v4.0.0", chart="other")
+        self.assertIn("the lock cannot be evaluated", problems[0])
+
+    def test_an_edge_with_no_lock(self):
+        self.assertEqual(sw.version_lock_problems(sw.CrdEdge("g.io", "p.yaml"), []), [])
+
+    def test_a_crd_source_that_is_not_git(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = pathlib.Path(tmp.name) / "crds.yaml"
+        source = {"repoURL": "oci://registry/crds", "targetRevision": "v1"}
+        path.write_text(yaml.safe_dump({"spec": {"template": {"spec": {"sources": [source]}}}}))
+        self.assertIsNone(sw._target_revision(path))
 
 
 class ChartLocks(unittest.TestCase):
     """A controller chart and its CRD-only chart are one release."""
 
     def appset_dir(self, controller_version, crds_version, crds_chart="gateway-crds-helm"):
-        import tempfile
-
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
@@ -120,8 +369,6 @@ class ChartLocks(unittest.TestCase):
         return root
 
     def locks(self, root):
-        from unittest import mock
-
         with (
             mock.patch.object(sw, "APPSET_DIR", root),
             mock.patch.object(sw, "CHART_LOCKS", [("a.yaml", "gateway-helm", "gateway-crds-helm")]),
@@ -143,3 +390,388 @@ class ChartLocks(unittest.TestCase):
 
     def test_every_lock_names_charts_the_catalog_pins(self):
         self.assertEqual(sw.chart_locks(), [])
+
+
+class SinglePath(unittest.TestCase):
+    @staticmethod
+    def spec(source: dict) -> dict:
+        return {"template": {"spec": {"sources": [source]}}}
+
+    def test_from_a_values_file(self):
+        source = {"helm": {"valueFiles": ["$values/addons/x/y/values.yaml"]}}
+        self.assertEqual(sw._single_path(self.spec(source)), "addons/x/y")
+
+    def test_from_a_literal_path(self):
+        self.assertEqual(sw._single_path(self.spec({"path": "dashboards/base"})), "dashboards/base")
+
+    def test_an_environment_values_file_names_no_path(self):
+        source = {"helm": {"valueFiles": ["$values/addons/x/y/values-dev.yaml"]}, "path": "a/b"}
+        self.assertEqual(sw._single_path(self.spec(source)), "a/b")
+
+    def test_a_templated_path_names_nothing(self):
+        self.assertIsNone(sw._single_path(self.spec({"path": "{{ .path }}"})))
+
+
+class TheCatalogItself(unittest.TestCase):
+    """The offline half passes over the catalog this suite ships with."""
+
+    def test_every_assertion_holds(self):
+        code, out, err = quiet(sw.check_offline)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Applications respect the documented wave ordering", out)
+
+    def test_every_recorded_consumer_is_protected(self):
+        cat = sw.read_catalog(sw.APPSET_DIR)
+        consumers = {c for e in sw.CRD_PRECEDENCE for c in e.consumers}
+        self.assertTrue(consumers)
+        for consumer in consumers:
+            self.assertEqual(sw.consumer_problems(consumer, cat.docs[consumer]), [], consumer)
+
+
+class OfflineAssertions(unittest.TestCase):
+    """A, B and the README table, over a catalog written for each case."""
+
+    def catalog(self, *docs: tuple[str, dict]) -> pathlib.Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        for name, doc in docs:
+            (root / name).write_text(yaml.safe_dump(doc))
+        return root
+
+    @staticmethod
+    def doc(wave: int | None, elements: list[dict] | None = None, path: str | None = None) -> dict:
+        meta: dict[str, Any] = {}
+        if wave is not None:
+            meta["annotations"] = {sw.WAVE_ANNOTATION: str(wave)}
+        sources = [{"path": path}] if path else []
+        spec: dict[str, Any] = {"template": {"spec": {"sources": sources}}}
+        if elements is not None:
+            spec["generators"] = [{"list": {"elements": elements}}]
+        return {"kind": "ApplicationSet", "metadata": meta, "spec": spec}
+
+    def test_read_catalog_classifies_every_shape(self):
+        root = self.catalog(
+            ("a.yaml", self.doc(40, [{"path": "addons/operations/velero", "syncWave": "40"}])),
+            ("b.yaml", self.doc(60, path="dashboards/base")),
+            ("c.yaml", self.doc(None, path="somewhere/else")),
+            ("d.yaml", {"kind": "ConfigMap"}),
+            ("e.yaml", {}),
+        )
+        cat = sw.read_catalog(root)
+        self.assertEqual(cat.appset_waves, {"a.yaml": 40, "b.yaml": 60})
+        self.assertEqual(
+            cat.apps, [("a.yaml", "operations", "velero", 40), ("b.yaml", "", "base", 60)]
+        )
+        self.assertEqual(cat.unannotated, ["c.yaml"])
+
+    def test_categories_that_go_backwards(self):
+        waves = {primary: 10 * i for i, (_, primary) in enumerate(sw.PRIMARY_ORDER)}
+        waves["addons-security.yaml"] = 0
+        del waves["dashboards.yaml"]
+        problems, out, _ = quiet(sw.category_problems, waves)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("security (wave 0) is created before networking (wave 10)", problems[0])
+        self.assertIn("primary appset dashboards.yaml not found", problems[1])
+        self.assertIn("CONFLICT", out)
+
+    def test_bands(self):
+        apps = [
+            ("a.yaml", "operations", "karpenter", 5),
+            ("a.yaml", "operations", "velero", 0),
+            ("a.yaml", "", "mystery", 7),
+            ("a.yaml", "nowhere", "thing", 7),
+            ("a.yaml", "operations", "keda", 40),
+        ]
+        problems, out, _ = quiet(sw.band_problems, apps)
+        self.assertEqual(len(problems), 3)
+        self.assertIn("velero wave 0 outside operations band [40, 44]", problems[0])
+        self.assertIn("cannot classify addon 'mystery'", problems[1])
+        self.assertIn("category 'nowhere' has no documented wave band", problems[2])
+        self.assertIn("documented exception", out)
+
+    def test_the_readme_table(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        readme = pathlib.Path(tmp.name) / "README.md"
+        apps = [("a.yaml", "x", "y", 5)]
+        with mock.patch.object(sw, "README", readme):
+            self.assertIn("does not exist", sw.documented_waves_exist(apps)[0])
+            readme.write_text("no table here\n")
+            self.assertIn("matched no rows", sw.documented_waves_exist(apps)[0])
+            readme.write_text("| -1 | root | r |\n| 5 | a | r |\n| 6-7 | gone | r |\n")
+            problems = sw.documented_waves_exist(apps)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("README documents sync wave 6", problems[0])
+
+    def test_a_failing_catalog_fails_the_run(self):
+        root = self.catalog(("c.yaml", self.doc(None, path="somewhere/else")))
+        with mock.patch.object(sw, "APPSET_DIR", root), mock.patch.object(sw, "CHART_LOCKS", []):
+            code, _, err = quiet(sw.check_offline)
+        self.assertEqual(code, 1)
+        self.assertIn("c.yaml: single-source Application carries no", err)
+
+
+class ManifestKinds(unittest.TestCase):
+    def test_kinds_and_the_crds_a_stream_defines(self):
+        text = """
+apiVersion: v1
+kind: ConfigMap
+data: {a: =}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+spec: {group: g.io, names: {kind: Thing}}
+---
+- not an object
+---
+apiVersion: g.io/v1
+kind: Thing
+---
+{}
+"""
+        kinds, crds = sw.manifest_kinds(text)
+        self.assertEqual(
+            kinds,
+            {
+                ("", "ConfigMap"),
+                ("apiextensions.k8s.io", "CustomResourceDefinition"),
+                ("g.io", "Thing"),
+            },
+        )
+        self.assertEqual(crds, {("g.io", "Thing")})
+
+    def test_plurals(self):
+        self.assertIn("workflowtemplates", sw.plurals("WorkflowTemplate"))
+        self.assertIn("policies", sw.plurals("Policy"))
+        self.assertIn("ingresses", sw.plurals("Ingress"))
+
+
+class FleetEdges(unittest.TestCase):
+    CRD = (
+        "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n"
+        "spec: {group: g.io, names: {kind: G}}\n"
+    )
+    CR = "apiVersion: g.io/v1\nkind: G\n"
+    OTHERS = "apiVersion: h.io/v1\nkind: H\n---\napiVersion: w.io/v1\nkind: Workflow\n"
+
+    def test_every_way_a_crd_is_installed(self):
+        fleet = sw.Fleet()
+        fleet.add(("p.yaml", "addons/a/p"), self.CRD + "---\n" + self.CR)  # its own CR: no edge
+        fleet.add(("c.yaml", "addons/a/c"), self.CR)
+        fleet.add(("c.yaml", "addons/a/c2"), self.OTHERS)
+        fleet.add(("same.yaml", "one"), self.CRD)
+        fleet.add(("same.yaml", "two"), self.CR)
+        fleet.group_owners["h.io"] = {("h.yaml", "dir")}
+        fleet.named_owners[("w.io", "workflows")] = {("w.yaml", "dir")}
+        self.assertEqual(
+            fleet.edges(),
+            {
+                ("g.io", "p.yaml", "c.yaml"),
+                ("g.io", "same.yaml", "c.yaml"),
+                ("g.io", "p.yaml", "same.yaml"),
+                ("g.io", "same.yaml", "same.yaml"),
+                ("g.io", "same.yaml", "p.yaml"),
+                ("h.io", "h.yaml", "c.yaml"),
+                ("w.io", "w.yaml", "c.yaml"),
+            },
+        )
+
+    def test_the_record_a_render_can_show(self):
+        edges = [sw.CrdEdge("g.io", "p.yaml", {"c.yaml": "e", "portal-tenants.yaml": "e"})]
+        self.assertEqual(sw.recorded_edges(edges), {("g.io", "p.yaml", "c.yaml")})
+
+    def test_drift_both_ways(self):
+        problems = sw.edge_drift({("g.io", "p.yaml", "c.yaml")}, {("h.io", "p.yaml", "d.yaml")})
+        self.assertEqual(len(problems), 2)
+        self.assertIn("c.yaml renders g.io objects, whose CRDs p.yaml installs", problems[0])
+        self.assertIn("no render shows it", problems[1])
+
+
+class RenderSource(unittest.TestCase):
+    """One ApplicationSet source, as `--rendered` reads it."""
+
+    dms = sw._load("check_directory_manifest_size", "check-directory-manifest-size.py")
+    CATALOG = '{{ index .metadata.annotations "gitops/repo-url" }}'
+    PER_ENV = '{{ index .metadata.labels "environment" }}'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        patcher = mock.patch.object(sw, "REPO_ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fleet = sw.Fleet()
+
+    def read(self, src: dict, appset: str = "a.yaml") -> list[str]:
+        return sw._render_source(
+            self.fleet, self.dms, appset, {}, src, ["development"], {"owner.yaml"}
+        )
+
+    def test_sources_with_no_path(self):
+        self.assertEqual(self.read({"chart": "c", "repoURL": "https://charts"}), [])
+        self.assertEqual(self.read({"ref": "values"}), [])
+
+    def test_a_helm_chart_read_from_a_path(self):
+        problems = self.read({"path": "charts/x", "helm": {"valueFiles": []}})
+        self.assertIn("reads a Helm chart from a path", problems[0])
+
+    def test_remote_sources(self):
+        remote = {"repoURL": "https://github.com/o/r", "targetRevision": "v1", "path": "crds"}
+        self.assertEqual(self.read(remote, appset="owner.yaml"), [])
+        self.assertEqual(self.read(remote, appset="portal-tenants.yaml"), [])
+        self.assertIn("which nothing here renders", self.read(remote)[0])
+
+    def test_an_in_tree_kustomization(self):
+        overlay = self.root / "addons" / "a" / "k" / "overlays" / "development"
+        overlay.mkdir(parents=True)
+        (overlay / "kustomization.yaml").write_text("resources: []\n")
+        src = {"repoURL": self.CATALOG, "path": f"addons/a/k/overlays/{self.PER_ENV}"}
+        built = subprocess.CompletedProcess([], 0, "apiVersion: g.io/v1\nkind: G\n", "")
+        with mock.patch.object(sw.gatelib, "run", return_value=built) as run:
+            self.assertEqual(self.read(src), [])
+        self.assertEqual(run.call_args.args[0][:3], ["kustomize", "build", "--enable-helm"])
+        self.assertEqual(self.fleet.renders[("a.yaml", "addons/a/k")], {("g.io", "G")})
+
+        broken = subprocess.CompletedProcess([], 1, "", "no such resource\n")
+        with mock.patch.object(sw.gatelib, "run", return_value=broken):
+            self.assertIn("kustomize could not build", self.read(src)[0])
+
+    def test_an_in_tree_directory(self):
+        top = self.root / "manifests"
+        (top / "deeper").mkdir(parents=True)
+        (top / "one.yaml").write_text("apiVersion: g.io/v1\nkind: G\n")
+        (top / "notes.txt").write_text("not a manifest\n")
+        (top / "deeper" / "two.yml").write_text("apiVersion: h.io/v1\nkind: H\n")
+        flat = {"repoURL": self.CATALOG, "path": "manifests"}
+        self.assertEqual(self.read(flat), [])
+        self.assertEqual(self.fleet.renders[("a.yaml", "manifests")], {("g.io", "G")})
+        self.assertEqual(self.read({**flat, "directory": {"recurse": True}}), [])
+        self.assertEqual(
+            self.fleet.renders[("a.yaml", "manifests")], {("g.io", "G"), ("h.io", "H")}
+        )
+
+    def test_paths_that_name_no_directory_here(self):
+        self.assertEqual(self.read({"repoURL": self.CATALOG, "path": "nowhere"}), [])
+        self.assertEqual(self.read({"repoURL": self.CATALOG, "path": "{{ .unknown }}"}), [])
+        self.assertEqual(self.fleet.renders, {})
+
+
+class RenderFleet(unittest.TestCase):
+    """The whole derivation, against stand-ins for render-addons.py and the
+    directory-size gate."""
+
+    def fakes(self, template):
+        unit = types.SimpleNamespace(chart="c", version="1", appset="u.yaml", path="addons/a/c")
+        skipped = types.SimpleNamespace(
+            chart="skipped", version="1", appset="s.yaml", path="addons/a/s"
+        )
+        owner = types.SimpleNamespace(
+            appset="crds.yaml",
+            source=("https://github.com/o/r", "v1", "crds"),
+            crd_groups=("whole.io",),
+            objects=("CustomResourceDefinition/workflows.w.io", "ValidatingAdmissionPolicy/x"),
+        )
+        ra = types.SimpleNamespace(
+            discover=lambda: [unit, skipped],
+            SKIP_CHARTS={"skipped": "reason"},
+            ENVIRONMENTS=["development", "hub"],
+            template=template,
+            DIRECTORY_OWNERS=(owner,),
+        )
+        dms = types.SimpleNamespace(
+            environments=lambda: ["development"], sources_of=lambda doc: [{"ref": "values"}]
+        )
+        return {"render_addons": ra, "check_directory_manifest_size": dms}
+
+    def fleet(self, template):
+        modules = self.fakes(template)
+        runtime = sw.CrdEdge("cilium.io", "net.yaml", {}, registered_at_runtime="r")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        appsets = pathlib.Path(tmp.name)
+        (appsets / "a.yaml").write_text("kind: ApplicationSet\nspec: {}\n---\nkind: ConfigMap\n")
+        with (
+            mock.patch.object(sw, "_load", side_effect=lambda name, _file: modules[name]),
+            mock.patch.object(sw, "APPSET_DIR", appsets),
+        ):
+            return sw.render_fleet([runtime, sw.CrdEdge("g.io", "p.yaml")])
+
+    def test_every_kind_of_provider(self):
+        def template(unit, env):
+            if env == "hub":
+                return True, "no env delta", ""
+            return True, "rendered", "apiVersion: whole.io/v1\nkind: W\n"
+
+        fleet, failures = self.fleet(template)
+        self.assertEqual(failures, [])
+        self.assertEqual(fleet.renders, {("u.yaml", "addons/a/c"): {("whole.io", "W")}})
+        self.assertEqual(fleet.group_owners["whole.io"], {("crds.yaml", "crds")})
+        self.assertEqual(fleet.group_owners["cilium.io"], {("net.yaml", "<runtime>")})
+        self.assertNotIn("g.io", fleet.group_owners)
+        self.assertEqual(fleet.named_owners, {("w.io", "workflows"): {("crds.yaml", "crds")}})
+        self.assertEqual(fleet.edges(), {("whole.io", "crds.yaml", "u.yaml")})
+
+    def test_a_unit_that_does_not_render(self):
+        _, failures = self.fleet(lambda unit, env: (False, "bad values", ""))
+        self.assertEqual(
+            failures,
+            [
+                "c@1 (development) did not render: bad values",
+                "c@1 (hub) did not render: bad values",
+            ],
+        )
+
+
+class CheckRendered(unittest.TestCase):
+    EDGES = {("policies.kyverno.io", "addons-security.yaml", "kyverno-policies.yaml")}
+
+    def run_with(self, fleet: Any, failures: list[str]) -> tuple[int, str, str]:
+        with mock.patch.object(sw, "render_fleet", return_value=(fleet, failures)):
+            return quiet(sw.check_rendered)
+
+    @staticmethod
+    def fleet(edges: set[tuple[str, str, str]], renders: bool = True) -> Any:
+        return types.SimpleNamespace(
+            renders={("a", "b"): set()} if renders else {}, edges=lambda: edges
+        )
+
+    def test_a_fleet_that_did_not_render(self):
+        code, out, _ = self.run_with(self.fleet(set()), ["c@1 (development) did not render: x"])
+        self.assertEqual(code, sw.gatelib.CANNOT_RUN)
+        self.assertIn("the fleet did not render", out)
+
+    def test_a_derivation_that_read_nothing(self):
+        for fleet in (self.fleet(set(), renders=False), self.fleet(set())):
+            code, out, _ = self.run_with(fleet, [])
+            self.assertEqual(code, sw.gatelib.CANNOT_RUN)
+            self.assertIn("the derivation read nothing", out)
+
+    def test_drift_fails(self):
+        code, out, err = self.run_with(self.fleet(self.EDGES | {("g.io", "p.yaml", "c.yaml")}), [])
+        self.assertEqual(code, 1)
+        self.assertIn("UNRECORDED", out)
+        self.assertIn("difference(s) between the renders and CRD_PRECEDENCE", err)
+
+    def test_the_record_and_the_renders_agree(self):
+        code, out, _ = self.run_with(self.fleet(sw.recorded_edges(sw.CRD_PRECEDENCE)), [])
+        self.assertEqual(code, 0)
+        self.assertIn("Every CRD edge the fleet renders is in CRD_PRECEDENCE", out)
+        self.assertIn("recorded   portal-tenants.yaml", out)
+
+
+class Main(unittest.TestCase):
+    def test_each_half(self):
+        with (
+            mock.patch.object(sw, "check_offline", return_value=0) as offline,
+            mock.patch.object(sw, "check_rendered", return_value=2) as rendered,
+        ):
+            self.assertEqual(sw.main([]), 0)
+            self.assertEqual(sw.main(["--rendered"]), 2)
+        offline.assert_called_once_with()
+        rendered.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()

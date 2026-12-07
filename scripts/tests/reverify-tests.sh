@@ -77,7 +77,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
-  test_druid_runtime)
+  test_druid_runtime test_sync_waves)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -4917,6 +4917,168 @@ PY
 rejects "burn rate: print a factor rounded to six digits" test_properties \
   test_a_factor_prints_as_the_expression_writes_it \
   test_a_printed_factor_reads_back_as_the_value_it_is
+res $F
+
+# The sync-wave gate's CRD consumers: the retry arithmetic Argo CD's backoff
+# follows, the protections a consumer carries, and the derivation that holds the
+# record to the fleet's renders.
+F=scripts/check-sync-waves.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        total += min(cap, wait) if cap > 0 else wait\n", "        total += wait\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: retry without Argo CD's backoff cap" test_sync_waves \
+  test_the_consumer_retry_is_about_seventeen_minutes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        wait = duration * factor**n\n", "        wait = duration * factor ** (n + 1)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: wait the second backoff before the first retry" test_sync_waves \
+  test_the_five_retries_every_appset_carried \
+  test_the_consumer_retry_is_about_seventeen_minutes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if re.fullmatch(r"\\d+", s):\n        return float(s)\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: refuse a backoff written as bare seconds" test_sync_waves \
+  test_the_forms_argo_cd_reads
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if SKIP_DRY_RUN not in (policy.get("syncOptions") or []):\n', "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: let a consumer go without the dry-run skip" test_sync_waves \
+  test_a_consumer_without_the_dry_run_skip
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if budget < CONSUMER_RETRY_SECONDS:\n", "    if budget < 0:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: let a consumer retry for less than the budget" test_sync_waves \
+  test_a_consumer_with_the_old_retry \
+  test_a_consumer_with_no_retry_at_all
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if isinstance(patch, str) and "syncPolicy" in patch:\n', "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a policy a templatePatch rewrites" test_sync_waves \
+  test_a_template_patch_writing_the_sync_policy_cannot_be_judged
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if pw >= cw:\n", "            if pw > cw:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: create a consumer with its provider" test_sync_waves \
+  test_a_consumer_created_with_its_provider
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if name.endswith("-crds.yaml") and name not in providers:\n', "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: let a CRD ApplicationSet provide nothing" test_sync_waves \
+  test_a_crd_appset_that_provides_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                    if provider != app:\n", "                    if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: count an Application consuming its own CRDs" test_sync_waves \
+  test_every_way_a_crd_is_installed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        for group, provider, consumer in sorted(recorded - derived)\n",
+              "        for group, provider, consumer in sorted(recorded - recorded)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: keep a recorded edge no render shows" test_sync_waves \
+  test_drift_both_ways
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if consumer not in UNRENDERED\n", "        if True\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: expect a render of an unrendered consumer" test_sync_waves \
+  test_the_record_a_render_can_show
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not fleet.renders or not derived:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a derivation that read nothing" test_sync_waves \
+  test_a_derivation_that_read_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if edge.registered_at_runtime:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: forget the CRDs a controller registers" test_sync_waves \
+  test_every_kind_of_provider
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if appset in owners or appset in UNRENDERED:\n", "        if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a remote source nothing renders" test_sync_waves \
+  test_remote_sources
 res $F
 
 # scripts/check-workflow-id-masking.py and scripts/mask-aws-ids.py carry no

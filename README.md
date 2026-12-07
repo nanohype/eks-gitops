@@ -9,7 +9,7 @@ GitOps configuration for EKS cluster addons, managed by ArgoCD. The EKS ArgoCD a
 - **App-of-Apps pattern** with ArgoCD ApplicationSets for multi-cluster deployment
 - **ArgoCD multi-source Helm values** — base values with flat environment-specific deltas
 - **Matrix generators** — environment selection from cluster secret labels
-- **Sync wave ordering** — deterministic deployment order across addon categories
+- **Sync wave ordering** — the order in which each category's Applications are created, with every Application that renders another's custom resources able to wait for their CRDs
 - **Four environments** — development, staging, production (workload clusters), plus hub (the eks-fleet control plane, observability + bootstrap only), each with appropriate sizing and policies
 - **Pod Security Admission** — every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it ([docs/configuration/pod-security.md](docs/configuration/pod-security.md))
 - **CI validation** — YAML lint, per-env render → schema → misconfiguration scan, helm-render, policy-admission, pod security, Druid runtime, ApplicationSet schema, sync-wave, and secret-scan gates on every PR
@@ -149,6 +149,15 @@ eks-gitops/
 | 44 | Agent Platform CRs | After the AI-platform runtime is up |
 | 50 | Argo Platform (Rollouts, Events, Workflows); Druid tenants (opt-in — the chart is `catalog/druid/`, no default ApplicationSet) | Application layer |
 | 60 | Dashboards | After the systems they chart exist |
+
+A wave orders when Applications are created: the app-of-apps moves to the next wave once
+the ApplicationSets in the current one have generated their Applications, not once those
+Applications have synced, and each then syncs on its own. So on a new cluster an
+Application can sync before the one that installs the CRDs it renders. Each such consumer,
+recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
+`SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and ten retries (5s
+doubling to a 3m cap, about 17 minutes) for the provider to install them. The gate holds
+both, and holds the record to what the fleet renders.
 
 ## Environment Differences
 

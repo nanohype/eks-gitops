@@ -1050,6 +1050,11 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }} # zizmor: ignore[unpinned-tools]
 
+      - name: Install kustomize
+        uses: imranismail/setup-kustomize@53f941b41dca13ed61874bbc6b4b6e1562877530 # v3
+        with:
+          kustomize-version: ${{ env.KUSTOMIZE_VERSION }} # zizmor: ignore[unpinned-tools]
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -1062,6 +1067,15 @@ jobs:
 
       - name: Render every addon across every environment
         run: ./scripts/render-addons.py
+      # The sync-wave gate records which Applications render a kind whose CRD
+      # another Application installs, and its offline half (the appsets job)
+      # holds each to SkipDryRunOnMissingResource and the consumer retry. This
+      # half derives the same edges from every Helm unit and in-tree source the
+      # fleet renders and fails on any the record lacks or overstates, so a chart
+      # bump that starts rendering a ServiceMonitor cannot ship unprotected. It
+      # needs the chart cache, helm and kustomize, which is this job.
+      - name: Every CRD consumer the fleet renders is recorded
+        run: ./scripts/check-sync-waves.py --rendered
       # Tag immutability is a fact about the commit under test, so it blocks
       # here. What the image CONTAINS is a separate question with a separate
       # job — image-vulnerabilities — because it has to pull every image and is
@@ -1311,7 +1325,12 @@ jobs:
           KUBECONFORM_SKIP="" KUBECONFORM_CACHE="$HOME/.cache/kubeconform" \
             ./scripts/kubeconform-scan.sh applicationsets/
 
-      - name: Sync-wave ordering gate
+      # A sync wave orders when Applications are created, not when they finish
+      # syncing, so every Application that renders a kind whose CRD another
+      # Application installs must be able to wait for it: this is the offline
+      # half, which holds each recorded consumer to SkipDryRunOnMissingResource
+      # and the consumer retry. The helm-render job holds the record to the renders.
+      - name: Sync-wave gate (creation order and CRD consumers)
         run: ./scripts/check-sync-waves.py
 
       # An ApplicationSet's spec.template.metadata.labels is a plain string map
