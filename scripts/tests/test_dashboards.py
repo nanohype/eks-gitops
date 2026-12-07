@@ -461,14 +461,46 @@ class AnUnreachableGrafanaCom(unittest.TestCase):
             self.assertEqual(gate.entry(), 1)
 
 
+class ReadingAGrafanaComBlock(unittest.TestCase):
+    """grafana_com_blocks reads each child of the block, in any order."""
+
+    def test_both_fields_are_read_in_either_order(self):
+        text = "spec:\n  grafanaCom:\n    revision: 3\n    id: 20842\n"
+        self.assertEqual(gate.grafana_com_blocks(text), [{"revision": "3", "id": "20842"}])
+
+    def test_comments_blank_lines_and_trailing_comments_are_skipped(self):
+        text = "  grafanaCom:  # pinned\n\n    # the board\n    id: 7  # its id\n    revision: 2\n"
+        self.assertEqual(gate.grafana_com_blocks(text), [{"id": "7", "revision": "2"}])
+
+    def test_a_deeper_key_is_not_a_field_of_the_block(self):
+        text = "  grafanaCom:\n    id: 7\n    extra:\n      revision: 9\n    revision: 2\nnext: 1\n"
+        self.assertEqual(gate.grafana_com_blocks(text), [{"id": "7", "extra": "", "revision": "2"}])
+
+    def test_the_block_ends_at_the_first_line_no_deeper_than_it(self):
+        text = "  grafanaCom:\n    id: 7\n  revision: 9\n"
+        self.assertEqual(gate.grafana_com_blocks(text), [{"id": "7"}])
+
+    def test_a_pin_names_what_is_missing(self):
+        path = pathlib.Path("board.yaml")
+        self.assertIsNone(gate.as_pin({"id": "7", "revision": "2"}, path, "Board").problem)
+        self.assertEqual(
+            gate.as_pin({"id": "7", "revision": "latest"}, path, None).problem,
+            "grafanaCom names no integer revision",
+        )
+        self.assertEqual(
+            gate.as_pin({}, path, None).problem, "grafanaCom names no integer id or revision"
+        )
+
+
 class GrafanaCom:
     """grafana.com's dashboard API as the gate reads it, for the boards given.
 
     Each board answers its revisions, its metadata naming it and its latest
-    revision, and that revision's download carrying its panels. An id with no
-    board, a revision that is not the board's, and the metadata or download of
-    a board marking it False, answer 404 as grafana.com does; `down` answers
-    every request 503.
+    revision, and the download of every revision it has published, carrying its
+    panels. A board publishes its latest revision and any others listed under
+    `published`. An id with no board, a revision the board has not published,
+    and the metadata or download of a board marking it False, answer 404 as
+    grafana.com does; `down` answers every request 503.
     """
 
     PATH = re.compile(rf"{re.escape(gate.API)}/(\d+)(/revisions(?:/(\d+)/download)?)?")
@@ -493,7 +525,9 @@ class GrafanaCom:
             raise fake.http_error(url, 404)
         elif match.group(3) is None:
             body = {"items": [{"revision": board["revision"]}]}
-        elif int(match.group(3)) == board["revision"] and board.get("downloadable", True):
+        elif int(match.group(3)) in {board["revision"], *board.get("published", ())} and board.get(
+            "downloadable", True
+        ):
             body = {"panels": board["panels"]}
         else:
             raise fake.http_error(url, 404)
@@ -504,7 +538,7 @@ class TheGateRunWhole(unittest.TestCase):
     """entry() over the shipped tree, with grafana.com answered by GrafanaCom.
 
     The extractors above hold the offline half. These hold the run: every
-    pinned id is asked for its revisions, its metadata and its latest revision,
+    pinned id is asked for its revisions, its metadata and its pinned revision,
     each answer reaches the check it decides, and a grafana.com that never
     answers is could-not-run after every retry rather than a dead catalog.
     """
@@ -513,12 +547,12 @@ class TheGateRunWhole(unittest.TestCase):
         self.refs = gate.discover(ROOT)
         self.grafana = GrafanaCom(
             {
-                gnet_id: {
-                    "name": json.loads(f'"{expected}"'),
-                    "revision": 7,
+                pin.id: {
+                    "name": json.loads(f'"{pin.expected}"'),
+                    "revision": pin.revision,
                     "panels": [{"title": "Requests", "type": "timeseries"}],
                 }
-                for gnet_id, _, expected in self.refs
+                for pin in self.refs
             }
         )
         self.waits: list[float] = []
@@ -537,8 +571,8 @@ class TheGateRunWhole(unittest.TestCase):
         return status, out.getvalue(), err.getvalue()
 
     def first(self):
-        gnet_id, path, _ = self.refs[0]
-        return gnet_id, path.relative_to(ROOT)
+        pin = self.refs[0]
+        return pin.id, pin.path.relative_to(ROOT)
 
     def test_every_pin_resolving_to_its_own_board_passes(self):
         status, out, err = self.run_gate()
@@ -586,7 +620,26 @@ class TheGateRunWhole(unittest.TestCase):
         self.grafana.boards[gnet_id]["downloadable"] = False
         status, out, _ = self.run_gate()
         self.assertEqual(status, 1, out)
-        self.assertIn(f"{gnet_id}  ({rel})  rev 7 download -> HTTP 404", out)
+        self.assertIn(f"{gnet_id}  ({rel})  rev {self.refs[0].revision} download -> HTTP 404", out)
+
+    def test_the_pinned_revision_is_downloaded_not_the_latest(self):
+        pin = self.refs[0]
+        board = self.grafana.boards[pin.id]
+        board["published"], board["revision"] = {pin.revision}, pin.revision + 2
+        status, out, _ = self.run_gate()
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"rev {pin.revision}, latest {pin.revision + 2}, no legacy alert panels", out)
+        self.assertIn(f"{gate.API}/{pin.id}/revisions/{pin.revision}/download", self.grafana.urls)
+        self.assertNotIn(
+            f"{gate.API}/{pin.id}/revisions/{pin.revision + 2}/download", self.grafana.urls
+        )
+
+    def test_a_pinned_revision_grafana_com_does_not_publish_is_dead(self):
+        gnet_id, rel = self.first()
+        self.grafana.boards[gnet_id]["revision"] = self.refs[0].revision + 1
+        status, out, _ = self.run_gate()
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"{gnet_id}  ({rel})  rev {self.refs[0].revision} download -> HTTP 404", out)
 
     def test_a_grafana_com_that_stays_down_cannot_run_after_every_retry(self):
         self.grafana.down = True
@@ -609,7 +662,7 @@ class TheGateRunWhole(unittest.TestCase):
         self.assertIn(f"{gnet_id}  ({rel})  metadata -> HTTP 404", out)
 
     def test_a_dead_id_and_a_legacy_board_are_each_reported(self):
-        (dead, dead_path, _), (old, old_path, _) = self.refs[:2]
+        (dead, dead_path, *_), (old, old_path, *_) = self.refs[:2]
         del self.grafana.boards[dead]
         self.grafana.boards[old]["panels"] = [{"title": "Errors", "alert": {"name": "x"}}]
         status, out, _ = self.run_gate()
@@ -618,10 +671,11 @@ class TheGateRunWhole(unittest.TestCase):
         self.assertIn(f"{old}  ({old_path.relative_to(ROOT)})", out)
         self.assertLess(out.index("FAIL — dead"), out.index("FAIL — dashboard(s) carrying legacy"))
 
-    def tree(self, pins: Mapping[int, str | None], *, local=None):
+    def tree(self, pins: Mapping[int, str | None], *, local=None, blocks=None):
         """A root wiring one datasource, a GrafanaDashboard pinning each of `pins`
-        ({id: the title its annotation records, or None for no annotation}), and,
-        when given, a locally-authored board carrying `local` as its JSON."""
+        ({id: the title its annotation records, or None for no annotation}) at
+        revision 7, and, when given, a locally-authored board carrying `local` as
+        its JSON. `blocks` replaces a pin's grafanaCom children ({id: text})."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
@@ -635,9 +689,10 @@ class TheGateRunWhole(unittest.TestCase):
             note = (
                 f'  annotations:\n    nanohype.dev/grafana-com-title: "{title}"\n' if title else ""
             )
+            children = (blocks or {}).get(gnet_id, f"    id: {gnet_id}\n    revision: 7\n")
             (base / f"board-{gnet_id}.yaml").write_text(
                 f"kind: GrafanaDashboard\nmetadata:\n  name: board-{gnet_id}\n{note}"
-                f"spec:\n  grafanaCom:\n    id: {gnet_id}\n"
+                f"spec:\n  grafanaCom:\n{children}"
             )
         if local is not None:
             payload = "\n".join("    " + line for line in json.dumps(local, indent=1).splitlines())
@@ -659,14 +714,14 @@ class TheGateRunWhole(unittest.TestCase):
         status, out, _ = self.run_tree(root)
         self.assertEqual(status, gate.gatelib.CANNOT_RUN, out)
         self.assertIn(
-            f"found 3 grafanaCom.id reference(s), below the floor of {gate.MIN_DASHBOARD_REFS}", out
+            f"found 3 grafanaCom reference(s), below the floor of {gate.MIN_DASHBOARD_REFS}", out
         )
         self.assertEqual(self.grafana.urls, [])
 
     def test_a_tree_pinning_no_id_cannot_run(self):
         status, out, _ = self.run_tree(self.tree({}))
         self.assertEqual(status, gate.gatelib.CANNOT_RUN, out)
-        self.assertIn("no grafanaCom.id references found", out)
+        self.assertIn("no grafanaCom references found", out)
 
     def test_a_pin_recording_no_title_fails(self):
         pins: dict[int, str | None] = {
@@ -679,6 +734,29 @@ class TheGateRunWhole(unittest.TestCase):
             "1000  (dashboards/base/board-1000.yaml)  has no nanohype.dev/grafana-com-title annotation",
             out,
         )
+
+    def test_a_block_naming_no_revision_fails_without_asking_grafana_com(self):
+        pins = {1000 + n: f"Board {n}" for n in range(gate.MIN_DASHBOARD_REFS)}
+        status, out, _ = self.run_tree(self.tree(pins, blocks={1000: "    id: 1000\n"}))
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL — grafanaCom block(s) that pin no revision:", out)
+        self.assertIn(
+            "1000  (dashboards/base/board-1000.yaml)  grafanaCom names no integer revision", out
+        )
+        self.assertFalse([url for url in self.grafana.urls if "/1000" in url], self.grafana.urls)
+
+    def test_a_block_naming_no_id_fails_without_one(self):
+        pins = {1000 + n: f"Board {n}" for n in range(gate.MIN_DASHBOARD_REFS)}
+        status, out, _ = self.run_tree(self.tree(pins, blocks={1000: "    revision: 7\n"}))
+        self.assertEqual(status, 1, out)
+        self.assertIn("?  (dashboards/base/board-1000.yaml)  grafanaCom names no integer id", out)
+
+    def test_a_revision_written_before_the_id_is_still_checked(self):
+        pins = {1000 + n: f"Board {n}" for n in range(gate.MIN_DASHBOARD_REFS)}
+        root = self.tree(pins, blocks={1000: "    revision: 7\n    id: 1000\n"})
+        status, out, _ = self.run_tree(root)
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"{gate.API}/1000/revisions/7/download", self.grafana.urls)
 
     def test_a_local_board_naming_an_unwired_datasource_fails(self):
         pins = {1000 + n: f"Board {n}" for n in range(gate.MIN_DASHBOARD_REFS)}

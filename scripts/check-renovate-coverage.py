@@ -1123,6 +1123,56 @@ OTHER_FAMILIES = [
     ),
 ]
 
+# A grafana.com dashboard pin: spec.grafanaCom's id and then its revision on the
+# next line, the layout the grafana-dashboards customManager reads. `repo` is the
+# id, because that is the manager's packageName and so what a match is a pin OF.
+GRAFANA_COM_PIN = re.compile(
+    r"^[ \t]*grafanaCom:[ \t]*\n[ \t]+id:[ \t]*(?P<repo>\d+)[ \t]*\n"
+    r"[ \t]+revision:[ \t]*(?P<ver>\d+)[ \t]*$",
+    re.M,
+)
+GRAFANA_COM_BLOCK = re.compile(r"^[ \t]*grafanaCom:", re.M)
+
+
+def check_dashboard_pins(
+    family: Family, text: str, hits: list[re.Match[str]], managers: list[CustomManager]
+) -> int:
+    """Every grafanaCom block is in the layout the manager reads, and watched by it.
+
+    The family pattern finds blocks written id-then-revision, as the manager's
+    matchString does. A block written any other way is a pin the manager reads
+    nothing from, so it is counted against the blocks the file holds rather
+    than left unexamined.
+    """
+    blocks = len(GRAFANA_COM_BLOCK.findall(text))
+    if blocks != len(hits):
+        fail(
+            f"{family.rel}: {blocks} grafanaCom block(s), {len(hits)} of them naming an "
+            f"id and then a revision on the next line, the layout the grafana-dashboards "
+            f"customManager reads. Renovate reads no pin from the rest, so their "
+            f"revisions never move."
+        )
+    return check_git_pins(family, text, hits, managers)
+
+
+def dashboard_families() -> list[Family]:
+    """One family per dashboard under dashboards/ that pins a grafana.com board.
+
+    Derived from the tree rather than listed, so a dashboard added tomorrow is
+    held to the manager without anyone remembering to add it here.
+    """
+    return [
+        Family(
+            "grafana.com dashboard revision",
+            path.relative_to(ROOT).as_posix(),
+            GRAFANA_COM_PIN,
+            check_dashboard_pins,
+        )
+        for path in sorted((ROOT / "dashboards").rglob("*.yaml"))
+        if GRAFANA_COM_BLOCK.search(path.read_text())
+    ]
+
+
 # Files that must carry NO version pin. Asserted rather than described: a
 # comment saying a file has no versions cannot fail when one appears, and this
 # can. Both opt-in appsets read their revision from a cluster-Secret annotation,
@@ -1139,7 +1189,14 @@ PIN_SHAPED = re.compile(r"(?:targetRevision|chartVersion):\s*[\"\']?(?P<ver>v?[0
 def check_other_families(managers: list[CustomManager]) -> int:
     """Assert every non-chart pin family is watched, and the pin-free files are."""
     seen = 0
-    for family in OTHER_FAMILIES:
+    dashboards = dashboard_families()
+    if not dashboards:
+        fail(
+            "dashboards/ holds no GrafanaDashboard that pins a grafana.com board. This "
+            "catalog ships them, so finding none means this gate read the wrong tree, "
+            "and the coverage claim over their revisions is vacuous."
+        )
+    for family in [*OTHER_FAMILIES, *dashboards]:
         path = ROOT / family.rel
         if not path.exists():
             fail(
@@ -1457,7 +1514,7 @@ def main() -> int:
     # chart at all, so certifying them alongside the pins would claim coverage
     # over a population this never examined.
     bearing = len({p.appset for p in pins})
-    *rest, last = list(dict.fromkeys(f.label for f in OTHER_FAMILIES))
+    *rest, last = list(dict.fromkeys(f.label for f in [*OTHER_FAMILIES, *dashboard_families()]))
     families = f"{', '.join(rest)} and {last}" if rest else last
     print(
         f"renovate coverage OK: {total} chart pin(s) across {bearing} of "

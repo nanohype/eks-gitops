@@ -14,3 +14,4 @@ spec:
   resyncPeriod: 24h
   grafanaCom:
     id: 15038
+    revision: 3

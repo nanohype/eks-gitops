@@ -11,7 +11,6 @@ CR holds the whole dashboards Application — and app-of-apps with it — Degrad
      (the dashboard was unpublished/renumbered) the operator marks the CR
      InvalidSpec and never renders it.
      CHECK: /revisions must return HTTP 200 for every id.
-     CHECK: /revisions must return HTTP 200 for every id.
 
   2. LEGACY DASHBOARD ALERTS (ApplyFailed)
      The platform's Grafana is Amazon Managed Grafana — unified alerting only.
@@ -21,7 +20,8 @@ CR holds the whole dashboards Application — and app-of-apps with it — Degrad
      and the operator parks the CR ApplyFailed. Hit us on gnetId 16613
      ("Cilium v1.12 Hubble Metrics"), which carries four alert-bearing panels.
      CHECK: download the pinned revision's JSON and fail if ANY panel — including
-     panels nested inside collapsed rows — carries an `alert` key.
+     panels nested inside collapsed rows — carries an `alert` key. A revision
+     that will not download is a dead pin, as a dead id is.
 
   3. RIGHT ID, WRONG DASHBOARD
      Checks 1 and 2 ask whether an id resolves and whether AMG can save it. A
@@ -36,6 +36,16 @@ CR holds the whole dashboards Application — and app-of-apps with it — Degrad
      grafana.com's `name` must equal it. The annotation lives beside the id in
      the same file so the two cannot be changed apart, and a pin with no
      annotation fails rather than being skipped.
+
+  4. NO REVISION, NO PIN
+     With no spec.grafanaCom.revision the operator downloads whatever revision
+     grafana.com calls latest, again on every resync. What this gate validated
+     is then not what a cluster runs, and a board can change under every
+     cluster with no change here. Renovate moves each revision, through the
+     grafana-dashboards datasource in renovate.json.
+     CHECK: every grafanaCom block names an integer id and an integer revision.
+     The block is read field by field, so the order of id and revision does
+     not matter, and a block either field is missing from fails.
 
 Stdlib only (urllib): CI runs this on a bare ubuntu-latest with no pip install.
 Every grafana.com call is retried with backoff so a flaky network reports as a
@@ -56,6 +66,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import NamedTuple
 
 import gatelib
 
@@ -64,13 +75,63 @@ RETRIES = 3
 BACKOFF = 2.0  # seconds, multiplied by attempt number
 TIMEOUT = 30
 
-# spec.grafanaCom.id in a GrafanaDashboard CR. Matched textually rather than
-# via a YAML parse so the gate needs no PyYAML on the runner: the CRs are flat,
-# hand-written, and uniform (`grafanaCom:` then an indented `id: <int>`).
-GRAFANA_COM_ID = re.compile(
-    r"^\s*grafanaCom:\s*$\n(?:^\s*#.*$\n)*^\s+id:\s*(\d+)\s*$",
-    re.MULTILINE,
-)
+# spec.grafanaCom in a GrafanaDashboard CR, read textually rather than through
+# a YAML parse so the gate needs no PyYAML on the runner. The block's line, then
+# each child at the block's first indent, `key: value`, in whatever order they
+# are written. A pattern anchored on `id:` as the first child dropped a block
+# whose `revision:` came first, and the dashboard left the check unnoticed.
+GRAFANA_COM = re.compile(r"^(?P<indent>[ \t]*)grafanaCom:[ \t]*(?:#.*)?$")
+BLOCK_FIELD = re.compile(r"^[ \t]+(?P<key>[A-Za-z]+):[ \t]*(?P<value>[^#\s]*)[ \t]*(?:#.*)?$")
+
+
+class Pin(NamedTuple):
+    """One spec.grafanaCom block: what it pins, where, and what it must resolve to.
+
+    `id` and `revision` are None where the block does not name an integer for
+    them, and `problem` then says which. `expected` is the title annotation in
+    the same file, or None when the file records none.
+    """
+
+    id: int | None
+    path: pathlib.Path
+    revision: int | None
+    expected: str | None
+    problem: str | None
+
+
+def grafana_com_blocks(text: str) -> list[dict[str, str]]:
+    """The fields of every grafanaCom block in `text`, each as {key: value}."""
+    lines = text.splitlines()
+    blocks: list[dict[str, str]] = []
+    for i, line in enumerate(lines):
+        opening = GRAFANA_COM.match(line)
+        if opening is None:
+            continue
+        depth = len(opening.group("indent"))
+        fields: dict[str, str] = {}
+        child_depth = None
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            indent = len(child) - len(child.lstrip())
+            if indent <= depth:
+                break
+            child_depth = indent if child_depth is None else child_depth
+            field = BLOCK_FIELD.match(child)
+            if indent == child_depth and field is not None:
+                fields[field.group("key")] = field.group("value")
+        blocks.append(fields)
+    return blocks
+
+
+def as_pin(fields: dict[str, str], path: pathlib.Path, expected: str | None) -> Pin:
+    """A block's fields as a Pin, naming what is missing from it."""
+    gnet_id = int(fields["id"]) if fields.get("id", "").isdigit() else None
+    revision = int(fields["revision"]) if fields.get("revision", "").isdigit() else None
+    missing = [name for name, value in (("id", gnet_id), ("revision", revision)) if value is None]
+    problem = f"grafanaCom names no integer {' or '.join(missing)}" if missing else None
+    return Pin(gnet_id, path, revision, expected, problem)
+
 
 # The title an id is expected to resolve to, recorded beside the pin as an
 # annotation. Parsed textually for the same reason the id is: this runs on a
@@ -353,20 +414,20 @@ def check_local_dashboards(root: pathlib.Path) -> list[str]:
     return problems
 
 
-def discover(root: pathlib.Path) -> list[tuple[int, pathlib.Path, str | None]]:
-    """Every pinned id, with the title its file says that id resolves to.
+def discover(root: pathlib.Path) -> list[Pin]:
+    """Every grafanaCom block, with the title its file says that id resolves to.
 
     The title is read from the same file as the id so the two cannot be updated
     apart: bumping a pin without touching the annotation fails check 3.
     """
-    found: list[tuple[int, pathlib.Path, str | None]] = []
+    found: list[Pin] = []
     for path in sorted(root.rglob("*.yaml")):
         if ".git" in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        for match in GRAFANA_COM_ID.finditer(text):
+        for fields in grafana_com_blocks(text):
             expected = EXPECTED_TITLE.search(text)
-            found.append((int(match.group(1)), path, expected.group(1) if expected else None))
+            found.append(as_pin(fields, path, expected.group(1) if expected else None))
     return found
 
 
@@ -400,7 +461,7 @@ def main() -> int:
     refs = discover(args.root)
     if 0 < len(refs) < MIN_DASHBOARD_REFS:
         print(
-            f"FAIL  found {len(refs)} grafanaCom.id reference(s), below the floor of "
+            f"FAIL  found {len(refs)} grafanaCom reference(s), below the floor of "
             f"{MIN_DASHBOARD_REFS}. The comment above that constant promised a floor "
             f"on what was EXAMINED and the code enforced one of zero, so a glob that "
             f"matched almost nothing reported the same as a clean tree."
@@ -408,7 +469,7 @@ def main() -> int:
         return 2
     if not refs:
         print(
-            f"FAIL  no grafanaCom.id references found. This repo ships "
+            f"FAIL  no grafanaCom references found. This repo ships "
             f"{MIN_DASHBOARD_REFS}+ of them, so finding none means this gate read "
             f"the wrong tree, not that the dashboards are clean."
         )
@@ -419,10 +480,17 @@ def main() -> int:
     dead: list[str] = []
     legacy: list[str] = []
     mismatched: list[str] = []
+    unpinned: list[str] = []
 
-    for gnet_id, path, expected in refs:
+    for gnet_id, path, pinned, expected, problem in refs:
         rel = path.relative_to(args.root)
-        print(f"  [{gnet_id}] {rel}")
+        print(f"  [{gnet_id if gnet_id is not None else '?'}] {rel}")
+
+        # ── Check 4: the block names an id and a revision ─────────────────
+        if gnet_id is None or pinned is None:
+            print(f"    UNPINNED — {problem}")
+            unpinned.append(f"{gnet_id if gnet_id is not None else '?'}  ({rel})  {problem}")
+            continue
 
         # ── Check 1: the id must exist (operator fetches exactly this URL) ──
         status, _ = fetch(f"{API}/{gnet_id}/revisions")
@@ -438,7 +506,7 @@ def main() -> int:
             dead.append(f"{gnet_id}  ({rel})  metadata -> HTTP {status}")
             continue
         meta = json.loads(body)
-        revision = meta.get("revision")
+        latest = meta.get("revision")
         name = meta.get("name", "?")
 
         # ── Check 3: the id must be the RIGHT dashboard ──────────────────
@@ -463,27 +531,38 @@ def main() -> int:
             )
             continue
 
-        status, body = fetch(f"{API}/{gnet_id}/revisions/{revision}/download")
+        status, body = fetch(f"{API}/{gnet_id}/revisions/{pinned}/download")
         if status != 200:
-            print(f"    DEAD — revision {revision} download returned HTTP {status}")
-            dead.append(f"{gnet_id}  ({rel})  rev {revision} download -> HTTP {status}")
+            print(f"    DEAD — revision {pinned} download returned HTTP {status}")
+            dead.append(f"{gnet_id}  ({rel})  rev {pinned} download -> HTTP {status}")
             continue
 
         titles: list[str] = []
         alert_panels(json.loads(body).get("panels", []), titles)
         if titles:
-            print(f'    LEGACY ALERTS — "{name}" rev {revision}: {len(titles)} panel(s)')
+            print(f'    LEGACY ALERTS — "{name}" rev {pinned}: {len(titles)} panel(s)')
             for t in titles:
                 print(f"      - {t}")
             legacy.append(
-                f'{gnet_id}  ({rel})  "{name}" rev {revision} — '
+                f'{gnet_id}  ({rel})  "{name}" rev {pinned} — '
                 f"{len(titles)} alert panel(s): {', '.join(titles)}"
             )
             continue
 
-        print(f'    ok — "{name}" rev {revision}, no legacy alert panels')
+        behind = f", latest {latest}" if latest != pinned else ""
+        print(f'    ok — "{name}" rev {pinned}{behind}, no legacy alert panels')
 
     print()
+    if unpinned:
+        print("FAIL — grafanaCom block(s) that pin no revision:")
+        for line in unpinned:
+            print(f"  {line}")
+        print(
+            "\n  Without spec.grafanaCom.revision, grafana-operator downloads whatever\n"
+            "  revision grafana.com calls latest, on every resync, so this gate validated\n"
+            "  a board the cluster may not run. Pin the revision this gate reports; Renovate\n"
+            "  moves it from there.\n"
+        )
     if mismatched:
         print("FAIL — grafana.com id(s) that resolve to a different dashboard:")
         for line in mismatched:
@@ -513,11 +592,11 @@ def main() -> int:
             '  returns 500 {"message":"Failed to save dashboard"} and grafana-operator parks\n'
             "  the CR ApplyFailed. Repoint to a dashboard with no legacy alerts."
         )
-    if dead or legacy or mismatched or local:
+    if dead or legacy or mismatched or unpinned or local:
         return 1
 
     print(
-        f"✓ all {len(refs)} grafana.com dashboards exist, are AMG-saveable, and\n  resolve to the title their pin records"
+        f"✓ all {len(refs)} grafana.com dashboards exist, are AMG-saveable at their\n  pinned revision, and resolve to the title their pin records"
     )
     print("✓ every locally-authored panel names a wired datasource and a declared variable")
     return 0
