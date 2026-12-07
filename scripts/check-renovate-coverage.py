@@ -1107,12 +1107,6 @@ OTHER_FAMILIES = [
         for rel in (".github/workflows/chart-provenance.yml", ".github/workflows/diff.yml")
     ),
     Family(
-        "Go module",
-        "applicationsets/rendertest/go.mod",
-        re.compile(r"^\t(?P<repo>[a-z0-9./-]+\S*)\s+(?P<ver>v[0-9]\S*)", re.M),
-        check_gomod_pins,
-    ),
-    Family(
         "schema catalog ref",
         "scripts/kubeconform-scan.sh",
         # Anchored on the commit, not on the annotation, for the reason the CI
@@ -1155,6 +1149,25 @@ def check_dashboard_pins(
     return check_git_pins(family, text, hits, managers)
 
 
+# A require line in a go.mod's require block: tab, module path, version.
+GO_REQUIRE = re.compile(r"^\t(?P<repo>[a-z0-9./-]+\S*)\s+(?P<ver>v[0-9]\S*)", re.M)
+
+
+def go_module_families() -> list[Family]:
+    """One family per Go module in the tree, each held to the gomod manager.
+
+    Derived from the tree rather than listed. This gate named the render
+    harness's go.mod alone, so a second module pinned a dependency graph it
+    never read. A testdata directory is Go's own exclusion, and its modules are
+    fixtures rather than code anything builds.
+    """
+    return [
+        Family("Go module", path.relative_to(ROOT).as_posix(), GO_REQUIRE, check_gomod_pins)
+        for path in sorted(ROOT.rglob("go.mod"))
+        if not {".git", "testdata"} & set(path.relative_to(ROOT).parts)
+    ]
+
+
 def dashboard_families() -> list[Family]:
     """One family per dashboard under dashboards/ that pins a grafana.com board.
 
@@ -1189,6 +1202,12 @@ PIN_SHAPED = re.compile(r"(?:targetRevision|chartVersion):\s*[\"\']?(?P<ver>v?[0
 def check_other_families(managers: list[CustomManager]) -> int:
     """Assert every non-chart pin family is watched, and the pin-free files are."""
     seen = 0
+    go_modules = go_module_families()
+    if not go_modules:
+        fail(
+            "found no go.mod. This catalog builds Go modules, so finding none means this "
+            "gate read the wrong tree, and the coverage claim over their requires is vacuous."
+        )
     dashboards = dashboard_families()
     if not dashboards:
         fail(
@@ -1196,7 +1215,7 @@ def check_other_families(managers: list[CustomManager]) -> int:
             "catalog ships them, so finding none means this gate read the wrong tree, "
             "and the coverage claim over their revisions is vacuous."
         )
-    for family in [*OTHER_FAMILIES, *dashboards]:
+    for family in [*OTHER_FAMILIES, *go_modules, *dashboards]:
         path = ROOT / family.rel
         if not path.exists():
             fail(
@@ -1514,7 +1533,8 @@ def main() -> int:
     # chart at all, so certifying them alongside the pins would claim coverage
     # over a population this never examined.
     bearing = len({p.appset for p in pins})
-    *rest, last = list(dict.fromkeys(f.label for f in [*OTHER_FAMILIES, *dashboard_families()]))
+    every = [*OTHER_FAMILIES, *go_module_families(), *dashboard_families()]
+    *rest, last = list(dict.fromkeys(f.label for f in every))
     families = f"{', '.join(rest)} and {last}" if rest else last
     print(
         f"renovate coverage OK: {total} chart pin(s) across {bearing} of "

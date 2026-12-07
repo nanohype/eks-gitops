@@ -110,6 +110,7 @@ SCOPE
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import pathlib
@@ -117,6 +118,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 
 import gatelib
 import yaml
@@ -577,6 +579,12 @@ def check_validation_actions(mode: str, policy_files: list[str]) -> bool:
 
 
 def _prepare(rendered: str, namespace: str, landed: set[str]) -> str:
+    """`prepare_docs`, written back as the one YAML stream kyverno reads."""
+    docs = prepare_docs(rendered, namespace, landed)
+    return "\n---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs)
+
+
+def prepare_docs(rendered: str, namespace: str, landed: set[str]) -> list[dict]:
     """Normalise a chart/kustomize render into the manifest set ArgoCD actually
     syncs, evaluated in the right namespace:
 
@@ -607,7 +615,7 @@ def _prepare(rendered: str, namespace: str, landed: set[str]) -> str:
             doc.setdefault("metadata", {}).setdefault("namespace", namespace)
             landed.add(doc["metadata"]["namespace"])
         docs.append(doc)
-    return "\n---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs)
+    return docs
 
 
 def workloads(prepared: str) -> list[dict]:
@@ -656,15 +664,33 @@ def distinct_identities(docs: list[dict]) -> list[dict]:
     return out
 
 
-def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
-    """Render every addon into its namespace under `dest`, plus the canary.
+@dataclasses.dataclass(frozen=True)
+class Render:
+    """One chart or kustomize root, rendered for one environment.
 
-    Returns (unit count, namespaces a workload kind landed in); count is -1 on a
-    render failure."""
+    `namespace` is the ArgoCD destination namespace the render syncs into.
+    `what` names the render in a message, "loki@1.0.0 (staging)" or a kustomize
+    root's path, and `owner` names what renders it in every environment,
+    "loki@1.0.0" or the root the environments' overlays share: one Application
+    on any one cluster.
+    """
+
+    what: str
+    owner: str
+    namespace: str
+    text: str
+
+
+def render_units(envs: Sequence[str]) -> list[Render] | None:
+    """Render every addon into its destination namespace for each of `envs`, and
+    every KUSTOMIZE_WORKLOADS root, the way ArgoCD syncs them.
+
+    Returns one Render per render, or None, having said which, when one could not
+    be completed: a fleet missing whatever came after the failure is not one any
+    gate may judge. scripts/check-pod-security.py renders through this too, so
+    the two gates judge one fleet."""
     units = [u for u in discover() if u.chart not in SKIP_CHARTS]
-    landed: set[str] = set()
-    count = 0
-    fleet: list[dict] = []
+    renders: list[Render] = []
 
     for u in units:
         if not u.namespace:
@@ -680,9 +706,9 @@ def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
                 f"  path '{u.path}' does not exist — the ApplicationSet element "
                 f"points at nothing, so {u.chart} reaches this gate never"
             )
-            return -1, landed
+            return None
         base = unit_dir / "values.yaml"
-        for env in ENFORCE_ENVS:
+        for env in envs:
             env_file = unit_dir / f"values-{env}.yaml"
             if not env_file.exists():
                 continue  # addon not deployed to this env
@@ -694,21 +720,37 @@ def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
                 cmd += ["-f", str(base)]
             cmd += ["-f", str(env_file)]
             proc = _run(cmd)
+            what = f"{u.chart}@{u.version} ({env})"
             if proc.returncode != 0:
-                print(f"  helm render FAILED {u.chart}@{u.version} ({env}):\n{proc.stderr.strip()}")
-                return -1, landed
-            fleet += workloads(_prepare(proc.stdout, u.namespace, landed))
-            count += 1
+                print(f"  helm render FAILED {what}:\n{proc.stderr.strip()}")
+                return None
+            renders.append(Render(what, f"{u.chart}@{u.version}", u.namespace, proc.stdout))
 
     for path, namespace, per_env in KUSTOMIZE_WORKLOADS:
-        roots = [f"{path}/overlays/{e}" for e in ENFORCE_ENVS] if per_env else [path]
+        roots = [f"{path}/overlays/{e}" for e in envs] if per_env else [path]
         for root in roots:
             proc = _run(["kustomize", "build", "--enable-helm", str(REPO_ROOT / root)])
             if proc.returncode != 0:
                 print(f"  kustomize build FAILED {root}:\n{proc.stderr.strip()}")
-                return -1, landed
-            fleet += workloads(_prepare(proc.stdout, namespace, landed))
-            count += 1
+                return None
+            renders.append(Render(root, path, namespace, proc.stdout))
+
+    return renders
+
+
+def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
+    """Render every addon into its namespace under `dest`, plus the canary.
+
+    Returns (unit count, namespaces a workload kind landed in); count is -1 on a
+    render failure."""
+    landed: set[str] = set()
+    renders = render_units(ENFORCE_ENVS)
+    if renders is None:
+        return -1, landed
+    fleet: list[dict] = []
+    for r in renders:
+        fleet += workloads(_prepare(r.text, r.namespace, landed))
+    count = len(renders)
 
     (dest / "fleet.yaml").write_text(
         "\n---\n".join(yaml.safe_dump(d, sort_keys=False) for d in distinct_identities(fleet))

@@ -1182,6 +1182,57 @@ jobs:
       - name: Render the fleet and apply the Enforce-tier policies
         run: ./scripts/check-policy-admission.py
 
+  # ── Pod Security gate ────────────────────────────────────────────────
+  # Every namespace the catalog creates enforces a Pod Security level, every
+  # source of a namespace's labels writes the same ones, and every pod template
+  # the fleet renders, in every environment, is admitted at its namespace's level
+  # by k8s.io/pod-security-admission, the API server's own checks
+  # (docs/configuration/pod-security.md). It renders through the policy-admission
+  # gate's renderer, so it reads the same chart cache.
+  pod-security:
+    name: Pod Security gate
+    runs-on: ubuntu-latest
+    needs: charts
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: ${{ env.HELM_VERSION }} # zizmor: ignore[unpinned-tools]
+
+      - name: Install kustomize
+        uses: imranismail/setup-kustomize@53f941b41dca13ed61874bbc6b4b6e1562877530 # v3
+        with:
+          kustomize-version: ${{ env.KUSTOMIZE_VERSION }} # zizmor: ignore[unpinned-tools]
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: scripts/podsecurity/go.mod
+          cache-dependency-path: scripts/podsecurity/go.sum
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install Python dependencies
+        run: pip install --require-hashes -r requirements.txt
+
+      - *restore-charts
+      - *charts-missed
+
+      - name: Test the evaluator
+        working-directory: scripts/podsecurity
+        run: go test ./...
+
+      - name: Hold every namespace and pod to its Pod Security level
+        run: ./scripts/check-pod-security.py
+
   # ── ApplicationSet gate ──────────────────────────────────────────────
   # The render→scan path gates rendered/ output; it never schema-checks the
   # ApplicationSet generators themselves. This validates every ApplicationSet
@@ -1500,6 +1551,7 @@ jobs:
         helm-render,
         image-vulnerabilities,
         policy-admission,
+        pod-security,
         appsets,
         appset-render,
         secrets,
@@ -1535,6 +1587,7 @@ jobs:
               'Helm-render (every addon × every env)': '${{ needs.helm-render.result }}',
               'Rendered images carry no unacknowledged CRITICAL': '${{ needs.image-vulnerabilities.result }}',
               'Policy-admission (Enforce-tier Kyverno vs the fleet)': '${{ needs.policy-admission.result }}',
+              'Pod Security (every namespace a level, every pod admitted at it)': '${{ needs.pod-security.result }}',
               'ApplicationSet schema + sync waves': '${{ needs.appsets.result }}',
               'Appset render (ApplicationSet template strings)': '${{ needs.appset-render.result }}',
               'Secret scan (gitleaks)': '${{ needs.secrets.result }}',
@@ -1595,6 +1648,7 @@ jobs:
         helm-render,
         image-vulnerabilities,
         policy-admission,
+        pod-security,
         appsets,
         appset-render,
         secrets,

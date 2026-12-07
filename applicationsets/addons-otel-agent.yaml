@@ -64,6 +64,18 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # The Pod Security level the namespace CreateNamespace makes enforces, and
+        # the stricter one it warns and audits at: docs/configuration/pod-security.md.
+        # privileged: the agent tails pod logs through host paths
+        # (/var/log/pods), which baseline refuses.
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true

@@ -41,10 +41,10 @@ tasks:
       - task: install:go
 
   install:go:
-    desc: "Download the Go modules the ApplicationSet render harness builds against"
-    dir: applicationsets/rendertest
+    desc: "Download the Go modules the ApplicationSet render harness and the Pod Security evaluator build against"
     cmds:
-      - go mod download
+      - cd applicationsets/rendertest && go mod download
+      - cd scripts/podsecurity && go mod download
 
   # === Validation ===
 
@@ -253,6 +253,12 @@ tasks:
     cmds:
       - ./scripts/check-policy-admission.py
 
+  validate:pod-security:
+    desc: "Pod Security gate — every namespace the catalog creates enforces a level, and every pod the fleet renders is admitted at it"
+    cmds:
+      - cd scripts/podsecurity && go test ./...
+      - ./scripts/check-pod-security.py
+
   validate:externalsecret-keys:
     desc: "ExternalSecret key gate — each names its remote secret once, and the delivering appset patches it"
     cmds:
@@ -281,7 +287,7 @@ tasks:
       - ./scripts/check-athena-panel-columns.py
 
   validate:
-    desc: Run every gate this repo can run offline — lint, build, helm-render, schema, sync waves, label values, appset render, policy admission, and the reference/derivation gates
+    desc: Run every gate this repo can run offline — lint, build, helm-render, schema, sync waves, label values, appset render, policy admission, pod security, and the reference/derivation gates
     deps:
       - lint:yaml
       - lint:python
@@ -294,6 +300,7 @@ tasks:
       - validate:label-values
       - validate:appset-render
       - validate:policy-admission
+      - validate:pod-security
       - validate:externalsecret-keys
       - validate:secret-store-refs
       - validate:directory-manifest-size

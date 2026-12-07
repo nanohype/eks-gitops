@@ -25,6 +25,9 @@ spec:
               elements:
                 - appName: kube-state-metrics
                   namespace: kube-system
+                  # No Pod Security labels: kube-system is EKS's own namespace,
+                  # not one this catalog creates, so it stays as EKS leaves it
+                  # (docs/configuration/pod-security.md).
                   chartRepo: https://prometheus-community.github.io/helm-charts
                   chart: kube-state-metrics
                   chartVersion: 8.8.0
@@ -40,6 +43,12 @@ spec:
                 # observability tiers, and this appset does not.
                 - appName: grafana-operator
                   namespace: grafana-operator
+                  # No Pod Security labels here: dashboards/base ships
+                  # grafana-operator's Namespace, and its labels are set there.
+                  # ArgoCD applies every Application's objects with one field
+                  # manager, so writing this namespace's metadata here too would
+                  # strip the annotation that ties that Namespace to the
+                  # dashboards Application (docs/configuration/pod-security.md).
                   chartRepo: https://grafana.github.io/helm-charts
                   chart: grafana-operator
                   chartVersion: "5.26.0"

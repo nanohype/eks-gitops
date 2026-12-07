@@ -19,6 +19,7 @@ spec:
               elements:
                 - appName: cert-manager
                   namespace: cert-manager
+                  podSecurity: baseline
                   chartRepo: https://charts.jetstack.io
                   chart: cert-manager
                   chartVersion: v1.21.3
@@ -26,6 +27,7 @@ spec:
                   syncWave: "0"
                 - appName: external-secrets
                   namespace: external-secrets
+                  podSecurity: baseline
                   chartRepo: https://charts.external-secrets.io
                   chart: external-secrets
                   chartVersion: "2.15.0"
@@ -33,6 +35,7 @@ spec:
                   syncWave: "0"
                 - appName: prometheus-operator-crds
                   namespace: monitoring
+                  podSecurity: baseline
                   chartRepo: https://prometheus-community.github.io/helm-charts
                   chart: prometheus-operator-crds
                   chartVersion: "33.0.2"
@@ -40,6 +43,8 @@ spec:
                   syncWave: "0"
                 - appName: metrics-server
                   namespace: kube-system
+                  # No podSecurity: kube-system is EKS's own namespace, not one
+                  # this catalog creates, so it stays as EKS leaves it.
                   chartRepo: https://kubernetes-sigs.github.io/metrics-server/
                   chart: metrics-server
                   chartVersion: "3.14.0"
@@ -47,11 +52,32 @@ spec:
                   syncWave: "2"
                 - appName: reloader
                   namespace: reloader
+                  podSecurity: baseline
                   chartRepo: https://stakater.github.io/stakater-charts
                   chart: reloader
                   chartVersion: "2.2.21"
                   path: addons/bootstrap/reloader
                   syncWave: "2"
+  # The Pod Security level the namespace each Application creates enforces,
+  # and the stricter one it warns and audits at:
+  # docs/configuration/pod-security.md. Each element's podSecurity is its
+  # namespace's level, and an element without one gets no labels; each such
+  # element says why. scripts/check-pod-security.py renders the patch against
+  # every element and requires a level wherever the catalog labels the
+  # namespace.
+  templatePatch: |
+    {{- if hasKey . "podSecurity" }}
+    spec:
+      syncPolicy:
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: {{ .podSecurity }}
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
+    {{- end }}
   template:
     metadata:
       name: '{{ .appName }}'

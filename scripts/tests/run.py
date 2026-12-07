@@ -64,6 +64,11 @@ EXPECTED = (
     # the half that decides the verdict is the only thing that proves they say
     # anything.
     "test_policy_admission",
+    # The Pod Security gate's verdict: which namespaces enforce what, every
+    # source of a namespace's labels holding one set, the runtime pods a level
+    # must keep admitting, and the run that ties the Go program's answers to
+    # them. It reads a chart registry and builds Go, so it carries no control.
+    "test_pod_security",
     # The signing-identity contract. Its positive control proves it rejects one
     # rewrite; these prove it rejects each weakening that both kyverno fixtures
     # still satisfy, and hold the trusted subject expression to a corpus.
@@ -194,7 +199,9 @@ MIN_TESTS = 31
 # A file on a security-critical path is held to 100% of its lines and branches
 # rather than to a ratchet. These sit on one:
 # check-policy-admission.py is an approval gate, deciding whether the fleet is
-# admissible at Enforce; check-image-verification.py holds the signature-
+# admissible at Enforce; check-pod-security.py decides whether every namespace
+# enforces a Pod Security level and every pod is admitted at it;
+# check-image-verification.py holds the signature-
 # verification contract; check-policy-validity.py holds every rendered
 # ImageValidatingPolicy to the digest pin that verification depends on;
 # verdicts.py decides what each refusal, run and time bound on the verification
@@ -254,6 +261,7 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # The security-critical files, each held to 100; see THE ASSERTION THAT IS
     # NOT A NUMBER above.
     "scripts/check-policy-admission.py": (100, 100),
+    "scripts/check-pod-security.py": (100, 100),
     "scripts/check-image-verification.py": (100, 100),
     "scripts/check-policy-validity.py": (100, 100),
     "scripts/verdicts.py": (100, 100),
