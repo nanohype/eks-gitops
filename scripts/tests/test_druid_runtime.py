@@ -34,7 +34,15 @@ def common(sni: str | None = "false") -> str:
 
 
 COMMON = common()
-COORDINATOR = "druid.service=druid/coordinator\ndruid.tlsPort=8281"
+GRACE = "druid.indexer.runner.graceTerminationPeriodSeconds"
+
+
+def coordinator(grace: str = "90") -> str:
+    """A component's runtime string, setting a property Druid binds as a number."""
+    return f"druid.service=druid/coordinator\ndruid.tlsPort=8281\n{GRACE}={grace}"
+
+
+COORDINATOR = coordinator()
 TASK = "druid.service=druid/peon\ndruid.tlsPort=8091"
 LOG4J2 = '<Configuration><Loggers><Root level="{level}"/></Loggers></Configuration>'
 
@@ -68,6 +76,7 @@ def render(
     level: str = "info",
     task_runtime: str | None = None,
     probe_host: str | None = None,
+    grace: str = "90",
 ) -> str:
     """What the chart renders, with each thing the gate checks settable."""
     shared = common(sni)
@@ -95,7 +104,7 @@ def render(
         configmap("common-conf", **{"common.runtime.properties": shared}),
         configmap(
             "coordinator-conf",
-            **{"runtime.properties": COORDINATOR, "log4j2.xml": LOG4J2.format(level=level)},
+            **{"runtime.properties": coordinator(grace), "log4j2.xml": LOG4J2.format(level=level)},
         ),
         configmap(
             "task-conf",
@@ -325,6 +334,28 @@ class TheRootLogLevel(unittest.TestCase):
         self.assertIn("c (dev): ConfigMap c0, log4j2.xml does not parse as XML", found)
 
 
+class TheNumbers(unittest.TestCase):
+    def check(self, **data):
+        return gate.check_numbers("c (dev)", [configmap("overlord-conf", **data)])
+
+    def test_a_whole_number_passes_wherever_druid_reads_it(self):
+        data = {"runtime.properties": f"{GRACE}=90", "common.runtime.properties": f"{GRACE}=-1"}
+        self.assertEqual(self.check(**data), [])
+
+    def test_a_period_where_druid_binds_a_number_is_named(self):
+        (problem,) = self.check(**{"runtime.properties": f"{GRACE}=PT90S"})
+        self.assertIn(
+            f"c (dev): ConfigMap overlord-conf, runtime.properties: {GRACE}=PT90S. Druid 39.0.0 "
+            "binds it as a whole number of seconds (KubernetesTaskRunnerStaticConfig.java:80-84)",
+            problem,
+        )
+        self.assertIn("stops the process at startup", problem)
+
+    def test_a_period_on_a_property_druid_binds_as_a_period_passes(self):
+        data = {"runtime.properties": "druid.indexer.runner.maxTaskDuration=PT6H"}
+        self.assertEqual(self.check(**data), [])
+
+
 class Certificates(unittest.TestCase):
     def test_only_server_certificates_from_cert_manager_count(self):
         docs = [
@@ -488,7 +519,7 @@ class TheChart(ATree):
         with mock.patch.object(gate.catalog, "render", fake):
             return gate.check_chart(chart, merged, gate.druid_version(merged))
 
-    def test_a_chart_holding_all_four_has_no_finding_and_says_what_it_read(self):
+    def test_a_chart_holding_all_five_has_no_finding_and_says_what_it_read(self):
         found, summary = self.check()
         self.assertEqual(found, [])
         envs = len(gate.ENVIRONMENTS)
@@ -502,7 +533,7 @@ class TheChart(ATree):
         found, _ = self.check(chart_values=values(image={"uri": "apache/druid:40.0.0"}))
         self.assertEqual(len(found), 1)
         self.assertIn(
-            "catalog/druid/chart runs Druid 40.0.0, and checks 2 and 4 rest on Druid's source read at 39.0.0",
+            "catalog/druid/chart runs Druid 40.0.0, and checks 2, 4 and 5 rest on Druid's source read at 39.0.0",
             found[0],
         )
         self.assertIn("at druid-40.0.0, then move DRUID_READ_AT", found[0])
@@ -525,10 +556,14 @@ class TheChart(ATree):
                     "the overlord reaches a peon at its pod IP": 1,
                 },
             ),
+            ({"grace": "PT90S"}, {"binds it as a whole number of seconds": 1}),
         ):
             with self.subTest(kwargs=kwargs):
                 found, _ = self.check(
-                    chart_values=values(runtime=common(kwargs.get("sni", "false"))),
+                    chart_values=values(
+                        runtime=common(kwargs.get("sni", "false")),
+                        coordinator={"runtime": coordinator(str(kwargs.get("grace", "90")))},
+                    ),
                     renders=dict.fromkeys(gate.ENVIRONMENTS, render(**kwargs)),
                 )
                 for needle, each in needles.items():

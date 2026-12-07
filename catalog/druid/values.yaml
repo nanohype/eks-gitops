@@ -425,7 +425,6 @@ coordinator:
     druid.coordinator.period=PT30S
     druid.coordinator.period.indexingPeriod=PT1800S
     druid.coordinator.startDelay=PT30S
-    druid.coordinator.load.timeout=PT60M
     druid.coordinator.kill.pendingSegments.on=false
     druid.coordinator.kill.on=false
     druid.coordinator.kill.period=P1D
@@ -545,7 +544,9 @@ overlord:
     druid.indexer.runner.taskCleanupDelay=P1D
     druid.indexer.runner.taskCleanupInterval=PT1H
     druid.indexer.runner.k8sjobLaunchTimeout=PT1H
-    druid.indexer.runner.graceTerminationPeriodSeconds=PT90S
+    # A whole number of seconds: Druid 39 binds this as a number, and a period
+    # such as PT90S stops the overlord at startup.
+    druid.indexer.runner.graceTerminationPeriodSeconds=90
     druid.indexer.task.encapsulatedTask=true
     druid.indexer.runner.capacity=10
     druid.processing.intermediaryData.storage.type=deepstore

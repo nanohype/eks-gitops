@@ -260,7 +260,7 @@ tasks:
       - ./scripts/check-pod-security.py
 
   validate:druid-runtime:
-    desc: "Druid runtime gate — the catalog's Druid chart renders the properties, peon container, root log level and TLS hosts Druid needs to run"
+    desc: "Druid runtime gate — the catalog's Druid chart renders the properties, numbers, peon container, root log level and TLS hosts Druid needs to run"
     cmds:
       - ./scripts/check-druid-runtime.py
 

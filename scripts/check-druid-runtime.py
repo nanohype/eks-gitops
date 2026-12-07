@@ -3,7 +3,7 @@
 
 WHY THIS EXISTS
 
-The Druid chart passed every gate here while carrying four defects that only a
+The Druid chart passed every gate here while carrying five defects that only a
 running cluster showed. The kx seat brought it up on kind and found each one:
 
   * The peon's runtime.properties joined two YAML blocks, and the second one's
@@ -19,6 +19,9 @@ running cluster showed. The kx seat brought it up on kind and found each one:
     name in the server certificate, and Druid turns that check on by default.
     The kubelet probes each pod at its IP, the overlord reaches each peon at its
     IP, and the chart's certificate names no pod IP, so no pod became Ready.
+  * The overlord's runtime set druid.indexer.runner.graceTerminationPeriodSeconds
+    to PT90S. Druid 39 binds it as a whole number of seconds, so the period
+    failed to deserialize and the overlord stopped at startup.
 
 Each of those rendered, schema-checked and scanned clean. This gate holds what
 Druid needs from the render, so the next one fails here instead of on a cluster.
@@ -39,15 +42,16 @@ environment, the way scripts/catalog.py renders it. Then:
      the chart's certificates carry. Each HTTPS probe must set a Host header
      they cover. No peon may run that way, since the overlord reaches a peon at
      its pod IP.
+  5. Every property Druid binds as a number carries a whole number.
 
 A Druid chart that renders no runtime.properties, no PodTemplate or no
 log4j2.xml in any environment fails, since the check reading it read nothing.
 
-Checks 2 and 4 rest on Druid's source, read at the version in DRUID_READ_AT. A
+Checks 2, 4 and 5 rest on Druid's source, read at the version in DRUID_READ_AT. A
 chart running any other version fails until someone reads those lines again at
 its version and moves DRUID_READ_AT, so a Druid bump cannot carry them silently.
 
-Exit status: 0 when every chart holds all four, 1 on a finding, and 2
+Exit status: 0 when every chart holds all five, 1 on a finding, and 2
 (CANNOT_RUN) when helm is missing, a render ran out of time, or no catalog chart
 runs Druid.
 """
@@ -87,7 +91,7 @@ DRUID_IMAGE = re.compile(
     r"^(?:docker\.io/)?apache/druid:(?P<version>[0-9][^@\s]*)(?:@sha256:[0-9a-f]{64})?$"
 )
 
-# Druid's source, read at its druid-39.0.0 tag. Checks 2 and 4 rest on the lines
+# Druid's source, read at its druid-39.0.0 tag. Checks 2, 4 and 5 rest on the lines
 # cited below. A chart running another version fails until they are read again
 # at that version's tag and this moves.
 DRUID_READ_AT = "39.0.0"
@@ -112,6 +116,18 @@ PEON_LOCATION_SOURCE = "KubernetesPeonLifecycle.java:319-325"
 
 # Root levels at info or coarser, as log4j2 names them.
 COARSE_ENOUGH = {"info", "warn", "error", "fatal", "off"}
+
+# Properties Druid binds as a number, and what each binds to. A value that is
+# not a whole number, such as the period PT90S, fails to deserialize and stops
+# the process at startup. KubernetesTaskRunnerStaticConfig binds this one as a
+# Long of seconds (lines 80-84). At druid-36.0.0 the field carried no
+# @JsonProperty, so the line was ignored.
+NUMERIC_PROPERTIES = {
+    "druid.indexer.runner.graceTerminationPeriodSeconds": (
+        "a whole number of seconds (KubernetesTaskRunnerStaticConfig.java:80-84)"
+    ),
+}
+WHOLE_NUMBER = re.compile(r"^-?[0-9]+$")
 
 # The kinds whose pod template a chart renders directly, at spec.template.spec.
 WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"}
@@ -341,6 +357,21 @@ def check_log_level(where: str, docs: list[dict[str, Any]], corpus: Corpus) -> l
     return problems
 
 
+def check_numbers(where: str, docs: list[dict[str, Any]]) -> list[str]:
+    """Check 5: each property Druid binds as a number carries a whole number."""
+    problems = []
+    for cm in configmaps(docs):
+        for key, text in properties_files(cm):
+            for name, value in properties(text).items():
+                if name in NUMERIC_PROPERTIES and not WHOLE_NUMBER.match(value):
+                    problems.append(
+                        f"{where}: ConfigMap {name_of(cm)}, {key}: {name}={value}. Druid "
+                        f"{DRUID_READ_AT} binds it as {NUMERIC_PROPERTIES[name]}, so a value "
+                        "that is not a whole number stops the process at startup."
+                    )
+    return problems
+
+
 def workload_pods(where: str, docs: list[dict[str, Any]]) -> list[Pod]:
     """Every pod spec a workload the chart renders directly carries."""
     out = []
@@ -481,10 +512,11 @@ def check_chart(
     problems = []
     if version != DRUID_READ_AT:
         problems.append(
-            f"{chart.path} runs Druid {version}, and checks 2 and 4 rest on Druid's source "
-            f"read at {DRUID_READ_AT}. Read KubernetesPeonClient (the log container), "
-            "JettyServerModule and ServerConfig (the SNI check) and KubernetesPeonLifecycle "
-            f"(a peon's location) at druid-{version}, then move DRUID_READ_AT."
+            f"{chart.path} runs Druid {version}, and checks 2, 4 and 5 rest on Druid's "
+            f"source read at {DRUID_READ_AT}. Read KubernetesPeonClient (the log container), "
+            "JettyServerModule and ServerConfig (the SNI check), KubernetesPeonLifecycle "
+            "(a peon's location) and KubernetesTaskRunnerStaticConfig (the numbers) at "
+            f"druid-{version}, then move DRUID_READ_AT."
         )
     sources = runtime_strings(values)
     corpus = Corpus()
@@ -502,6 +534,7 @@ def check_chart(
         problems += check_log_container(templates)
         problems += check_log_level(where, docs, corpus)
         problems += check_sni(workload_pods(where, docs) + templates, docs, corpus)
+        problems += check_numbers(where, docs)
     for count, what, check in (
         (corpus.properties, "runtime.properties", 1),
         (corpus.pod_templates, "PodTemplate for the Kubernetes task runner", 2),

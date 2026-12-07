@@ -1094,6 +1094,18 @@ rejects "druid runtime values: replace a map instead of merging it" test_druid_r
   test_the_tenant_inputs_land_over_the_chart_values
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                if name in NUMERIC_PROPERTIES and not WHOLE_NUMBER.match(value):\n',
+              '                if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "druid runtime numbers: let a period through" test_druid_runtime \
+  test_a_period_where_druid_binds_a_number_is_named
+res $F
+
 F=scripts/registry.py
 
 edit $F <<'PY'

@@ -459,8 +459,9 @@ jobs:
         run: pip install --require-hashes -r requirements.txt
       # The catalog's Druid chart rendered, schema-checked and scanned clean while
       # Druid could not run it: a properties line ending in a YAML header, a peon
-      # container Druid reads no log from, debug logging at the root, and Jetty's
-      # strict SNI check refusing every probe and peon call made at a pod IP.
+      # container Druid reads no log from, debug logging at the root, Jetty's
+      # strict SNI check refusing every probe and peon call made at a pod IP, and a
+      # period where Druid binds a number, which stopped the overlord.
       - name: The Druid chart renders what Druid needs to run
         run: ./scripts/check-druid-runtime.py
 
