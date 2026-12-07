@@ -26,7 +26,9 @@ data:
           {{- include "druid.task.volumes" . | nindent 10 }}
         restartPolicy: Never
         containers:
-          - name: {{ include "druid.name" . }}-druid-task
+          # Druid reads a peon's log from the container named main and no other
+          # (KubernetesPeonClient, Druid 36 and 39), and stores it in S3 as the task log.
+          - name: main
             {{- include "druid.image" . | nindent 12 }}
             {{- include "druid.container.security" . | nindent 12 }}
             command: ["sh", "-c", "/peon.sh /var/druid 1"]

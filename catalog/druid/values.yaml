@@ -107,6 +107,14 @@ runtime: |-
   druid.client.https.trustStoreType=pkcs12
   druid.client.https.trustStorePath=/opt/druid/conf/druid/cluster/tls/client-truststore.p12
   druid.client.https.trustStorePassword=${env:DRUID_TLS_KEYSTORE_PASSWORD}
+  # Jetty 12 answers 400 "Invalid SNI" to an HTTPS request whose Host is not a
+  # name in the server certificate. The kubelet probes each pod at its IP and the
+  # overlord reaches each peon at its IP, and this chart's certificate names no
+  # pod IP, so with the check on no Druid pod becomes Ready. Turning it back on
+  # needs every caller on a certified name first: a Host header on each probe,
+  # stable FQDNs for the broker and router, and per-pod certificates that carry
+  # the pod IP for peons.
+  druid.server.http.enforceStrictSNIHostChecking=false
 
   # kubernetes discovery (zookeeper-less)
   druid.discovery.type=k8s
