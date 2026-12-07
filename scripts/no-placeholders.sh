@@ -9,8 +9,10 @@
 #   - example.com domains
 #   - the 111111111111 / 222222222222 fake AWS account ids
 #   - Azure subscription/tenant GUID placeholders (xxxxxxxx-…)
-# Excluded by path: docs (prose, not applied config — *.md isn't scanned),
-# examples, test fixtures, and vendored copies.
+# Excluded by path: docs (prose, not applied config — *.md isn't scanned), and
+# everything under an examples/, testdata/, test/, tests/, vendor/ or
+# node_modules/ directory: examples, test fixtures and vendored copies, none of
+# which is applied.
 set -uo pipefail
 
 # A count is an operand, and an absent or failed producer yields an EMPTY one,
@@ -84,7 +86,7 @@ fi
 git ls-files -z 2>"$err" \
   | tr '\0' '\n' \
   | grep -E '\.(yaml|yml|tf|hcl|tfvars|json)$' \
-  | grep -vE '\.example$|(^|/)(examples|testdata|test|vendor|node_modules)/' \
+  | grep -vE '\.example$|(^|/)(examples|testdata|tests?|vendor|node_modules)/' \
   > "$files"
 enum=("${PIPESTATUS[@]}")
 
