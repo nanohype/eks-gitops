@@ -32,7 +32,7 @@ spec:
                   podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/ai-gateway-crds-helm
                   chart: ai-gateway-crds-helm
-                  chartVersion: "1.2.1"
+                  chartVersion: "1.3.0"
                   path: addons/ai-platform/envoy-ai-gateway-crds
                   syncWave: "40"
                   autoPrune: true
@@ -80,7 +80,7 @@ spec:
                   podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/ai-gateway-helm
                   chart: ai-gateway-helm
-                  chartVersion: "1.2.1"
+                  chartVersion: "1.3.0"
                   path: addons/ai-platform/envoy-ai-gateway
                   syncWave: "42"
                   autoPrune: true
