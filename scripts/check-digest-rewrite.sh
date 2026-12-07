@@ -396,13 +396,15 @@ done
 
 # The reference the signed fixture submits, read out of the fixture. A tag, and
 # asserted to be one: a digest-pinned fixture needs no rewrite and would pass
-# against a policy with the rewrite turned off.
+# against a policy with the rewrite turned off. Each test reads a here-string,
+# not a pipe: under pipefail, grep -q exiting at its first match can fail the
+# writer with SIGPIPE, and the pipe's status then says no match.
 TAGGED="$(sed -n 's/^ *image: *\(ghcr\.io\/nanohype\/[^ ]*\) *$/\1/p' "$SUITE/pod.yaml" | head -1)"
-if [ -z "$TAGGED" ] || ! printf '%s' "$TAGGED" | grep -qE ':[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+if [ -z "$TAGGED" ] || ! grep -qE ':[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$TAGGED"; then
   cannot_run "$SUITE/pod.yaml carries no tagged ghcr.io/nanohype image, so the policy
 does not match it and nothing would be rewritten."
 fi
-if printf '%s' "$TAGGED" | grep -q '@sha256:'; then
+if grep -q '@sha256:' <<<"$TAGGED"; then
   cannot_run "$SUITE/pod.yaml is pinned by digest already. The rewrite would be a
 no-op and this would pass over a policy that had stopped doing it."
 fi

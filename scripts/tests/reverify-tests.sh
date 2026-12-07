@@ -4341,7 +4341,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if printf '%s' \"$TAGGED\" | grep -q '@sha256:'; then\n", "if false; then\n", 1)
+m = s.replace("if grep -q '@sha256:' <<<\"$TAGGED\"; then\n", "if false; then\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
