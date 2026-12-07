@@ -156,6 +156,10 @@ NEEDS_NETWORK_PY = {
     "validate-dashboards.py": "urllib.request.urlopen",
     "render-addons.py": "gatelib.chart_archive_or_exit",
     "check-policy-admission.py": "gatelib.chart_archive_or_exit",
+    # Renders the fleet through the policy-admission gate's renderer, which reads
+    # each chart from its registry, and builds scripts/podsecurity, which reads
+    # its modules from the Go proxy.
+    "check-pod-security.py": "admission.render_units",
     "check-image-pins.py": "registry.chart_archive",
     "check-log-volume-budget.py": "gatelib.chart_archive_or_exit",
     "check-falco-rule-floor.py": "gatelib.chart_archive_or_exit",

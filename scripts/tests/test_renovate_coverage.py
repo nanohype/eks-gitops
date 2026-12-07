@@ -23,8 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 
 def family(label):
-    """The OTHER_FAMILIES entry carrying `label`."""
-    return next(f for f in cov.OTHER_FAMILIES if f.label == label)
+    """The OTHER_FAMILIES entry, or the Go module family the tree derives,
+    carrying `label`."""
+    return next(f for f in [*cov.OTHER_FAMILIES, *cov.go_module_families()] if f.label == label)
 
 
 class SubstringFalsePositive(unittest.TestCase):
@@ -1150,7 +1151,7 @@ class AVersionFileRuntimeNobodyWroteAReaderFor(unittest.TestCase):
 
 
 class TheNonChartPinFamilies(unittest.TestCase):
-    """The git-pinned CRDs, the CI tool binaries, the Go module and the schema catalogs.
+    """The git-pinned CRDs, the CI tool binaries, the Go modules and the schema catalogs.
 
     Each was watched by a manager nothing asserted, so deleting one left the gate
     printing the same success over a smaller repository.
@@ -1221,10 +1222,42 @@ class TheNonChartPinFamilies(unittest.TestCase):
         return cfg
 
     def test_each_family_is_counted(self):
-        """The workspace carries one pin per family, so each family adds one."""
+        """The workspace carries one pin per family, so each family adds one: the
+        listed ones, its one Go module and its one dashboard."""
         seen, failures = self.verdict(self.workspace(self.config()))
         self.assertEqual(failures, [])
-        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 1)
+        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 2)
+
+    def test_every_go_module_in_the_tree_is_held_but_a_fixture(self):
+        """Derived, not listed: a second module is read without anyone naming it,
+        and one under testdata/, which Go itself never builds, is not."""
+        root = self.workspace(self.config())
+        for rel in ("scripts/podsecurity/go.mod", "applicationsets/rendertest/testdata/go.mod"):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.GOMOD)
+        original, cov.ROOT = cov.ROOT, root
+        try:
+            rels = [f.rel for f in cov.go_module_families()]
+        finally:
+            cov.ROOT = original
+        self.assertEqual(rels, ["applicationsets/rendertest/go.mod", "scripts/podsecurity/go.mod"])
+        seen, failures = self.verdict(root)
+        self.assertEqual(failures, [])
+        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 3)
+
+    def test_a_tree_with_no_go_module_is_vacuous_not_clean(self):
+        root = self.workspace(self.config())
+        (root / "applicationsets" / "rendertest" / "go.mod").unlink()
+        _, failures = self.verdict(root)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("found no go.mod", failures[0])
+
+    def test_every_shipped_go_module_is_a_family(self):
+        rels = {f.rel for f in cov.go_module_families()}
+        self.assertLessEqual(
+            {"applicationsets/rendertest/go.mod", "scripts/podsecurity/go.mod"}, rels
+        )
 
     def test_a_dashboard_revision_needs_the_grafana_dashboards_manager(self):
         cfg = self.config()
@@ -1503,7 +1536,8 @@ class EachFamilyRunsItsOwnChecker(unittest.TestCase):
         return count, list(cov.failures)
 
     def test_every_family_has_a_test_here(self):
-        self.assertEqual(set(self.TESTED), {f.label for f in cov.OTHER_FAMILIES})
+        labels = {f.label for f in [*cov.OTHER_FAMILIES, *cov.go_module_families()]}
+        self.assertEqual(set(self.TESTED), labels)
         for name in self.TESTED.values():
             self.assertTrue(callable(getattr(self, name, None)), name)
 
@@ -1537,6 +1571,7 @@ class EachFamilyRunsItsOwnChecker(unittest.TestCase):
         cfg["enabledManagers"] = [m for m in cfg["enabledManagers"] if m != "gomod"]
         root = pathlib.Path(tempfile.mkdtemp())
         (root / "renovate.json").write_text(json.dumps(cfg))
+        (root / "go.mod").write_text("module x\n")
         original, cov.ROOT = cov.ROOT, root
         self.addCleanup(setattr, cov, "ROOT", original)
         count, failures = self.run_family(

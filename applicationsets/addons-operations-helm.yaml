@@ -25,6 +25,7 @@ spec:
               elements:
                 - appName: vpa
                   namespace: vpa
+                  podSecurity: baseline
                   chartRepo: https://charts.fairwinds.com/stable
                   chart: vpa
                   chartVersion: "5.2.1"
@@ -32,6 +33,7 @@ spec:
                   syncWave: "41"
                 - appName: goldilocks
                   namespace: goldilocks
+                  podSecurity: baseline
                   chartRepo: https://charts.fairwinds.com/stable
                   chart: goldilocks
                   chartVersion: 11.3.2
@@ -39,6 +41,8 @@ spec:
                   syncWave: "42"
                 - appName: descheduler
                   namespace: kube-system
+                  # No podSecurity: kube-system is EKS's own namespace, not one
+                  # this catalog creates, so it stays as EKS leaves it.
                   chartRepo: https://kubernetes-sigs.github.io/descheduler/
                   chart: descheduler
                   chartVersion: "0.37.0"
@@ -49,11 +53,32 @@ spec:
                 # own addons-karpenter ApplicationSet rather than this shared one.
                 - appName: keda
                   namespace: keda
+                  podSecurity: baseline
                   chartRepo: https://kedacore.github.io/charts
                   chart: keda
                   chartVersion: "2.21.1"
                   path: addons/operations/keda
                   syncWave: "44"
+  # The Pod Security level the namespace each Application creates enforces,
+  # and the stricter one it warns and audits at:
+  # docs/configuration/pod-security.md. Each element's podSecurity is its
+  # namespace's level, and an element without one gets no labels; each such
+  # element says why. scripts/check-pod-security.py renders the patch against
+  # every element and requires a level wherever the catalog labels the
+  # namespace.
+  templatePatch: |
+    {{- if hasKey . "podSecurity" }}
+    spec:
+      syncPolicy:
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: {{ .podSecurity }}
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
+    {{- end }}
   template:
     metadata:
       name: '{{ .appName }}'

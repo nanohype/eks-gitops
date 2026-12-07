@@ -47,12 +47,15 @@ Add the addon to the appropriate ApplicationSet in `applicationsets/addons-<cate
 ```yaml
 - appName: <addon-name>
   namespace: <namespace>
+  podSecurity: baseline
   chartRepo: <repo-url>
   chart: <chart-name>
   chartVersion: <version>
   path: addons/<category>/<addon-name>
   syncWave: "<wave>"
 ```
+
+`podSecurity` is the namespace's Pod Security level: `baseline` unless the addon's pods need host access, and none for kube-system. See `docs/configuration/pod-security.md`.
 
 ---
 
@@ -88,9 +91,12 @@ Add the addon to the appropriate Kustomize ApplicationSet (e.g., `addons-bootstr
 ```yaml
 - appName: <addon-name>
   namespace: <namespace>
+  podSecurity: baseline
   path: addons/<category>/<addon-name>
   syncWave: "<wave>"
 ```
+
+Both ApplicationSets named above hold only kube-system elements today, so neither writes Pod Security labels yet. The first element elsewhere also needs the `templatePatch` that `applicationsets/addons-bootstrap.yaml` carries.
 
 ---
 

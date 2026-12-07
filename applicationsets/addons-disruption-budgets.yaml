@@ -49,14 +49,17 @@ spec:
               elements:
                 - appName: goldilocks-resources
                   namespace: goldilocks
+                  podSecurity: baseline
                   path: addons/operations/goldilocks-resources
                   syncWave: "42"
                 - appName: argo-rollouts-resources
                   namespace: argo-rollouts
+                  podSecurity: baseline
                   path: addons/argo-platform/argo-rollouts-resources
                   syncWave: "51"
                 - appName: argo-workflows-resources
                   namespace: argo-workflows
+                  podSecurity: baseline
                   path: addons/argo-platform/argo-workflows-resources
                   syncWave: "52"
   template:
@@ -83,6 +86,17 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # The Pod Security level the namespace CreateNamespace makes enforces, and
+        # the stricter one it warns and audits at: docs/configuration/pod-security.md.
+        # Each element's podSecurity is its namespace's level.
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: '{{ .podSecurity }}'
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true

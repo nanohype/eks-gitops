@@ -180,9 +180,34 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   by a workflow the policy does not trust, pinned beside the release fixtures,
   is what puts that refusal under the same gates.
 
-## 4. Admission / pod security  (`policies/kyverno/{best-practices,pod-security-standards}/`)
+## 4. Admission / pod security  (`applicationsets/` managedNamespaceMetadata, `scripts/check-pod-security.py`, `policies/kyverno/{best-practices,pod-security-standards}/`)
 
-- **Elevation of privilege** — a root or unconstrained pod. Mitigated by Kyverno
+- **Elevation of privilege** — a privileged, host-namespace or host-path pod.
+  Mitigated by Pod Security Admission, the API server's own control
+  (`docs/configuration/pod-security.md`):
+  - Every namespace the catalog creates enforces a Pod Security Standards level,
+    through each Application's `managedNamespaceMetadata` or the Namespace
+    object the catalog ships. Each level is pinned at `v1.36`.
+  - Most enforce `baseline`. The exceptions are falco, otel-agent, trivy-system
+    and velero, which enforce `privileged`: each holds a node agent that needs
+    host access.
+  - Every namespace warns and audits at `restricted`.
+
+  The **pod-security** gate (`ci.yml` job `pod-security`,
+  `scripts/check-pod-security.py`) holds this in four ways:
+  - It renders every ApplicationSet element's namespace metadata as the
+    ApplicationSet controller does. It requires one set of labels per
+    namespace, nothing on kube-system, and a level wherever the fleet lands a
+    workload.
+  - It evaluates every pod template the fleet renders, in every environment,
+    with `k8s.io/pod-security-admission` at the level its namespace enforces.
+  - It holds the pods controllers create at runtime to the level their
+    namespace must keep: trivy's node collector, Velero's data movers and Argo
+    Workflows' step pods.
+  - It checks that the catalog renders no Gateway and no HTTP-01 issuer, whose
+    pods would land where it cannot see them.
+- **Elevation of privilege** — a root or unconstrained pod in a non-exempt
+  namespace. Mitigated further by the organization's own rules, as Kyverno
   ValidatingPolicies, one check each: `runAsNonRoot: true` (require-non-root.yaml:102-110),
   a CPU limit and a memory limit on every container (require-cpu-limit.yaml:105-116,
   require-memory-limit.yaml:105-116), readiness and liveness probes on every
@@ -209,7 +234,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `validationActions`, validation expression, `failurePolicy: Fail` and admission
   evaluation, and — via a deliberately non-compliant canary every
   validation must deny — that the run evaluated anything at all.
-- **Residual** — the policies carry a fixed exclude list of platform/system
+- **Residual** — a `privileged` namespace enforces nothing. Any pod admitted to
+  falco, otel-agent, trivy-system or velero may run privileged with host
+  access, which is why each holds only its node agent and that agent's runtime
+  pods. kube-system is EKS's own namespace, and stays unlabelled. The
+  eval-runner namespace's labels come from the agent-platform operator chart,
+  which pins no version, so its `restricted` follows the cluster's minor; the
+  gate lists it in `FLOATING_VERSION`.
+- **Residual** — the Kyverno policies carry a fixed exclude list of platform/system
   namespaces (argocd, kyverno, cert-manager, monitoring, …) and, on the Deny
   tier, admit an UPDATE to an object that already violated them (the legacy
   `allowExistingViolations: true`, carried into each validation as an

@@ -59,6 +59,7 @@ Edit the appropriate Helm ApplicationSet in `applicationsets/` (e.g., `addons-se
       # ... existing entries ...
       - appName: <addon-name>
         namespace: <target-namespace>
+        podSecurity: baseline
         chartRepo: <helm-repo-url>
         chart: <chart-name>
         chartVersion: <version>
@@ -67,6 +68,8 @@ Edit the appropriate Helm ApplicationSet in `applicationsets/` (e.g., `addons-se
 ```
 
 Choose a sync wave appropriate for the addon's category (see [Architecture Overview](../architecture/overview.md)).
+
+`podSecurity` is the Pod Security level the namespace enforces: `baseline` unless the addon's pods need host access, and nothing for an element in kube-system. An ApplicationSet with a literal destination namespace sets the level in its template instead. See [Pod Security](pod-security.md). `task validate:pod-security` evaluates the addon's pods at that level, and names each check a pod fails.
 
 ---
 
@@ -118,9 +121,12 @@ Edit the appropriate Kustomize ApplicationSet (e.g., `addons-bootstrap-kustomize
       # ... existing entries ...
       - appName: <addon-name>
         namespace: <target-namespace>
+        podSecurity: baseline
         path: addons/<category>/<addon-name>
         syncWave: "<wave-number>"
 ```
+
+As for a Helm addon, `podSecurity` is its namespace's Pod Security level ([Pod Security](pod-security.md)). Both ApplicationSets named above hold only kube-system elements today, so neither writes labels yet. The first element outside kube-system also needs the `templatePatch` that `applicationsets/addons-bootstrap.yaml` carries, and `task validate:pod-security` fails until it has one.
 
 ---
 
@@ -132,6 +138,9 @@ task lint:yaml
 
 # Build all environments
 task kustomize:build
+
+# Every namespace a level, every pod admitted at it
+task validate:pod-security
 
 # Render to inspect output
 task render ENVIRONMENT=development

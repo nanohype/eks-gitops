@@ -76,7 +76,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_digest_rewrite_run test_workflows test_ai_config test_alert_coverage
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
-  test_hardcoded_org test_catalog test_properties)
+  test_hardcoded_org test_catalog test_properties test_pod_security)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -636,6 +636,240 @@ p.write_text(m)
 PY
 rejects "main: pass with the tier split broken" test_policy_admission \
   test_any_one_failing_fails_the_run
+res $F
+
+F=scripts/check-pod-security.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if enforce is not None and enforce not in LEVELS:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security labels: accept an enforce that is no level" test_pod_security \
+  test_an_enforce_that_is_no_level \
+  test_bad_labels_give_no_level
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if value is not None and value != WARN_AUDIT_LEVEL:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security labels: let warn and audit sit at any level" test_pod_security \
+  test_warn_and_audit_are_restricted
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    unpinned = floating and not any(k in psa for k in VERSION_LABELS)\n',
+              '    unpinned = floating\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security labels: let a floating namespace pin one version of three" test_pod_security \
+  test_a_floating_namespace_that_pins_one_version_pins_all_three
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if (labels, notes) != (first_labels, first_notes):\n',
+              '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: let two Applications write different labels" test_pod_security \
+  test_applications_that_disagree_fight_under_one_field_manager \
+  test_annotations_count_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if app.labels is not None:\n                shippers',
+              '            if False:\n                shippers', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: let metadata be written over a shipped Namespace" test_pod_security \
+  test_metadata_written_over_a_shipped_namespace_strips_its_tracking
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if app.namespace == KUBE_SYSTEM:\n            if app.labels is not None:\n',
+              '        if app.namespace == KUBE_SYSTEM:\n            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: let an Application label kube-system" test_pod_security \
+  test_kube_system_is_left_as_eks_leaves_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            problems.append(f"{app.where}: creates {app.namespace} with no Pod Security labels")\n',
+              '            pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: let a created namespace go unlabelled" test_pod_security \
+  test_a_namespace_created_unlabelled_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        shipped.setdefault(m.name, {}).setdefault(m.owner, []).append(m)\n',
+              '        shipped.setdefault(m.name, {}).setdefault(m.where, []).append(m)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: count one chart in three environments as three owners" test_pod_security \
+  test_one_owner_in_every_environment_is_one_source
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if name not in sources:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: keep a FLOATING_VERSION entry nothing ships" test_pod_security \
+  test_a_floating_entry_nothing_ships_is_stale
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(versions) > 1:\n        problems.append(\n            f"the namespaces pin',
+              '    if False:\n        problems.append(\n            f"the namespaces pin', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security judge: let the namespaces pin several versions" test_pod_security \
+  test_every_namespace_pins_one_version
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if ns != KUBE_SYSTEM and ns not in levels\n',
+              '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security coverage: let a landed namespace go without a level" test_pod_security \
+  test_coverage_names_a_landed_namespace_with_no_level
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return LEVELS.index(level) <= LEVELS.index(needs)\n',
+              '    return True\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security runtime: let any level admit any runtime pod" test_pod_security \
+  test_admits_orders_the_levels \
+  test_a_namespace_lowered_below_what_its_runtime_pods_need
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif not (pod.manifest and pod.needs == WARN_AUDIT_LEVEL):\n',
+              '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security runtime: take an unlabelled namespace's level on trust" test_pod_security \
+  test_a_namespace_the_catalog_does_not_label_needs_a_restricted_pod
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('group == "gateway.networking.k8s.io"',
+              'group.startswith("gateway.networking.k8s.io")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security absent pods: compare an API group by its prefix" test_pod_security \
+  test_the_api_group_is_compared_whole
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if any(isinstance(s, dict) and "http01" in s for s in solvers):\n',
+              '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security absent pods: let an HTTP-01 issuer through" test_pod_security \
+  test_an_http01_issuer_creates_solver_pods
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif not r.get("allowed"):\n',
+              '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security verdicts: count a refused pod as admitted" test_pod_security \
+  test_each_refused_or_unjudged_subject_is_a_finding \
+  test_a_refused_pod_fails_the_gate
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if pinned and int(pinned[1]) > int(lib[1]):\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security library: accept a pin newer than its checks" test_pod_security \
+  test_a_pin_newer_than_the_library
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if kinds:\n            problems.append(',
+              '        if False:\n            problems.append(', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security kustomize: accept a root the renderer never builds" test_pod_security \
+  test_a_root_outside_the_renderer_that_renders_pods_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(renders) < MIN_RENDERED:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "pod security main: judge a fleet below the render floor" test_pod_security \
+  test_a_fleet_below_the_floor_cannot_run
 res $F
 
 F=scripts/registry.py
@@ -2356,13 +2590,49 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('        check_gomod_pins,\n',
-              '        check_git_pins,\n', 1)
+m = s.replace('GO_REQUIRE, check_gomod_pins)',
+              'GO_REQUIRE, check_git_pins)', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "Go modules: check them as git-pinned directories" test_renovate_coverage \
   test_a_go_module_needs_the_gomod_manager
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        for path in sorted(ROOT.rglob("go.mod"))\n',
+              '        for path in [ROOT / "applicationsets/rendertest/go.mod"]\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "Go modules: hold only the one the gate used to name" test_renovate_coverage \
+  test_every_go_module_in_the_tree_is_held_but_a_fixture test_every_shipped_go_module_is_a_family
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not {".git", "testdata"} & set(path.relative_to(ROOT).parts)\n',
+              '        if not {".git"} & set(path.relative_to(ROOT).parts)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "Go modules: read a testdata fixture as a module" test_renovate_coverage \
+  test_every_go_module_in_the_tree_is_held_but_a_fixture
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    go_modules = go_module_families()\n    if not go_modules:\n',
+              '    go_modules = go_module_families()\n    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "Go modules: call a tree with none of them clean" test_renovate_coverage \
+  test_a_tree_with_no_go_module_is_vacuous_not_clean
 res $F
 
 F=scripts/check-image-pins.py

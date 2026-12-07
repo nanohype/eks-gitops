@@ -29,6 +29,7 @@ spec:
                 # CRDs first (wave 40), then the controllers (wave 41-42).
                 - appName: envoy-ai-gateway-crds
                   namespace: envoy-gateway-system
+                  podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/ai-gateway-crds-helm
                   chart: ai-gateway-crds-helm
                   chartVersion: "1.2.1"
@@ -44,6 +45,7 @@ spec:
                 # below: the controller and its CRDs are one generation.
                 - appName: envoy-gateway-crds
                   namespace: envoy-gateway-system
+                  podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/gateway-crds-helm
                   chart: gateway-crds-helm
                   chartVersion: "1.10.0"
@@ -54,6 +56,7 @@ spec:
                 # webhook against the control plane and reads its GatewayClass.
                 - appName: envoy-gateway
                   namespace: envoy-gateway-system
+                  podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/gateway-helm
                   chart: gateway-helm
                   chartVersion: "1.10.0"
@@ -74,6 +77,7 @@ spec:
                   autoPrune: true
                 - appName: envoy-ai-gateway
                   namespace: envoy-gateway-system
+                  podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/ai-gateway-helm
                   chart: ai-gateway-helm
                   chartVersion: "1.2.1"
@@ -126,6 +130,17 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # The Pod Security level the namespace CreateNamespace makes enforces, and
+        # the stricter one it warns and audits at: docs/configuration/pod-security.md.
+        # Each element's podSecurity is its namespace's level.
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: '{{ .podSecurity }}'
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true

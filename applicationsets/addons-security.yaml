@@ -25,6 +25,7 @@ spec:
               elements:
                 - appName: kyverno
                   namespace: kyverno
+                  podSecurity: baseline
                   chartRepo: https://kyverno.github.io/kyverno
                   chart: kyverno
                   chartVersion: 3.10.0
@@ -32,6 +33,9 @@ spec:
                   syncWave: "10"
                 - appName: trivy-operator
                   namespace: trivy-system
+                  # privileged: the node-collector Jobs trivy-operator creates at runtime
+                  # mount host paths to read each node's configuration.
+                  podSecurity: privileged
                   chartRepo: https://aquasecurity.github.io/helm-charts
                   chart: trivy-operator
                   chartVersion: 0.38.1
@@ -39,6 +43,9 @@ spec:
                   syncWave: "11"
                 - appName: falco
                   namespace: falco
+                  # privileged: Falco's DaemonSet runs privileged, with host mounts, to
+                  # watch every node's syscalls.
+                  podSecurity: privileged
                   chartRepo: https://falcosecurity.github.io/charts
                   chart: falco
                   chartVersion: 9.2.2
@@ -103,6 +110,17 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # The Pod Security level the namespace CreateNamespace makes enforces, and
+        # the stricter one it warns and audits at: docs/configuration/pod-security.md.
+        # Each element's podSecurity is its namespace's level.
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: '{{ .podSecurity }}'
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true

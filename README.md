@@ -11,7 +11,8 @@ GitOps configuration for EKS cluster addons, managed by ArgoCD. The EKS ArgoCD a
 - **Matrix generators** — environment selection from cluster secret labels
 - **Sync wave ordering** — deterministic deployment order across addon categories
 - **Four environments** — development, staging, production (workload clusters), plus hub (the eks-fleet control plane, observability + bootstrap only), each with appropriate sizing and policies
-- **CI validation** — YAML lint, per-env render → schema → misconfiguration scan, helm-render, policy-admission, ApplicationSet schema, sync-wave, and secret-scan gates on every PR
+- **Pod Security Admission** — every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it ([docs/configuration/pod-security.md](docs/configuration/pod-security.md))
+- **CI validation** — YAML lint, per-env render → schema → misconfiguration scan, helm-render, policy-admission, pod security, ApplicationSet schema, sync-wave, and secret-scan gates on every PR
 
 ## Companion Repository
 
@@ -176,7 +177,7 @@ ones:
 - [kubeconform](https://github.com/yannh/kubeconform) — `validate:appset-schema`, `scan`
 - [kyverno](https://kyverno.io/docs/kyverno-cli/) — `validate:policy-admission`, `validate:policy-validity`
 - [trivy](https://trivy.dev/) — `scan`
-- [go](https://go.dev/dl/) >= 1.26 — `validate:appset-render`
+- [go](https://go.dev/dl/) >= 1.26 — `validate:appset-render`, `validate:pod-security`
 - [zizmor](https://docs.zizmor.sh/) — `validate:workflows`
 - [shellcheck](https://www.shellcheck.net/) — `lint:shell`
 - [kind](https://kind.sigs.k8s.io/), kubectl, Docker and GNU `timeout` (`gtimeout`
