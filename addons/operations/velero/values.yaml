@@ -43,10 +43,23 @@ nodeAgent:
       memory: 256Mi
   tolerations:
     - operator: Exists
+  # The node agent's own key; the chart does not read the server's for it.
+  priorityClassName: platform-standard
 
 tolerations:
   - key: CriticalAddonsOnly
     operator: Exists
+
+# platform-standard (value 100000, addons/bootstrap/priority-classes) for the two
+# that run all the time: the server, here, and the node agent, above. At the
+# default, tenant-standard (value 0), a tenant-critical pod (value 10000) could
+# preempt either. The pods they start for one piece of work stay at the default:
+# the repository maintenance Jobs, whose class Velero reads from the
+# repo-maintenance ConfigMap's global section, and the data-path pods of a
+# file-system backup or restore, whose class it reads from the node-agent
+# ConfigMap. A class that preempts lower priorities would let a backup evict a
+# tenant's pods. The chart's CRD hook Jobs take no priority class.
+priorityClassName: platform-standard
 
 # Override the kubectl image the chart's backup/restore helm hooks run. The
 # chart default is a Bitnami image, whose free public catalog Broadcom archived;
