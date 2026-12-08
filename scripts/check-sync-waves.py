@@ -20,7 +20,7 @@ WHAT A SYNC WAVE ORDERS
     retry a revision whose last sync failed (Argo CD's auto_sync.md), so a
     consumer whose retries run out stays failed until the next commit.
 
-Four assertions:
+Five assertions:
 
   A. CATEGORY ORDERING. The primary addon categories are created in the
      documented sequence: bootstrap, networking, security, observability,
@@ -41,7 +41,7 @@ Four assertions:
      whose Applications render an object of one of its kinds. Every consumer is
      created after its provider (its ApplicationSet's wave is strictly greater,
      which is all a wave can order), carries SkipDryRunOnMissingResource=true,
-     and retries for at least CONSUMER_RETRY_SECONDS. Every `*-crds.yaml`
+     and retries without end (CONSUMER_RETRY). Every `*-crds.yaml`
      ApplicationSet must be a provider here, so a CRD Application cannot arrive
      without someone deciding who depends on it.
 
@@ -52,6 +52,13 @@ Four assertions:
 
   D. CHART LOCKS. A controller chart and the CRD-only chart its CRDs were split
      into are one release, so CHART_LOCKS holds each pair to one version.
+
+  E. UNBOUNDED RETRIES. An ApplicationSet whose Applications retry without end
+     sets `refresh: true`. Such an operation never finishes, and automated sync
+     starts no new one while it runs. Without refresh, every attempt re-syncs
+     the revision that failed, so the commit that fixes it is never tried. With
+     it, each attempt syncs the newest revision (argo-cd v3.6.4,
+     controller/appcontroller.go).
 
 THE RECORD AGAINST THE RENDERS
     `--rendered` derives C's edges from what the fleet renders: every Helm unit
@@ -168,12 +175,17 @@ FILE_CATEGORY = {
 
 SKIP_DRY_RUN = "SkipDryRunOnMissingResource=true"
 
-# The retry every consumer carries: ten retries, 5s doubling to a 3m cap, which
-# is 5 + 10 + 20 + 40 + 80 + 160 + 4 x 180 = 1035 seconds, about 17 minutes. The
-# five retries every ApplicationSet used to carry came to 155 seconds, less
-# than a chart pull and a controller's first start on a cold node.
+# The retry every consumer carries: without end, 5s doubling to a 3m cap, with
+# refresh. A provider slower than any budget, such as a chart pull from a slow
+# registry or a controller's first start on a cold node, still arrives, and the
+# consumer's next attempt after that succeeds. A bounded budget did not do
+# this: ten retries came to 5 + 10 + 20 + 40 + 80 + 160 + 4 x 180 = 1035 seconds,
+# and once they ran out the consumer stayed failed until the next commit, since
+# automated sync does not retry a revision whose last sync failed. Refresh makes
+# each attempt sync the newest revision (E below).
 CONSUMER_RETRY: dict[str, Any] = {
-    "limit": 10,
+    "limit": -1,
+    "refresh": True,
     "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"},
 }
 
@@ -374,15 +386,16 @@ def retry_budget(retry: Mapping[str, Any]) -> float:
     Argo CD waits duration * factor^n before retry n, counting from 0, capped
     at maxDuration when that is positive (argo-cd v3.4.2,
     pkg/apis/application/v1alpha1/types.go, RetryStrategy.NextRetryAt). A
-    negative limit retries without end. Every field must be stated: the defaults
+    negative limit retries without end. Every field must be stated, an unbounded
+    retry's backoff included, since its cap is how often it tries: the defaults
     Argo CD falls back on live in another file, and this gate reads none of it."""
     limit = int(retry["limit"])
-    if limit < 0:
-        return math.inf
     backoff = retry["backoff"]
     duration = go_duration(backoff["duration"])
     factor = float(backoff["factor"])
     cap = go_duration(backoff["maxDuration"])
+    if limit < 0:
+        return math.inf
     total = 0.0
     for n in range(limit):
         wait = duration * factor**n
@@ -390,33 +403,97 @@ def retry_budget(retry: Mapping[str, Any]) -> float:
     return total
 
 
-CONSUMER_RETRY_SECONDS = retry_budget(CONSUMER_RETRY)
-
-
 # A bare field reference standing as a whole scalar value, the one Go template
 # action whose result cannot add or remove a key: `prune: {{ .autoPrune }}`.
 SCALAR_FIELD = re.compile(r"^(\s*[^\s:#'\"-][^:#]*:\s*)\{\{-?\s*\.[A-Za-z_]\w*\s*-?\}\}\s*$")
 
+# A conditional action alone on its line: `{{- if ... }}`, `{{- else if ... }}`,
+# `{{- else }}` or `{{- end }}`. Its left trim takes the line out with the
+# newline before it, and without one the line renders blank, so either way the
+# lines of each arm render as they stand. A right trim would join the line after
+# it to the line before, so a line closing with one is not read as a conditional.
+CONDITIONAL = re.compile(r"\s*\{\{-?\s*(?:(if|else\s+if)\s[^{}]*?|(else|end))(?<!-)\s*\}\}\s*")
 
-def patched_policy_keys(patch: str) -> set[str] | None:
-    """The syncPolicy keys a templatePatch writes, or None when what it writes
-    depends on what it renders.
+# Every choice of arms is parsed as its own rendering, and each conditional
+# multiplies their number by its arms, so a patch with more than this many is
+# not read. The patches this catalog carries have at most two.
+PATCH_RENDERINGS_READ = 256
 
-    The ApplicationSet controller renders a templatePatch for each generated
-    Application and applies it as a strategic merge, so the patch changes the
-    keys it names and nothing else. A bare field reference standing as a scalar
-    value is read as a placeholder, since it can only change a value; any other
-    action can change which keys there are, and this gate does not render Go."""
-    lines = []
-    for line in patch.splitlines():
-        if "{{" in line:
-            field_ref = SCALAR_FIELD.match(line)
-            if not field_ref:
-                return None
-            line = field_ref.group(1) + '"<rendered>"'
-        lines.append(line)
+
+class _Unread(Exception):
+    """A templatePatch holds an action this gate does not read."""
+
+
+def _conditional(line: str) -> str | None:
+    """`if`, `else if`, `else` or `end` for a line holding only that action."""
+    match = CONDITIONAL.fullmatch(line)
+    if match is None:
+        return None
+    return " ".join((match.group(1) or match.group(2)).split())
+
+
+def _renderings(lines: list[str]) -> list[list[str]]:
+    """Every sequence of lines `lines` can render, one for each choice of arm at
+    each conditional, with every bare field reference standing as a scalar value
+    replaced by a placeholder. A conditional with no `else` can render no arm.
+
+    Raises _Unread on any other action, on a conditional that is not closed or
+    an arm outside one, and past PATCH_RENDERINGS_READ renderings."""
+    pos = 0
+
+    def sequence(depth: int) -> list[list[str]]:
+        # The lines up to the `else if`, `else` or `end` that closes this arm,
+        # or to the end of the patch at the top level.
+        nonlocal pos
+        out: list[list[str]] = [[]]
+        while pos < len(lines):
+            line = lines[pos]
+            word = _conditional(line)
+            if word is not None and word != "if":
+                if depth == 0:
+                    raise _Unread
+                return out
+            pos += 1
+            if word == "if":
+                choices = arms(depth + 1)
+                if len(out) * len(choices) > PATCH_RENDERINGS_READ:
+                    raise _Unread
+                out = [head + tail for head in out for tail in choices]
+                continue
+            if "{{" in line:
+                field_ref = SCALAR_FIELD.match(line)
+                if not field_ref:
+                    raise _Unread
+                line = field_ref.group(1) + '"<rendered>"'
+            out = [head + [line] for head in out]
+        if depth:
+            raise _Unread
+        return out
+
+    def arms(depth: int) -> list[list[str]]:
+        # After an `if`: its arm, each `else if` arm and an `else` arm, through
+        # the `end` that closes them. sequence() returns only at one of those.
+        nonlocal pos
+        out = sequence(depth)
+        final = False
+        while True:
+            word = _conditional(lines[pos])
+            pos += 1
+            if word == "end":
+                return out if final else out + [[]]
+            if final:
+                raise _Unread
+            final = word == "else"
+            out = out + sequence(depth)
+
+    return sequence(0)
+
+
+def _rendered_policy_keys(text: str) -> set[str] | None:
+    """The syncPolicy keys one rendering of a templatePatch writes, or None when
+    it is not a patch to an Application's spec."""
     try:
-        doc = yaml.safe_load("\n".join(lines))
+        doc = yaml.safe_load(text)
     except yaml.YAMLError:
         return None
     if doc is None:
@@ -429,6 +506,32 @@ def patched_policy_keys(patch: str) -> set[str] | None:
     policy = spec["syncPolicy"]
     # null removes the template's policy outright; anything else is not one.
     return set(policy) if isinstance(policy, dict) else None
+
+
+def patched_policy_keys(patch: str) -> set[str] | None:
+    """The syncPolicy keys a templatePatch can write, or None when which keys
+    it writes depends on what it renders.
+
+    The ApplicationSet controller renders a templatePatch for each generated
+    Application and applies it as a strategic merge, so the patch changes the
+    keys it names and nothing else. A conditional alone on its line chooses
+    which lines render, so every choice of arms is read as a rendering of its
+    own, and the keys are those any of them writes: an arm left out can put the
+    lines after it under another parent, which reading the arms together would
+    miss. A bare field reference standing as a scalar value is read as a
+    placeholder, since it can only change a value. Any other action can change
+    which keys there are, and this gate does not render Go."""
+    try:
+        renderings = _renderings(patch.splitlines())
+    except _Unread:
+        return None
+    written: set[str] = set()
+    for lines in renderings:
+        keys = _rendered_policy_keys("\n".join(lines))
+        if keys is None:
+            return None
+        written |= keys
+    return written
 
 
 def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
@@ -466,13 +569,70 @@ def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
             f"{name}: its retry policy does not state limit, duration, factor and "
             f"maxDuration in a form Argo CD reads ({exc!r})"
         ]
-    if budget < CONSUMER_RETRY_SECONDS:
+    if budget != math.inf:
         problems.append(
-            f"{name}: retries for {budget:.0f}s in all, under the {CONSUMER_RETRY_SECONDS:.0f}s "
-            f"a consumer needs (limit {CONSUMER_RETRY['limit']}, backoff "
-            f"{CONSUMER_RETRY['backoff']}) for its provider to install the CRD"
+            f"{name}: retries for {budget:.0f}s in all and then stops, and automated "
+            f"sync does not retry a revision whose last sync failed, so a provider "
+            f"slower than that leaves it failed until the next commit. A consumer "
+            f"retries until its provider has installed the CRD (limit "
+            f"{CONSUMER_RETRY['limit']}, refresh, backoff {CONSUMER_RETRY['backoff']})"
         )
     return problems
+
+
+def refresh_problems(docs: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """E: (problems, report lines). Every ApplicationSet whose Applications
+    retry without end refreshes.
+
+    A templatePatch is read as C reads one, and one that writes the retry, or
+    whose keys depend on what it renders, is refused: what the Applications
+    carry cannot then be read from the template. A retry that states no limit
+    makes none, since Argo CD reads an absent limit as 0, and one whose limit
+    is not a number is refused by the ApplicationSet schema, so neither is one
+    without end."""
+    problems: list[str] = []
+    lines: list[str] = []
+    for name, doc in sorted(docs.items()):
+        spec = doc.get("spec") or {}
+        patch = spec.get("templatePatch")
+        if isinstance(patch, str):
+            written = patched_policy_keys(patch)
+            if written is None:
+                problems.append(
+                    f"{name}: what its templatePatch writes depends on what it renders, "
+                    f"so whether its Applications retry without end cannot be read from "
+                    f"the template"
+                )
+                lines.append(f"  CONFLICT    {name}: its templatePatch cannot be read")
+                continue
+            if "retry" in written:
+                problems.append(
+                    f"{name}: its templatePatch writes syncPolicy retry, which replaces "
+                    f"the template's for each Application, so whether one that retries "
+                    f"without end refreshes cannot be read from the template"
+                )
+                lines.append(f"  CONFLICT    {name}: its templatePatch writes the retry")
+                continue
+        policy = ((spec.get("template") or {}).get("spec") or {}).get("syncPolicy") or {}
+        retry = policy.get("retry")
+        if not isinstance(retry, Mapping):
+            continue
+        try:
+            unbounded = int(retry["limit"]) < 0
+        except KeyError, TypeError, ValueError:
+            continue
+        if not unbounded:
+            continue
+        if retry.get("refresh") is True:
+            lines.append(f"  ok          {name} retries without end, with refresh")
+            continue
+        problems.append(
+            f"{name}: retries without end and without refresh, so every attempt "
+            f"re-syncs the revision that failed, and a commit that fixes it is never "
+            f"tried while the operation runs"
+        )
+        lines.append(f"  CONFLICT    {name} retries without end, without refresh")
+    return problems, lines
 
 
 def crd_problems(
@@ -542,8 +702,7 @@ def crd_problems(
         problems.extend(found)
         mark = "CONFLICT" if found else "ok"
         lines.append(
-            f"  {mark:11} {consumer} sets {SKIP_DRY_RUN} and retries for "
-            f"{CONSUMER_RETRY_SECONDS:.0f}s or more"
+            f"  {mark:11} {consumer} sets {SKIP_DRY_RUN} and retries until its CRDs arrive"
         )
     return problems, lines
 
@@ -818,6 +977,12 @@ def check_offline() -> int:
     print("\nCRD consumers (created after the provider, and able to wait for it):")
     crd, lines = crd_problems(CRD_PRECEDENCE, cat.appset_waves, cat.docs)
     errors.extend(crd)
+    for line in lines:
+        print(line)
+
+    print("\nUnbounded retries (each with refresh):")
+    unbounded, lines = refresh_problems(cat.docs)
+    errors.extend(unbounded)
     for line in lines:
         print(line)
 

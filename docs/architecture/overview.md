@@ -65,8 +65,9 @@ Sync waves order when each category's Applications are created. The app-of-apps 
 the next wave once the ApplicationSets in the current one have generated their
 Applications, not once those have synced, so waves do not make one Application wait for
 another's sync. An Application that renders a kind whose CRD another installs carries
-`SkipDryRunOnMissingResource=true` and ten retries instead; `scripts/check-sync-waves.py`
-records every such consumer in `CRD_PRECEDENCE` and holds both. A pod that names a
+`SkipDryRunOnMissingResource=true` instead, and retries without end, refreshing so that
+each attempt syncs the newest revision; `scripts/check-sync-waves.py` records every such
+consumer in `CRD_PRECEDENCE` and holds both. A pod that names a
 PriorityClass the cluster does not have is refused outright, so the PriorityClasses are
 created first, at -1, and the same script fails a class a rendered pod names unless the
 API server or an ApplicationSet at a lower wave than the pod's own creates it.

@@ -62,7 +62,9 @@ live in `scripts/check-sync-waves.py`; keep this list in sync with it):
 
 Flag any addon or policy with a sync wave outside its category's range, and any
 ApplicationSet `CRD_PRECEDENCE` names as a CRD consumer that lacks
-`SkipDryRunOnMissingResource=true` or the consumer retry (`limit: 10`).
+`SkipDryRunOnMissingResource=true` or the consumer retry (`limit: -1` with
+`refresh: true`), and any ApplicationSet whose retry has a negative `limit` without
+`refresh: true`.
 
 ### 8. Policy Enforcement Modes
 Verify Kyverno policy overlays use the correct enforcement modes:
