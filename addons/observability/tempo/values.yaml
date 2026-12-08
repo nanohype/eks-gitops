@@ -31,19 +31,20 @@ tempo:
         path: /var/tempo/traces
       wal:
         path: /var/tempo/wal
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
-resources:
-  requests:
-    cpu: 100m
-    memory: 256Mi
-  limits:
-    cpu: 500m
-    memory: 512Mi
-
+# The claim names no StorageClass, so it takes the cluster's default, gp3
+# (addons/bootstrap/storage-classes). A class set here now would change the
+# StatefulSet's volume claim template, which Kubernetes refuses to update.
 persistence:
   enabled: true
   size: 50Gi
-  storageClass: gp3
 
 tolerations:
   - key: CriticalAddonsOnly

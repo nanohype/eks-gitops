@@ -4,23 +4,27 @@ operator:
   scanJobTimeout: 10m
   scannerReportTTL: 24h
   scanJobsConcurrentLimit: 5
+  # The four scanners, each on by the chart's default and set here so a chart
+  # bump that changes a default does not change what the catalog scans:
+  # vulnerabilities, configuration audits, RBAC assessments and exposed secrets.
+  vulnerabilityScannerEnabled: true
+  configAuditScannerEnabled: true
+  rbacAssessmentScannerEnabled: true
+  exposedSecretScannerEnabled: true
 
 # Scanning features
 trivy:
   severity: HIGH,CRITICAL
   ignoreUnfixed: true
-
-# Enable vulnerability scanning
-vulnerabilityReportsScanner: Trivy
-
-# Enable config audit scanning
-configAuditScannerEnabled: true
-
-# Enable RBAC assessment
-rbacAssessmentScanner: true
-
-# Enable exposed secret scanning
-exposedSecretScannerEnabled: true
+  # The scan Job's container. The chart writes these into the Trivy ConfigMap
+  # the operator reads when it starts a scan.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 100Mi
+    limits:
+      cpu: 500m
+      memory: 500Mi
 
 # Exclude system namespaces from scanning
 excludeNamespaces: "kube-system,kube-public,kube-node-lease"
@@ -43,13 +47,3 @@ tolerations:
 # stay at the default (trivyOperator.scanJobPodPriorityClassName is unset): a
 # class that preempts lower priorities would let a scan evict a tenant's pods.
 priorityClassName: platform-standard
-
-# Scanner job resources
-scanJob:
-  resources:
-    requests:
-      cpu: 100m
-      memory: 100Mi
-    limits:
-      cpu: 500m
-      memory: 500Mi
