@@ -723,6 +723,30 @@ printf "\nRun \`task nonexistent-target-probe\`.\n" >> "$F"
 run nonzero "named-things: fabricated task target" ./scripts/check-named-things.py
 res $F
 
+F=README.md; mut $F
+python3 - "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("| 2 | Bootstrap continued: `metrics-server`, `reloader` |", "| 2 | Bootstrap continued: `metrics-server` |", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   README: the wave table leaves out reloader")
+PY
+run nonzero "sync waves: a wave table that leaves out an Application" ./scripts/check-sync-waves.py
+res $F
+
+F=README.md; mut $F
+python3 - "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("{argo-rollouts,argo-rollouts-resources,argo-events,", "{argo-rollouts,argo-rollouts-resources,", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   README: the directory tree leaves out addons/argo-platform/argo-events/")
+PY
+run nonzero "named-things: a directory tree that leaves out a directory" ./scripts/check-named-things.py
+res $F
+
 # Planted in a TRACKED file, and restored after. An untracked probe file used
 # to work and stopped the moment no-placeholders was scoped to `git ls-files`:
 # the gate correctly ignored it, and this harness read that correct behaviour as
@@ -874,7 +898,7 @@ echo "RESULT pass=$pass fail=$fail"
 # The harness owes the same assertion it demands of the gates: with every `run`
 # line deleted it would report pass=0 fail=0 and exit 0, which is a green run
 # over nothing checked.
-MIN_CHECKS=57
+MIN_CHECKS=59
 total=$((pass + fail))
 if [ "$total" -lt "$MIN_CHECKS" ]; then
   echo "FAIL  ran $total check(s), under the floor of $MIN_CHECKS — this harness"

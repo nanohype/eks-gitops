@@ -853,41 +853,148 @@ def _single_path(spec: dict) -> str | None:
     return None
 
 
-# The README publishes a sync-wave table. It is the first thing a reader consults
-# to learn what is created when, and nothing has ever compared it to the catalog —
-# so a band whose addons were deleted goes on being documented. Wave 6 read
-# "Accelerators (gpu-operator, nvidia-dra-driver)" for as long as those addons
-# have not existed.
+# The README and the architecture overview each publish a sync-wave table, the
+# first thing a reader consults to learn what is created when. Nothing compared
+# them to the catalog, so they drifted both ways: a band whose addons were
+# deleted went on being documented (wave 6 read "Accelerators (gpu-operator,
+# nvidia-dra-driver)" for as long as those addons had not existed), and
+# Applications went unlisted, or listed at a wave nothing sets.
 #
-# Only one direction is asserted: every wave the README documents must be a wave
-# something actually syncs at. The reverse — every wave in use appearing in the
-# table — is deliberately NOT required, because the table groups bands ("29-34")
-# and summarises, and demanding a row per wave would turn a readable overview
-# into a generated list.
-README = pathlib.Path(__file__).resolve().parent.parent / "README.md"
-README_WAVE_ROW = re.compile(r"^\|\s*(-?\d+)(?:\s*-\s*\d+)?\s*\|", re.M)
+# So each table names every Application, in backticks, by the name Argo CD gives
+# it, and both are held to the catalog in both directions: a name no
+# ApplicationSet generates, an Application a table leaves out, and a wave other
+# than the one it syncs at all fail. A row still groups a band ("29-34") and
+# summarises it. A name in a row spanning more than one wave carries its own in
+# parentheses, `loki` (30), and a name in a row of one wave takes the row's.
+README = REPO_ROOT / "README.md"
+OVERVIEW = REPO_ROOT / "docs" / "architecture" / "overview.md"
+WAVE_TABLES = (README, OVERVIEW)
+WAVE_TABLE_HEADING = "## Sync Wave Ordering"
+# A row's wave column: one wave, or the first and last of a band.
+TABLE_WAVES = re.compile(r"(-?\d+)(?:\s*-\s*(-?\d+))?")
+# An Application a row names, with the wave it syncs at when the row spans more
+# than one. A backticked path, kind or field is not a name.
+TABLE_APPLICATION = re.compile(r"`([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)`(?:\s*\((-?\d+)\))?")
+# An action in a template's metadata.name that reads one of a list element's
+# fields, such as `{{ .appName }}`.
+FIELD_REF = re.compile(r"\{\{-?\s*\.(\w+)\s*-?\}\}")
 
 
-def documented_waves_exist(apps) -> list[str]:
-    if not README.is_file():
-        return [f"{README.name} does not exist — the wave table cannot be checked"]
-    rows = [int(m) for m in README_WAVE_ROW.findall(README.read_text(encoding="utf-8"))]
-    if not rows:
-        return [
-            "the README sync-wave table matched no rows — README_WAVE_ROW no longer "
-            "matches its formatting, so this check is asserting nothing"
-        ]
-    in_use = {wave for _, _, _, wave in apps}
-    # -1 also documents the app-of-apps root, which lives in landing-zone rather
-    # than in an ApplicationSet here, so its row stands with nothing here at -1.
-    problems = []
-    for wave in sorted(set(rows)):
-        if wave == -1:
+def application_name(appset: str, template_name: Any, fields: Mapping[str, Any]) -> str:
+    """The name an Application carries, as the wave tables name it: the
+    template's metadata.name with the list element's fields it reads filled in.
+
+    Where the name reads anything else, such as a git generator's path, there is
+    one Application per generated parameter, and the tables name the
+    ApplicationSet instead, by its file name less `.yaml`."""
+
+    def field_value(ref: re.Match[str]) -> str:
+        return str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0)
+
+    name = FIELD_REF.sub(field_value, str(template_name or ""))
+    return name if name and "{{" not in name else appset.removesuffix(".yaml")
+
+
+def _shown(path: pathlib.Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return path.name
+
+
+def wave_table(text: str) -> tuple[list[str], list[list[str]]] | None:
+    """The header cells and the rows of the first table under the wave-ordering
+    heading, read outside fenced blocks, or None when there is no such table."""
+    header: list[str] | None = None
+    rows: list[list[str]] = []
+    in_section = in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
             continue
-        if wave not in in_use:
+        if in_fence:
+            continue
+        if line.startswith("#"):
+            if header is not None:
+                break
+            in_section = line.strip() == WAVE_TABLE_HEADING
+            continue
+        if not in_section:
+            continue
+        if not line.startswith("|"):
+            if header is not None:
+                break
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if header is None:
+            header = [cell.lower() for cell in cells]
+        elif not set(line.strip()) <= set("|-: "):
+            rows.append(cells)
+    return None if header is None else (header, rows)
+
+
+def _waves_text(waves: Iterable[int]) -> str:
+    return " and ".join(str(w) for w in sorted(waves))
+
+
+def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int]]) -> list[str]:
+    """Why `doc`'s wave table differs from the catalog's Applications, given as
+    (name, wave); empty when it names each, at the wave it syncs at, and nothing
+    else."""
+    label = _shown(doc)
+    if not doc.is_file():
+        return [f"{label} does not exist, so its wave table cannot be checked"]
+    table = wave_table(doc.read_text(encoding="utf-8"))
+    if table is None or not {"wave", "components"} <= set(table[0]):
+        return [
+            f"{label} has no table with Wave and Components columns under "
+            f"'{WAVE_TABLE_HEADING}', so this check asserts nothing about it"
+        ]
+    header, rows = table
+    wave_col, names_col = header.index("wave"), header.index("components")
+    problems: list[str] = []
+    documented: dict[str, set[int]] = {}
+    for row in rows:
+        if len(row) != len(header):
+            problems.append(f"{label}: '{' | '.join(row)}' is not a row of {len(header)} columns")
+            continue
+        band = TABLE_WAVES.fullmatch(row[wave_col])
+        if band is None:
+            problems.append(f"{label}: '{row[wave_col]}' is neither a wave nor a band of waves")
+            continue
+        lo = int(band.group(1))
+        hi = lo if band.group(2) is None else int(band.group(2))
+        named = TABLE_APPLICATION.findall(row[names_col])
+        if not named:
+            problems.append(f"{label}: the row for {row[wave_col]} names no Application")
+        for name, own in named:
+            if own:
+                wave = int(own)
+            elif lo == hi:
+                wave = lo
+            else:
+                problems.append(
+                    f"{label}: `{name}` sits in the row for {row[wave_col]} without the "
+                    f"wave it syncs at"
+                )
+                continue
+            if not lo <= wave <= hi:
+                problems.append(f"{label}: `{name}` ({wave}) sits in the row for {row[wave_col]}")
+                continue
+            documented.setdefault(name, set()).add(wave)
+    generated: dict[str, set[int]] = {}
+    for name, wave in applications:
+        generated.setdefault(name, set()).add(wave)
+    for name in sorted(documented.keys() | generated.keys()):
+        stated, actual = documented.get(name, set()), generated.get(name, set())
+        if not actual:
+            problems.append(f"{label} names `{name}`, which no ApplicationSet generates")
+        elif not stated:
+            problems.append(f"{label} leaves out `{name}`, which syncs at {_waves_text(actual)}")
+        elif stated != actual:
             problems.append(
-                f"README documents sync wave {wave}, but no Application in "
-                f"applicationsets/ syncs at it — the row outlived its addons"
+                f"{label} puts `{name}` at {_waves_text(stated)}, where the catalog "
+                f"syncs it at {_waves_text(actual)}"
             )
     return problems
 
@@ -900,6 +1007,8 @@ class Catalog:
     apps: list[tuple[str, str, str, int]] = field(
         default_factory=list
     )  # appset, category, addon, wave
+    # Every Application's name and wave, as the wave tables name them.
+    applications: list[tuple[str, int]] = field(default_factory=list)
     docs: dict[str, Any] = field(default_factory=dict)
     # Applications whose wave cannot be read at all.
     unannotated: list[str] = field(default_factory=list)
@@ -919,6 +1028,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
         if WAVE_ANNOTATION in ann:
             cat.appset_waves[name] = int(ann[WAVE_ANNOTATION])
 
+        template_name = ((spec.get("template") or {}).get("metadata") or {}).get("name")
         elements = _list_elements(spec)
         if elements:
             for el in elements:
@@ -926,6 +1036,9 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
                 category = _category(name, path)
                 addon = (path or el.get("appName", "")).rsplit("/", 1)[-1]
                 cat.apps.append((name, category or "", addon, int(el["syncWave"])))
+                cat.applications.append(
+                    (application_name(name, template_name, el), int(el["syncWave"]))
+                )
             continue
         path = _single_path(spec)
         category = _category(name, path)
@@ -936,6 +1049,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.unannotated.append(name)
             continue
         cat.apps.append((name, category or "", addon, int(wave)))
+        cat.applications.append((application_name(name, template_name, {}), int(wave)))
     return cat
 
 
@@ -991,7 +1105,6 @@ def check_offline() -> int:
         f"so its band cannot be checked"
         for n in cat.unannotated
     ]
-    errors.extend(documented_waves_exist(cat.apps))
     errors.extend(category_problems(cat.appset_waves))
     errors.extend(band_problems(cat.apps))
 
@@ -1006,6 +1119,14 @@ def check_offline() -> int:
     errors.extend(unbounded)
     for line in lines:
         print(line)
+
+    print("\nWave tables (every Application, at the wave it syncs at):")
+    for doc in WAVE_TABLES:
+        table_problems = wave_table_problems(doc, cat.applications)
+        errors.extend(table_problems)
+        names = len({name for name, _ in cat.applications})
+        state = "CONFLICT" if table_problems else "ok"
+        print(f"  {state:9} {_shown(doc)} ({names} Applications)")
 
     print("\nChart locks (a controller and its CRD chart at one version):")
     lock_problems = chart_locks()

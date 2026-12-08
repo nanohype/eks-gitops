@@ -130,6 +130,10 @@ As for a Helm addon, `podSecurity` is its namespace's Pod Security level ([Pod S
 
 ---
 
+## Document It
+
+Name the addon's Application, as its `appName` gives it, in the wave tables of `README.md` and [Architecture Overview](../architecture/overview.md), at its wave, and its directory in the README's directory tree. `task validate:sync-waves` fails a table that leaves an Application out or gives it another wave, and `task docs` fails a tree that lists a category's addons and leaves one out.
+
 ## Validate
 
 ```bash
@@ -141,6 +145,10 @@ task kustomize:build
 
 # Every namespace a level, every pod admitted at it
 task validate:pod-security
+
+# The wave tables and the README's directory tree name the addon
+task validate:sync-waves
+task docs
 
 # Render to inspect output
 task render ENVIRONMENT=development
