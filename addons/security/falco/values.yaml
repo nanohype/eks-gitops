@@ -70,7 +70,23 @@ falco:
     thread_table_auto_purging_interval_s: 120
     thread_table_auto_purging_thread_timeout_s: 120
 
-# Disable falcosidekick (enable per-env if needed)
+# Falco's Prometheus endpoint, on the webserver its probes already use (:8765).
+# The series that matters is each rule's match counter,
+# falcosecurity_falco_rules_matches_total{rule_name, priority}: the
+# FalcoCriticalDetection page (dashboards/base/alerting/falco.yaml) reads it.
+# Without this a detection is a JSON line in Loki and pages nobody.
+#
+# The node agent scrapes it through its own `falco` job
+# (addons/observability/otel-agent/values.yaml), so the chart's metrics Service
+# is not created: nothing would read it.
+metrics:
+  enabled: true
+  service:
+    create: false
+
+# Detections reach the pager through the metrics above and Grafana alerting,
+# the one delivery path every other page uses; falcosidekick would be a second
+# set of destinations and credentials beside it.
 falcosidekick:
   enabled: false
 
