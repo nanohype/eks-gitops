@@ -1,0 +1,94 @@
+# Manifests this repository writes for the security addons, beside the charts
+# addons-security.yaml installs: one `<addon>-resources` Kustomize addon per
+# chart that cannot express what it needs, the shape karpenter-resources and the
+# disruption-budget resources already use.
+#
+# falco-resources is the CiliumNetworkPolicy that holds Falco's :8765 to the
+# kubelet's probes and the node agent's scrape. Falco chart 9.2.2 renders no
+# NetworkPolicy of any kind. It is created with Falco, at wave 12; the policy
+# selects Falco's pods by label, so either can come up first.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: addons-security-kustomize
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "12"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                matchExpressions:
+                  # Exclude the hub - it runs only observability + dashboards + bootstrap deps.
+                  - key: environment
+                    operator: NotIn
+                    values:
+                      - hub
+          - list:
+              elements:
+                - appName: falco-resources
+                  namespace: falco
+                  podSecurity: privileged
+                  path: addons/security/falco-resources
+                  syncWave: "12"
+  template:
+    metadata:
+      name: '{{ .appName }}'
+      labels:
+        app.kubernetes.io/managed-by: argocd
+        app.kubernetes.io/component: '{{ .appName }}'
+        platform.nanohype.dev/environment: '{{ index .metadata.labels "environment" }}'
+        platform.nanohype.dev/repository: nanohype.eks-gitops
+        platform.nanohype.dev/team: platform-engineering
+      annotations:
+        argocd.argoproj.io/sync-wave: '{{ .syncWave }}'
+    spec:
+      project: platform
+      source:
+        repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
+        targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
+        path: '{{ .path }}/overlays/{{ index .metadata.labels "environment" }}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .namespace }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        # The Pod Security level the namespace CreateNamespace makes enforces, and
+        # the stricter one it warns and audits at: docs/configuration/pod-security.md.
+        # Each element's podSecurity is its namespace's level, the same one the
+        # chart's Application in addons-security.yaml gives it.
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: '{{ .podSecurity }}'
+            pod-security.kubernetes.io/enforce-version: v1.36
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: v1.36
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/audit-version: v1.36
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          # This Application renders a kind whose CRD another Application
+          # installs (CRD_PRECEDENCE in scripts/check-sync-waves.py). On a new
+          # cluster it can sync before that CRD exists, and a dry run of the
+          # missing kind would fail the whole sync, so the dry run is skipped.
+          - SkipDryRunOnMissingResource=true
+        # Retried without end, 5s doubling to a 3m cap, until the provider has
+        # installed that CRD. Refresh makes each attempt sync the newest revision,
+        # so a commit that fixes the sync lands on the next attempt rather than
+        # waiting behind an operation that never ends.
+        retry:
+          limit: -1
+          refresh: true
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
