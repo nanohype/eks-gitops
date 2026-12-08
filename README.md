@@ -164,9 +164,9 @@ recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
 `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and retries without
 end (5s doubling to a 3m cap) until the provider has installed them, with `refresh: true`
 so that each attempt syncs the newest revision. The gate holds both, holds every retry
-without end to refresh, holds the record to what the fleet renders, and fails a rendered kind that is
-neither built into Kubernetes nor defined by a CRD some Application installs. It also
-fails a PriorityClass a rendered pod names unless the API server creates it or an
+without end to refresh, holds the record to what the fleet renders, and fails a rendered
+kind that is neither built into Kubernetes nor defined by a CRD some Application installs.
+It also fails a PriorityClass a rendered pod names unless the API server creates it or an
 ApplicationSet does at a lower wave than the pod's own: the API server refuses to create a
 pod whose class it does not have, which is why the PriorityClasses come first, at -1.
 
