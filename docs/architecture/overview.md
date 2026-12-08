@@ -75,10 +75,11 @@ graph LR
     C --> D[Wave 10-12: Security]
     D --> W[Wave 13: Argo Workflows CRDs]
     W --> E[Wave 20-23: Policies]
-    E --> F[Wave 29-34: Observability / 30: Gateway API CRDs]
-    F --> G[Wave 40-44: Operations / 21-44: AI Platform]
+    E --> AI[Wave 21-44: AI Platform]
+    AI --> F[Wave 29-34: Observability / 30: Gateway API CRDs]
+    F --> G[Wave 40-44: Operations]
     G --> H[Wave 50-52: Argo Platform]
-    H --> I[Wave 50-60: Apps]
+    H --> I[Wave 60: Dashboards]
     I --> J[Wave 100: Tenants]
 ```
 
@@ -93,8 +94,8 @@ graph LR
 | 13 | CRDs | Argo Workflows CRDs (ahead of the operator chart that declares argoproj.io CRs) |
 | 20-23 | Policies | Kyverno PSS (20), Best Practices (21), Supply Chain (22), Networking (23) |
 | 21-44 | AI Platform | agent operator (21), Envoy Gateway and Envoy AI Gateway CRDs (40), Envoy Gateway (41), Envoy AI Gateway and its GatewayClass (42), agent-platform CRs (44) |
-| 30 | CRDs | Gateway API |
 | 29-34 | Observability | kube-state-metrics (29), Loki (30), Tempo (31), OTel agent + gateways (32), OpenCost (33), grafana-operator (34) |
+| 30 | CRDs | Gateway API |
 | 40-44 | Operations | Velero (40), VPA (41), Goldilocks + Goldilocks Resources (42), Karpenter Resources (42), Descheduler (43), KEDA (44) |
 | 50-52 | Argo Platform | Argo Rollouts (50), Argo Events (51), Argo Workflows (52), Argo Rollouts Resources (51), Argo Workflows Resources (52) |
 | 50-60 | Apps | Dashboards (60) |
