@@ -34,14 +34,42 @@ sources**:
 
 Two degradation paths are deliberate and non-fatal:
 
-- **Dev/test** (no cost-pipeline outputs in SSM) → Athena is "not configured",
-  CUR falls back to `0`, and only the CloudWatch in-flight number is used.
+- **No cost-pipeline outputs in SSM** (dev/test, or a cost pipeline that failed
+  to apply) → Athena is "not configured", CUR falls back to `0`, and only the
+  CloudWatch in-flight number is used. The operator cannot tell the two causes
+  apart, so it counts every such tick as unreadable spend (below).
 - **CloudWatch outage** → the in-flight portion zeroes out; the (stale) Athena
   CUR value is still used rather than blocking the whole reconcile.
 
 The current reading is written to `BudgetPolicy.status`:
 `currentSpendUsd`, `percentOfBudget`, `lastReconciled`, and a
 `BudgetReconciled` condition.
+
+## When spend cannot be read
+
+The operator counts each tick on which it could not read a policy's spend on
+`agents_budget_spend_unreadable_total`, and `AgentBudgetSpendUnreadable` pages on
+it. On such a tick the budget is not evaluated against real spend, so the
+kill-switch cannot fire. Three things count:
+
+- **A reconcile that failed.** `BudgetReconciled` is `False` with reason
+  `ReconcileFailed`, and its message names the error, usually a query refused
+  somewhere on the cost path. eks-agent-platform's
+  [cost-access component](https://github.com/nanohype/eks-agent-platform/blob/main/terraform/components/cost-access/README.md)
+  lists the grants that query needs. Without KMS `GenerateDataKey` on the
+  account's cost key, every query fails when it writes its results.
+- **No cost-pipeline outputs in SSM.** The policy reconciles without error, with
+  a CUR leg of zero. The page stays until the cost pipeline publishes its outputs.
+- **No cluster name.** The operator refuses to start without one, so this is a
+  second guard. If it fires, every policy fails at once.
+
+The page clears two hours after the last unread tick.
+
+```bash
+# Why the last tick failed, if it did
+kubectl get budgetpolicy <name> -n <namespace> \
+  -o jsonpath='{.status.conditions[?(@.type=="BudgetReconciled")]}'
+```
 
 ## Alerts vs. the kill-switch — different thresholds
 

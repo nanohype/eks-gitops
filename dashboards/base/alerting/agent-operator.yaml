@@ -7,16 +7,12 @@
 # serves /metrics behind controller-runtime's authn/authz filter while
 # metrics.secure is true (the chart default) and suppresses its own
 # prometheus.io/scrape annotations for exactly that reason, since an annotation
-# scrape is plaintext and unauthenticated. These rules read no data at all until
-# that job exists.
+# scrape is plaintext and unauthenticated. If that job stops, these rules read no
+# data, and OperatorMetricsAbsent below pages for it.
 #
-# This is the PROD path (Grafana-managed, evaluated by Amazon Managed Grafana
-# against AMP). The operator chart's own PrometheusRule
-# (eks-agent-platform/charts/operator/files/slo/prometheusrule.yaml) is the
-# kube-prometheus-stack mirror — consumed only on the local kx cluster, which has
-# an in-cluster ruler. The two are the same SLO on different stacks; wire only one
-# of them to a given pager. The burn-rate model here is the more precise
-# expression of the 99%/30d objective than the PrometheusRule's coarser p99>1s.
+# Grafana-managed, evaluated by Amazon Managed Grafana against AMP. Operator chart
+# 0.7.6 ships no PrometheusRule: the operator repository keeps its alert rules
+# here, since this stack runs no Prometheus ruler to evaluate one.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
