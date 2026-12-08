@@ -74,7 +74,7 @@ tasks:
         # Env-agnostic kustomize roots — identical on every cluster (their
         # per-environment values resolve through External Secrets and the
         # cluster generator), so they carry no per-env overlays.
-        for dir in dashboards/base dashboards/hub dashboards/agent-platform addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
+        for dir in dashboards/base dashboards/hub dashboards/agent-platform dashboards/falco addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
           echo "Building $dir ..."
           kustomize build --enable-helm "$dir" > /dev/null || exit 1
         done

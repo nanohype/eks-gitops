@@ -73,8 +73,10 @@ falco:
 # Falco's Prometheus endpoint, on the webserver its probes already use (:8765).
 # The series that matters is each rule's match counter,
 # falcosecurity_falco_rules_matches_total{rule_name, priority}: the
-# FalcoCriticalDetection page (dashboards/base/alerting/falco.yaml) reads it.
-# Without this a detection is a JSON line in Loki and pages nobody.
+# FalcoCriticalDetection page (dashboards/falco/alerting/falco.yaml) reads it.
+# Without this a detection is a JSON line in Loki and pages nobody, and
+# FalcoMetricsAbsent, which pages when no Falco on the cluster reports, has
+# nothing to read.
 #
 # The node agent scrapes it through its own `falco` job
 # (addons/observability/otel-agent/values.yaml), so the chart's metrics Service
@@ -83,7 +85,9 @@ metrics:
   enabled: true
   # Only the per-rule match counters (rulesCountersEnabled, on by default) feed
   # anything here: FalcoCriticalDetection. The rest default to on, and each would
-  # add per-node series to AMP that no dashboard or rule reads.
+  # add per-node series to AMP that no dashboard or rule reads. FalcoMetricsAbsent
+  # reads falcosecurity_falco_version_info, which falco_metrics.cpp at 0.45.2
+  # writes on every scrape whatever these turn off.
   resourceUtilizationEnabled: false
   stateCountersEnabled: false
   kernelEventCountersEnabled: false
