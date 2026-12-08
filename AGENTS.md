@@ -8,7 +8,7 @@ ArgoCD App-of-Apps catalog for EKS clusters. One directory per addon category un
 
 - **`addons/bootstrap/`** — cert-manager, external-secrets, secret-stores, metrics-server, prometheus-operator-crds, reloader, storage-classes, priority-classes, portal-reader
 - **`addons/networking/`** — cilium, aws-load-balancer-controller, external-dns
-- **`addons/security/`** — kyverno, falco, trivy-operator
+- **`addons/security/`** — kyverno, falco, falco-resources, trivy-operator
 - **`addons/observability/`** — otel-agent, otel-gateway, grafana-operator, loki, tempo, kube-state-metrics, opencost
 - **`addons/operations/`** — karpenter, karpenter-resources, keda, descheduler, goldilocks, vpa, velero
 - **`addons/ai-platform/`** — Envoy AI Gateway, the eks-agent-platform operator (plus their CRDs)
