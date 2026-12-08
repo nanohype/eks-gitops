@@ -134,7 +134,11 @@ class TheSources(unittest.TestCase):
 
     def test_a_helm_unit_renders_through_render_addons(self):
         unit = types.SimpleNamespace(
-            path="addons/a/x", chart="x", version="1.0.0", namespace="x-ns"
+            path="addons/a/x",
+            chart="x",
+            version="1.0.0",
+            namespace="x-ns",
+            cluster_labels={"observability/tier": "full"},
         )
         with mock.patch.object(rd.ra, "template", return_value=ok(CONFIG)) as template:
             r = rd.helm_unit(unit, "staging")
@@ -143,6 +147,7 @@ class TheSources(unittest.TestCase):
         self.assertEqual(
             (r.source, r.env, r.what, r.namespace), ("addons/a/x", "staging", "x 1.0.0", "x-ns")
         )
+        self.assertEqual(r.cluster_labels, {"observability/tier": "full"})
 
     def test_an_overlay_builds_with_helm_enabled(self):
         r = rd.kustomize_source("addons/a/k/overlays/production")
@@ -226,8 +231,13 @@ class TheKustomizeSources(unittest.TestCase):
 
 class EveryRendering(unittest.TestCase):
     def test_units_overlays_and_catalog_charts_in_every_environment(self):
-        unit = types.SimpleNamespace(path="addons/a/x", chart="x", version="1", namespace="x-ns")
-        skipped = types.SimpleNamespace(path="addons/a/s", chart="s", version="1", namespace="s-ns")
+        tier = {"observability/tier": "full"}
+        unit = types.SimpleNamespace(
+            path="addons/a/x", chart="x", version="1", namespace="x-ns", cluster_labels=tier
+        )
+        skipped = types.SimpleNamespace(
+            path="addons/a/s", chart="s", version="1", namespace="s-ns", cluster_labels={}
+        )
         ra = types.SimpleNamespace(
             discover=lambda: [unit, skipped],
             SKIP_CHARTS={"s": "why"},
@@ -251,6 +261,9 @@ class EveryRendering(unittest.TestCase):
                 ("catalog/d/chart", "hub"),
             ],
         )
+        # A Helm unit's renders carry the clusters its ApplicationSet selects;
+        # an overlay's and a catalog chart's carry none.
+        self.assertEqual([dict(r.cluster_labels) for r in work], [tier, tier, {}, {}, {}])
 
 
 class ComparingTwoPasses(unittest.TestCase):

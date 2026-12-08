@@ -5430,6 +5430,32 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not rd.ra.can_share_a_cluster(self.cluster_labels, other.cluster_labels):\n            return False\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: match across clusters that never meet" test_disruption_budgets \
+  test_sources_that_never_share_a_cluster_are_not_side_by_side \
+  test_two_tiers_that_never_share_a_cluster
+res $F
+
+F=scripts/check-render-determinism.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        unit.namespace,\n        unit.cluster_labels,\n    )\n", "        unit.namespace,\n    )\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: drop the clusters a Helm unit lands on" test_render_determinism \
+  test_a_helm_unit_renders_through_render_addons \
+  test_units_overlays_and_catalog_charts_in_every_environment
+res $F
+F=scripts/check-disruption-budgets.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace("            matched = not (present and labels[key] in values)\n", "            matched = present and labels[key] not in values\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)

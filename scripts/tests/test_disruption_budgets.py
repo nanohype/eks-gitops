@@ -19,11 +19,18 @@ from gateloader import load
 db = load("check-disruption-budgets")
 
 
-def placed(kind: str, name: str, spec: Any = None, namespace: str = "ns", source: str = "s"):
+def placed(
+    kind: str,
+    name: str,
+    spec: Any = None,
+    namespace: str = "ns",
+    source: str = "s",
+    cluster: dict[str, str] | None = None,
+):
     doc: dict[str, Any] = {"kind": kind, "metadata": {"name": name}}
     if spec is not None:
         doc["spec"] = spec
-    return db.Placed(source, namespace, doc)
+    return db.Placed(source, namespace, doc, cluster or {})
 
 
 def deployment(name: str, labels: dict[str, str], replicas: Any = 2, **kw):
@@ -33,15 +40,30 @@ def deployment(name: str, labels: dict[str, str], replicas: Any = 2, **kw):
     return placed("Deployment", name, spec, **kw)
 
 
-def budget(name: str, selector: Any, **keys: Any):
+def budget(name: str, selector: Any, cluster: dict[str, str] | None = None, **keys: Any):
     spec: dict[str, Any] = dict(keys)
     if selector is not None:
         spec["selector"] = selector
-    return placed("PodDisruptionBudget", name, spec)
+    return placed("PodDisruptionBudget", name, spec, cluster=cluster)
 
 
-def rendering(source: str, env: str, manifest: str, ok: bool = True, message: str = "rendered"):
-    return db.rd.Rendering(source, env, f"x {source}", lambda: (ok, message, manifest), "dest")
+def rendering(
+    source: str,
+    env: str,
+    manifest: str,
+    ok: bool = True,
+    message: str = "rendered",
+    labels: dict[str, str] | None = None,
+):
+    return db.rd.Rendering(
+        source, env, f"x {source}", lambda: (ok, message, manifest), "dest", labels or {}
+    )
+
+
+# The two observability tiers' ApplicationSets select their clusters by one
+# label with two values, so no cluster holds both.
+FULL = {"argocd.argoproj.io/secret-type": "cluster", "observability/tier": "full"}
+FLOOR = {"argocd.argoproj.io/secret-type": "cluster", "observability/tier": "floor"}
 
 
 def quiet(fn, *args):
@@ -217,6 +239,16 @@ class Placement(unittest.TestCase):
         self.assertTrue(loose.beside(placed("Deployment", "b", namespace="", source="one")))
         self.assertFalse(loose.beside(placed("Deployment", "b", namespace="", source="two")))
 
+    def test_sources_that_never_share_a_cluster_are_not_side_by_side(self):
+        full = placed("Deployment", "a", namespace="ns", source="one", cluster=FULL)
+        floor = placed("Deployment", "b", namespace="ns", source="two", cluster=FLOOR)
+        self.assertFalse(full.beside(floor))
+        self.assertFalse(floor.beside(full))
+        # A label one selector does not name narrows nothing, and a source
+        # whose labels are not read can land beside anything.
+        self.assertTrue(full.beside(placed("Deployment", "c", source="three", cluster={"x": "y"})))
+        self.assertTrue(full.beside(placed("Deployment", "d", source="kustomize")))
+
 
 class Collecting(unittest.TestCase):
     MANIFEST = """
@@ -245,8 +277,15 @@ data: {flag: =}
 
     def test_a_render_sorted_into_its_cluster(self):
         cluster = db.Cluster()
-        cluster.add(rendering("addons/a", "development", ""), self.MANIFEST)
+        cluster.add(rendering("addons/a", "development", "", labels=FULL), self.MANIFEST)
         self.assertEqual([b.name for b in cluster.budgets], ["b"])
+        self.assertEqual(
+            {
+                dict(p.cluster_labels)["observability/tier"]
+                for p in cluster.budgets + cluster.workloads
+            },
+            {"full"},
+        )
         self.assertEqual([(w.name, w.namespace) for w in cluster.workloads], [("d", "dest")])
         self.assertEqual([s.name for s in cluster.scalers], ["h"])
 
@@ -276,6 +315,41 @@ class ClusterProblems(unittest.TestCase):
         (problem,) = db.cluster_problems("production", cluster)
         self.assertIn("production: Deployment ns/d (s) is covered by 2 budgets (one, two)", problem)
         self.assertIn("the eviction API refuses", problem)
+
+    def test_two_tiers_that_never_share_a_cluster(self):
+        # Both observability tiers render monitoring/otel-gateway and a budget
+        # over it with one selector. Each pod is covered once, on its own tier.
+        selector = {"matchLabels": {"app.kubernetes.io/instance": "otel-gateway"}}
+        labels = {"app.kubernetes.io/instance": "otel-gateway"}
+        cluster = db.Cluster(
+            budgets=[
+                budget("otel-gateway", selector, cluster=FULL, maxUnavailable=1),
+                budget("otel-gateway", selector, cluster=FLOOR, maxUnavailable=1),
+            ],
+            workloads=[
+                deployment("otel-gateway", labels, namespace="ns", source="full", cluster=FULL),
+                deployment("otel-gateway", labels, namespace="ns", source="floor", cluster=FLOOR),
+            ],
+        )
+        self.assertEqual(db.cluster_problems("production", cluster), [])
+
+    def test_two_budgets_on_one_tier_still_collide(self):
+        selector = {"matchLabels": {"app.kubernetes.io/instance": "otel-gateway"}}
+        cluster = db.Cluster(
+            budgets=[
+                budget("one", selector, cluster=FULL, maxUnavailable=1),
+                budget("two", selector, cluster=FULL, maxUnavailable=1),
+            ],
+            workloads=[
+                deployment(
+                    "otel-gateway",
+                    {"app.kubernetes.io/instance": "otel-gateway"},
+                    cluster=FULL,
+                )
+            ],
+        )
+        (problem,) = db.cluster_problems("production", cluster)
+        self.assertIn("is covered by 2 budgets (one, two)", problem)
 
     def test_budgets_match_workloads_in_their_own_namespace(self):
         elsewhere = deployment("d", {"app": "a"}, replicas=1, namespace="other")

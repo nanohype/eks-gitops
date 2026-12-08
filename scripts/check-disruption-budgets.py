@@ -15,13 +15,19 @@ WHY
 
 WHAT IS RENDERED
     Every source the render-determinism gate renders, in every environment
-    (renderings() in scripts/check-render-determinism.py). One environment's
-    renders are one cluster's objects, so a budget is matched against every
-    workload in its namespace there, whichever source renders it: each
-    *-resources Kustomize source ships a budget for a Deployment its chart
-    renders. An object that names no namespace lands in its source's
-    destination, which is known for a Helm unit; anywhere else it is matched
-    only within its own source.
+    (renderings() in scripts/check-render-determinism.py). A budget is matched
+    against every workload in its namespace in that environment, whichever
+    source renders it: each *-resources Kustomize source ships a budget for a
+    Deployment its chart renders. One environment holds more than one cluster,
+    though, and two sources whose ApplicationSets select clusters by different
+    values of one label never share one: the full and floor observability tiers
+    both render monitoring/otel-gateway, each on its own clusters. So a budget
+    and a workload are matched only when their sources can share a cluster
+    (render-addons.can_share_a_cluster over each Helm unit's ApplicationSet
+    matchLabels; a source whose labels are not read can land beside anything).
+    An object that names no namespace lands in its source's destination, which
+    is known for a Helm unit; anywhere else it is matched only within its own
+    source.
 
 THE ARITHMETIC
     The disruption controller's, at kubernetes v1.36.0
@@ -84,6 +90,8 @@ class Placed:
     source: str
     namespace: str  # "" when neither the object nor its source names one
     doc: Mapping[str, Any]
+    # The clusters its source lands on, as Rendering.cluster_labels reads them.
+    cluster_labels: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def kind(self) -> str:
@@ -100,6 +108,8 @@ class Placed:
 
     def beside(self, other: Placed) -> bool:
         """Whether the two land in the same namespace of the same cluster."""
+        if not rd.ra.can_share_a_cluster(self.cluster_labels, other.cluster_labels):
+            return False
         if self.namespace or other.namespace:
             return self.namespace == other.namespace
         return self.source == other.source
@@ -123,7 +133,7 @@ class Cluster:
                 continue
             kind = doc.get("kind")
             namespace = (doc.get("metadata") or {}).get("namespace") or rendering.namespace
-            placed = Placed(rendering.source, str(namespace), doc)
+            placed = Placed(rendering.source, str(namespace), doc, rendering.cluster_labels)
             if kind == "PodDisruptionBudget":
                 self.budgets.append(placed)
             elif kind in WORKLOADS:

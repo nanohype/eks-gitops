@@ -155,6 +155,10 @@ class Rendering:
     # Where an object the render names no namespace for lands: a Helm unit's
     # destination namespace. Empty where the source's destination is not read.
     namespace: str = ""
+    # Which clusters the source lands on: the matchLabels of a Helm unit's
+    # ApplicationSet clusters generators. Empty where they are not read, which
+    # reads as able to land beside anything (render-addons.can_share_a_cluster).
+    cluster_labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 def helm_unit(unit: Any, env: str) -> Rendering:
@@ -164,6 +168,7 @@ def helm_unit(unit: Any, env: str) -> Rendering:
         f"{unit.chart} {unit.version}",
         lambda: ra.template(unit, env),
         unit.namespace,
+        unit.cluster_labels,
     )
 
 
