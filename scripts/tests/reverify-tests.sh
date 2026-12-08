@@ -5498,6 +5498,17 @@ rejects "render determinism: build without the charts a kustomization inflates" 
   test_an_overlay_builds_with_helm_enabled
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('lists in {listed} object(s)" if listed else ""', 'lists in {listed} object(s)" if True else ""', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: name an empty record as listing paths" test_render_determinism \
+  test_a_clean_run_with_nothing_listed_says_so_plainly
+res $F
+
 # The ExternalSecret-keys gate reads an overlay as delivering its addon's base.
 F=scripts/check-externalsecret-keys.py
 

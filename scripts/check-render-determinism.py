@@ -400,10 +400,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"  FAIL    {p}")
     if found:
         return 1
+    listed = sum(len(k.paths) for k in NONDETERMINISTIC.values())
+    tail = f", but at the paths NONDETERMINISTIC lists in {listed} object(s)" if listed else ""
     print(
         f"\n{result.renders} renders of {len(result.rendered)} sources each came out the same "
-        f"twice, but at the paths NONDETERMINISTIC lists in "
-        f"{sum(len(k.paths) for k in NONDETERMINISTIC.values())} objects."
+        f"twice{tail}."
     )
     return 0
 
