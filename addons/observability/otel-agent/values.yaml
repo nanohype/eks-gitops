@@ -235,7 +235,8 @@ config:
                 target_label: pod
           # Falco, for its per-rule match counters, which the
           # FalcoCriticalDetection page (dashboards/falco/alerting/falco.yaml)
-          # reads, and its version series, which FalcoMetricsAbsent reads. Not the annotation job: it makes a target for every container
+          # reads, and its version series, which FalcoMetricsAbsent and
+          # FalcoNodeUnreported read. Not the annotation job: it makes a target for every container
           # in a pod and points each at the annotated port, and Falco's pod
           # holds falcoctl containers beside Falco, so one endpoint would be
           # scraped once per container under different `container` labels and

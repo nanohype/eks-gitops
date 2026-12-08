@@ -68,3 +68,55 @@ tests:
         firing: []
       - at: 60m
         firing: []
+
+  - rule: falco-node-unreported
+    name: a node whose Falco stops reporting while another's does files a ticket after 15m
+    step: 1m
+    series:
+      - 'kube_node_info{node="ip-10-0-0-1"} 1x40'
+      - 'kube_node_info{node="ip-10-0-0-2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",version="0.45.2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",version="0.45.2"} 1x10'
+    alerts:
+      # The second node's last sample is at 10m: unreported from 15m, held for 15m by 30m.
+      - at: 29m
+        firing: []
+      - at: 30m
+        firing:
+          - node: ip-10-0-0-2
+
+  - rule: falco-node-unreported
+    name: every node reporting stays quiet
+    step: 1m
+    series:
+      - 'kube_node_info{node="ip-10-0-0-1"} 1x40'
+      - 'kube_node_info{node="ip-10-0-0-2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",version="0.45.2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",version="0.45.2"} 1x40'
+    alerts:
+      - at: 40m
+        firing: []
+
+  - rule: falco-node-unreported
+    name: a new node's Falco starting inside 15m stays quiet
+    step: 1m
+    series:
+      - 'kube_node_info{node="ip-10-0-0-1"} 1x40'
+      - 'kube_node_info{node="ip-10-0-0-2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",version="0.45.2"} 1x40'
+      - 'falcosecurity_falco_version_info{namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",version="0.45.2"} _x10 1x30'
+    alerts:
+      - at: 15m
+        firing: []
+      - at: 40m
+        firing: []
+
+  - rule: falco-node-unreported
+    name: no node reporting is FalcoMetricsAbsent's one page, not a ticket per node
+    step: 1m
+    series:
+      - 'kube_node_info{node="ip-10-0-0-1"} 1x40'
+      - 'kube_node_info{node="ip-10-0-0-2"} 1x40'
+    alerts:
+      - at: 40m
+        firing: []

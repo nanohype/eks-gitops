@@ -1,6 +1,6 @@
 # Runbook — Falco critical detection
 
-**Severity**: page. **Alerts**: `FalcoCriticalDetection`, and `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
+**Severity**: page, and a ticket for one node. **Alerts**: `FalcoCriticalDetection`, `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) and `FalcoNodeUnreported` ([below](#one-nodes-falco-reports-nothing)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
 
 ## What fired
 
@@ -90,11 +90,22 @@ A ticket with no page beside it is one of these. The event is the earlier one, a
 
 The alert resolves on its own once any Falco pod's series reaches AMP again. A Critical match during the gap is still in Loki, and in the Falco pod's own log if Loki missed it: read it back once the cause is fixed.
 
+## One node's Falco reports nothing
+
+`FalcoNodeUnreported` opens a ticket when Kubernetes lists a node and no Falco series from it has reached AMP for 15 minutes, while the rest of the cluster's Falco reports. A detection on that node pages nobody until it is back. It names the node, and fires only while some Falco still reports: with none reporting, `FalcoMetricsAbsent` pages once instead.
+
+```bash
+kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>
+kubectl get pods -n otel-agent -o wide --field-selector spec.nodeName=<node>
+```
+
+A Falco pod missing, pending or crash-looping there is the cause: read its `falco` container's log for a driver or rules load failure. A Falco pod that is ready points at the node agent on that node, or at the policy on `:8765`, as in the steps above. The ticket resolves once that node's Falco series reaches AMP again.
+
 ## What this alert does not cover
 
 - **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
 - **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone pages from Falco's event records instead: `<cluster>-falco-critical-event` alarms on a metric filter that counts records from the `falco` container at Emergency, Alert or Critical in the cluster's CloudWatch Logs group, `/aws/otel/<cluster>/logs`, where `contracts/falco-floor-page.json` says the floor gateway writes them. A second alarm, `<cluster>-falco-critical-count`, reads Falco's rule-match counter where `contracts/falco-floor-alarm.json` says the gateway writes it, and opens a ticket as a backup. `scripts/check-falco-floor-alarm.py` holds the node agent, the gateway and Falco to both contracts. landing-zone creates both only where its cluster alarms are on (`enable_cluster_alarms`); a floor-tier cluster with them off has no Falco page and no ticket. Answer the page with the steps above, reading the event from the log group rather than from Loki.
-- **One node's Falco, or a Falco not keeping up.** `FalcoMetricsAbsent` pages when no Falco on the cluster reports. A node whose Falco pod is down while the others report, or whose kernel ring buffer drops events, produces no matches and no page.
+- **A Falco not keeping up.** `FalcoMetricsAbsent` pages when no Falco on the cluster reports, and `FalcoNodeUnreported` opens a ticket when one node's does not. A Falco whose kernel ring buffer drops events still reports, produces no matches for what it dropped, and pages nobody.
 
 ## Related
 
