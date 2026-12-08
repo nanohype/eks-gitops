@@ -315,10 +315,12 @@ tasks:
 
   validate:
     desc: >-
-      Run every gate this repo can run offline — lint, build, helm-render, schema,
-      sync waves, render determinism, disruption budgets, node images, label values, appset render,
-      policy admission,
-      pod security, the Druid runtime, and the reference/derivation gates
+      Run every gate this repo runs locally — lint, build, helm-render, schema,
+      sync waves, render determinism, disruption budgets, node images, label values,
+      appset render, policy admission, pod security, the Druid runtime, and the
+      reference/derivation gates. Not all of it is offline: validate:dashboards reads
+      grafana.com on every run, and every gate that renders a pinned chart reads its
+      registry until the chart cache holds it
     deps:
       - lint:yaml
       - lint:python
