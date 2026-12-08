@@ -10,10 +10,16 @@ spec:
   # environment's nodes were replaced at once and nobody reviewed the change.
   #
   # This is production's pin. Development and staging carry their own in their
-  # overlays, so a release reaches them first: Renovate proposes each
-  # environment's pin after that environment's minimumReleaseAge (renovate.json),
-  # and scripts/check-node-images.py fails a change that puts an environment
-  # ahead of the one before it (development, then staging, then production).
+  # overlays. Renovate proposes each environment's pin after that environment's
+  # minimumReleaseAge (renovate.json), and scripts/check-node-images.py fails a
+  # change that puts an environment ahead of the one before it (development,
+  # then staging, then production).
+  #
+  # The release must ship a variant for the cluster's Kubernetes minor: Karpenter
+  # reads /aws/service/bottlerocket/aws-k8s-<minor>/<arch>/<release>/image_id.
+  # Before an EKS minor upgrade, move every environment's pin to a release that
+  # ships the new minor's variant, or Karpenter resolves no image and launches no
+  # node (docs/runbooks/troubleshooting.md).
   amiSelectorTerms:
     - alias: bottlerocket@v1.71.0
   # The node IAM role, subnet selector, and security-group selector are all keyed

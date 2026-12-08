@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Node-image gate — every EC2NodeClass the fleet renders boots a pinned
-Bottlerocket release, one release per environment, and no environment runs a
-release the environment before it in the promotion order has not.
+Bottlerocket release, one release per environment, and no environment's release
+is newer than the release of the environment before it in the promotion order.
 
 WHY
     An EC2NodeClass names the image Karpenter launches nodes from. With
@@ -13,10 +13,20 @@ WHY
 
     Pinned, a release reaches a cluster only as a commit. Renovate proposes each
     environment's pin once the release is old enough for that environment
-    (renovate.json), and this gate holds the order: a release runs in
-    development before staging and in staging before production, so a pull
-    request that moves a later environment past an earlier one fails here until
-    the earlier one has it.
+    (renovate.json), and this gate holds the order at every commit: development
+    at or ahead of staging, staging at or ahead of production. A pull request
+    that moves a later environment past an earlier one fails here until the
+    earlier one is at least as new.
+
+    That is an order, not a history. Renovate picks each environment's newest
+    release old enough for it, without regard to the others, so a later
+    environment can take a release the earlier one went straight past: staging
+    moving from v1.71.0 to v1.73.0 while production takes v1.72.0, which then
+    runs in production without having run in staging. The release ages, three,
+    seven and fourteen days, narrow that window and do not close it. Closing it
+    takes a promotion that copies the earlier environment's pin rather than a
+    datasource that reads the releases: Renovate reads no other file's pin, and
+    a pull request a workflow opens with its own token starts no CI here.
 
 WHAT IS RENDERED
     Every source the render-determinism gate renders, in every environment

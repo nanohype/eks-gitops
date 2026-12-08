@@ -246,7 +246,7 @@ tasks:
       - ./scripts/check-render-determinism.py
 
   validate:node-images:
-    desc: "Node-image gate — every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, promoted development, staging, production"
+    desc: "Node-image gate — every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, none newer than the environment before it"
     cmds:
       - ./scripts/check-node-images.py
 

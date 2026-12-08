@@ -379,8 +379,8 @@
     },
     {
       "description": [
-        "A Bottlerocket release reaches development first, staging next and production last, each environment's pin in a pull request of its own once the release is old enough for it. A node image change replaces every node Karpenter launched in that environment, so it rides no batch.",
-        "Development keeps the org preset's three-day floor, staging waits a week and production two. check-node-images.py fails a pull request that puts an environment ahead of the one before it, so a staging or production pull request waits until the environment before it has the release."
+        "Each environment takes the newest Bottlerocket release old enough for it, in a pull request of its own, so a release can reach production only after it was old enough for development and staging. A node image change replaces every node Karpenter launched in that environment, so it rides no batch.",
+        "Development keeps the org preset's three-day floor, staging waits a week and production two. check-node-images.py fails a pull request that puts an environment ahead of the one before it, so a staging or production pull request waits until the environment before it is at least as new. It holds that order at each commit, not a history: an environment can take a release the one before it went straight past."
       ],
       "matchDepNames": ["bottlerocket-os/bottlerocket"],
       "matchFileNames": ["addons/operations/karpenter-resources/overlays/development/**"],
