@@ -611,7 +611,9 @@ jobs:
       # Prose that names a path, a task target or a quoted citation is a claim
       # about the tree, and nothing else keeps those claims true as the tree
       # moves. A citation by line number fails: nothing keeps a line number
-      # naming the content it named when it was written.
+      # naming the content it named when it was written. The README's drawing
+      # of the tree is held to the tracked files: every entry exists, and
+      # wherever it lists what a directory holds, it lists every subdirectory.
       - name: Named things in prose resolve
         run: ./scripts/check-named-things.py
       # The AI control plane's CRs reference each other, and nothing else reads
@@ -1397,8 +1399,9 @@ jobs:
       # syncing, so every Application that renders a kind whose CRD another
       # Application installs must be able to wait for it: this is the offline
       # half, which holds each recorded consumer to SkipDryRunOnMissingResource
-      # and the consumer retry, and every retry without end to refresh. The
-      # helm-render job holds the record to the renders.
+      # and the consumer retry, and every retry without end to refresh. It also
+      # holds the README's and the overview's wave tables to the ApplicationSets.
+      # The helm-render job holds the record to the renders.
       - name: Sync-wave gate (creation order and CRD consumers)
         run: ./scripts/check-sync-waves.py
 

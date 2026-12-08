@@ -397,8 +397,134 @@ class CheckDoc(unittest.TestCase):
         )
 
 
+class ReadmeTree(unittest.TestCase):
+    """The README's drawing of the tree, read as the claims it makes."""
+
+    DRAWING = [
+        "repo/",
+        "├── apps/                   # ApplicationSets",
+        "│   ├── addons-*.yaml       # one per group",
+        "│   ├── extra.yaml",
+        "│   └── opt-in/",
+        "│",
+        "├── addons/                 # Addon configurations",
+        "│   ├── net/{cilium,",
+        "│   │        dns}/            # wrapped",
+        "│   │                         #   and commented",
+        "│   └── sec/{falco}/",
+        "└── docs/",
+    ]
+    TRACKED = [
+        "apps/addons-a.yaml",
+        "apps/extra.yaml",
+        "apps/opt-in/x.yaml",
+        "addons/net/cilium/values.yaml",
+        "addons/net/dns/values.yaml",
+        "addons/sec/falco/values.yaml",
+        "docs/a.md",
+        "docs/runbooks/b.md",
+        ".github/workflows/ci.yml",
+        "README.md",
+    ]
+
+    def test_every_claim_the_drawing_makes(self):
+        tree = gate.read_tree(self.DRAWING)
+        self.assertEqual(tree.unread, [])
+        self.assertEqual(
+            tree.dirs,
+            {
+                "apps/",
+                "apps/opt-in/",
+                "addons/",
+                "addons/net/",
+                "addons/net/cilium/",
+                "addons/net/dns/",
+                "addons/sec/",
+                "addons/sec/falco/",
+                "docs/",
+            },
+        )
+        self.assertEqual(tree.files, {"apps/extra.yaml"})
+        self.assertEqual(tree.globs, {"apps/addons-*.yaml"})
+        self.assertEqual(
+            tree.listed,
+            {
+                "": {"apps", "addons", "docs"},
+                "apps/": {"opt-in"},
+                "addons/": {"net", "sec"},
+                "addons/net/": {"cilium", "dns"},
+                "addons/sec/": {"falco"},
+            },
+        )
+        self.assertEqual(tree.paths(), 11)
+        self.assertEqual(gate.tree_failures(tree, self.TRACKED), [])
+
+    def test_where_the_drawing_and_the_tree_differ(self):
+        tracked = [
+            path for path in self.TRACKED if not path.startswith(("apps/extra", "apps/addons-"))
+        ]
+        tracked += ["addons/net/ntp/values.yaml", "apps/rendertest/a_test.go", "apps/addons.json"]
+        tree = gate.read_tree([*self.DRAWING, "└── gone/"])
+        self.assertEqual(
+            gate.tree_failures(tree, tracked),
+            [
+                "README.md: its directory tree names `gone/`, which git tracks nothing under",
+                "README.md: its directory tree names `apps/extra.yaml`, which git does not track",
+                "README.md: its directory tree names `apps/addons-*.yaml`, which matches no "
+                "tracked file",
+                "README.md: its directory tree lists what `addons/net/` holds but leaves out "
+                "`addons/net/ntp/`",
+                "README.md: its directory tree lists what `apps/` holds but leaves out "
+                "`apps/rendertest/`",
+            ],
+        )
+
+    def test_a_glob_matches_files_in_its_own_directory(self):
+        tree = gate.read_tree(["repo/", "└── apps/", "    └── addons-*.yaml"])
+        failures = gate.tree_failures(tree, ["apps/nested/addons-a.yaml", "apps/x/y.yaml"])
+        self.assertIn("names `apps/addons-*.yaml`, which matches no tracked file", failures[0])
+
+    def test_lines_the_drawing_cannot_hold(self):
+        cases = {
+            "an empty drawing": [],
+            "a drawing that starts at no root": ["├── apps/"],
+            "a stray line": ["repo/", "stray text"],
+            "an entry under a file": ["repo/", "├── a.yaml", "│   └── b.yaml"],
+            "braces of another shape": ["repo/", "└── apps{a,b}"],
+            "a brace list that never closes": ["repo/", "└── apps/{a,", "             b,"],
+        }
+        for case, block in cases.items():
+            with self.subTest(case=case):
+                tree = gate.read_tree(block)
+                self.assertEqual(len(tree.unread), 1, tree)
+                failures = gate.tree_failures(tree, ["apps/a/x"])
+                self.assertIn("its directory tree has a line it cannot read", failures[0])
+
+    def test_the_block_under_the_heading(self):
+        text = (
+            "# Title\n\n```\n## Directory Structure\nnot this\n```\n\n"
+            "## Directory Structure\n\nProse.\n\n```\nrepo/\n└── docs/\n```\n\n"
+            "## Next\n\n```\nother/\n```\n"
+        )
+        self.assertEqual(gate.tree_block(text), ["repo/", "└── docs/"])
+        self.assertIsNone(gate.tree_block("## Directory Structure\n\nNo drawing.\n"))
+        self.assertIsNone(gate.tree_block("## Directory Structure\n\n```\nrepo/\n"))
+
+    def test_the_readme_draws_the_tree_it_ships_in(self):
+        block = gate.tree_block((REPO / "README.md").read_text(encoding="utf-8"))
+        tree = gate.read_tree(block or [])
+        self.assertGreaterEqual(tree.paths(), gate.MIN_TREE_PATHS)
+        relative = [p.relative_to(REPO).as_posix() for p in gate.tracked_files(REPO)]
+        self.assertEqual(gate.tree_failures(tree, relative), [])
+
+
 class Main(unittest.TestCase):
     """main() over a tree git tracks: the floors, and the exit status a run earns."""
+
+    TREE = (
+        "\n## Directory Structure\n\n```\nfixture/\n├── scripts/\n│   └── gate.py\n"
+        "└── Taskfile.yaml\n```\n"
+    )
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -409,10 +535,12 @@ class Main(unittest.TestCase):
         (self.root / "scripts").mkdir()
         (self.root / "scripts" / "gate.py").write_text("BANDS = {}\n")
         (self.root / "README.md").write_text(
-            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n'
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n' + self.TREE
         )
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.floors = mock.patch.multiple(gate, MIN_DOCS=1, MIN_REFS=2, MIN_QUOTES=1)
+        self.floors = mock.patch.multiple(
+            gate, MIN_DOCS=1, MIN_REFS=2, MIN_QUOTES=1, MIN_TREE_PATHS=3
+        )
         self.floors.start()
 
     def tearDown(self):
@@ -430,18 +558,45 @@ class Main(unittest.TestCase):
         code, out = self.run_gate()
         self.assertEqual(code, 0, out)
         self.assertIn(
-            "all 2 reference(s) across 1 document(s) resolve, 1 of them quoted citations", out
+            "all 2 reference(s) across 1 document(s) resolve, 1 of them quoted citations, and "
+            "README.md's directory tree names 3 tracked path(s)",
+            out,
         )
+
+    def test_a_readme_without_its_tree_cannot_be_checked(self):
+        (self.root / "README.md").write_text(
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n'
+        )
+        code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("README.md has no fenced block under '## Directory Structure'", out)
+
+    def test_a_tree_the_parser_stopped_reading_cannot_be_checked(self):
+        with mock.patch.object(gate, "MIN_TREE_PATHS", 4):
+            code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("read only 3 path(s) out of README.md's directory tree", out)
+
+    def test_a_tree_that_left_a_directory_out_fails_the_run(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "x.md").write_text("Nothing.\n")
+        code, out = self.run_gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn("README.md's directory tree differs from the tracked tree in 1 place(s)", out)
+        self.assertIn("lists what `./` holds but leaves out `docs/`", out)
+        self.assertNotIn("Prose names", out)
 
     def test_a_stale_citation_fails_the_run(self):
         (self.root / "scripts" / "gate.py").write_text("BANDS = {'x': (0, 1)}\n")
         code, out = self.run_gate()
         self.assertEqual(code, 1, out)
         self.assertIn('scripts/gate.py does not hold "BANDS = {}"', out)
+        self.assertNotIn("directory tree differs", out)
 
     def test_a_line_citation_fails_the_run(self):
         (self.root / "README.md").write_text(
             'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"` (scripts/gate.py:1).\n'
+            + self.TREE
         )
         code, out = self.run_gate()
         self.assertEqual(code, 1, out)
@@ -453,6 +608,7 @@ class Main(unittest.TestCase):
         (self.root / "scripts" / "_helpers.tpl").write_text('{{- define "x" -}}\n')
         (self.root / "README.md").write_text(
             'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"` (_helpers.tpl:1).\n'
+            + self.TREE
         )
         code, out = self.run_gate()
         self.assertEqual(code, 1, out)

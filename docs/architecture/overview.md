@@ -89,22 +89,25 @@ graph LR
 
 | Wave | Category | Components |
 |------|----------|------------|
-| -1 | Bootstrap | storage-classes, priority-classes, portal-reader |
-| 0 | Bootstrap | cert-manager, external-secrets, prometheus-operator-crds |
-| 1 | Networking | Cilium, ALB Controller, External DNS |
-| 1 | Bootstrap | Secret stores (the ClusterSecretStores) |
-| 2 | Bootstrap | metrics-server, reloader |
-| 5 | Karpenter | Karpenter (nodes ready before workloads) |
-| 10-12 | Security | Kyverno (10), Trivy Operator (11), Falco (12) |
-| 13 | CRDs | Argo Workflows CRDs (ahead of the operator chart that declares argoproj.io CRs) |
-| 20-23 | Policies | Kyverno PSS (20), Best Practices (21), Supply Chain (22), Networking (23) |
-| 21-44 | AI Platform | agent operator (21), Envoy Gateway and Envoy AI Gateway CRDs (40), Envoy Gateway (41), Envoy AI Gateway, its GatewayClass and its seed ExternalSecrets (42), agent-platform CRs (44) |
-| 29-34 | Observability | kube-state-metrics (29), Loki (30), Tempo (31), OTel agent + gateways (32), OpenCost (33), grafana-operator (34) |
-| 30 | CRDs | Gateway API |
-| 40-44 | Operations | Velero (40), VPA (41), Goldilocks + Goldilocks Resources (42), Karpenter Resources (42), Descheduler (43), KEDA (44) |
-| 50-52 | Argo Platform | Argo Rollouts (50), Argo Events (51), Argo Workflows (52), Argo Rollouts Resources (51), Argo Workflows Resources (52) |
-| 60 | Dashboards | Grafana dashboards, alert rules and datasources, on full-tier clusters; the hub's and the agent platform's alert rules only where those run |
-| 100 | Tenants | portal-tenants (the tenant boundary manifests the portal commits) |
+| -1 | Bootstrap | `storage-classes`, `priority-classes`, `portal-reader` |
+| 0 | Bootstrap | `cert-manager`, `external-secrets`, `prometheus-operator-crds` |
+| 1 | Networking | `cilium`, `aws-load-balancer-controller`, `external-dns` |
+| 1 | Bootstrap | The ClusterSecretStores: `secret-stores`, `secret-stores-managed` |
+| 2 | Bootstrap | `metrics-server`, `reloader` |
+| 5 | Karpenter | `karpenter` (nodes ready before workloads) |
+| 10-12 | Security | `kyverno` (10), `trivy-operator` (11), `falco` (12) |
+| 13 | CRDs | `argo-workflows-crds`, ahead of the operator chart that declares argoproj.io CRs |
+| 20-23 | Policies | `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) |
+| 21-44 | AI Platform | The agent operator `eks-agent-platform-operator` (21), `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42), the agent platform's CRs `agent-platform` (44) |
+| 29-34 | Observability | `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34) |
+| 30 | CRDs | The Gateway API's: `gateway-api-crds` |
+| 40-44 | Operations | `velero` (40), `vpa` (41), `goldilocks` (42), `goldilocks-resources` (42), `karpenter-resources` (42), `descheduler` (43), `keda` (44) |
+| 50-52 | Argo Platform | `argo-rollouts` (50), `argo-events` (51), `argo-rollouts-resources` (51), `argo-workflows` (52), `argo-workflows-resources` (52) |
+| 60 | Dashboards | `dashboards`: Grafana dashboards, alert rules and datasources, on full-tier clusters; `dashboards-hub` and `dashboards-agent-platform`: the hub's and the agent platform's alert rules, only where those run |
+| 100 | Tenants | `portal-tenants`, the tenant boundary manifests the portal commits |
+
+Each Application is named as Argo CD names it; `scripts/check-sync-waves.py` holds this
+table and the README's to the ApplicationSets, in both directions.
 
 ## Helm Values Pattern
 

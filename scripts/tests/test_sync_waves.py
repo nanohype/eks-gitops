@@ -696,6 +696,18 @@ class OfflineAssertions(unittest.TestCase):
             spec["generators"] = [{"list": {"elements": elements}}]
         return {"kind": "ApplicationSet", "metadata": meta, "spec": spec}
 
+    def test_every_application_is_named_as_argo_cd_names_it(self):
+        listed = self.doc(40, [{"appName": "velero", "syncWave": "40", "path": "addons/x/velero"}])
+        listed["spec"]["template"]["metadata"] = {"name": "{{ .appName }}"}
+        literal = self.doc(5, path="addons/operations/karpenter")
+        literal["spec"]["template"]["metadata"] = {"name": "karpenter"}
+        per_path = self.doc(100, path="tenants")
+        per_path["spec"]["template"]["metadata"] = {"name": "t-{{ .path.basename }}"}
+        root = self.catalog(("a.yaml", listed), ("b.yaml", literal), ("portal.yaml", per_path))
+        self.assertEqual(
+            sw.read_catalog(root).applications, [("velero", 40), ("karpenter", 5), ("portal", 100)]
+        )
+
     def test_read_catalog_classifies_every_shape(self):
         root = self.catalog(
             ("a.yaml", self.doc(40, [{"path": "addons/operations/velero", "syncWave": "40"}])),
@@ -736,19 +748,17 @@ class OfflineAssertions(unittest.TestCase):
         self.assertIn("category 'nowhere' has no documented wave band", problems[2])
         self.assertIn("documented exception", out)
 
-    def test_the_readme_table(self):
+    def test_a_wave_table_that_drifted_fails_the_run(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         readme = pathlib.Path(tmp.name) / "README.md"
-        apps = [("a.yaml", "x", "y", 5)]
-        with mock.patch.object(sw, "README", readme):
-            self.assertIn("does not exist", sw.documented_waves_exist(apps)[0])
-            readme.write_text("no table here\n")
-            self.assertIn("matched no rows", sw.documented_waves_exist(apps)[0])
-            readme.write_text("| -1 | root | r |\n| 5 | a | r |\n| 6-7 | gone | r |\n")
-            problems = sw.documented_waves_exist(apps)
-        self.assertEqual(len(problems), 1)
-        self.assertIn("README documents sync wave 6", problems[0])
+        text = sw.README.read_text(encoding="utf-8")
+        readme.write_text(text.replace("`metrics-server`, `reloader`", "`metrics-server`", 1))
+        with mock.patch.object(sw, "WAVE_TABLES", (readme,)):
+            code, out, err = quiet(sw.check_offline)
+        self.assertEqual(code, 1)
+        self.assertIn("CONFLICT  README.md", out)
+        self.assertIn("README.md leaves out `reloader`, which syncs at 2", err)
 
     def test_a_failing_catalog_fails_the_run(self):
         root = self.catalog(("c.yaml", self.doc(None, path="somewhere/else")))
@@ -756,6 +766,131 @@ class OfflineAssertions(unittest.TestCase):
             code, _, err = quiet(sw.check_offline)
         self.assertEqual(code, 1)
         self.assertIn("c.yaml: single-source Application carries no", err)
+
+
+class ApplicationName(unittest.TestCase):
+    def test_a_list_element_fills_in_the_fields_the_name_reads(self):
+        fields = {"appName": "cert-manager", "env": "dev"}
+        self.assertEqual(sw.application_name("a.yaml", "{{ .appName }}", fields), "cert-manager")
+        self.assertEqual(
+            sw.application_name("a.yaml", "{{- .appName -}}-{{.env}}", fields), "cert-manager-dev"
+        )
+
+    def test_a_literal_name_is_the_name(self):
+        self.assertEqual(sw.application_name("addons-loki.yaml", "loki", {}), "loki")
+
+    def test_a_name_read_from_anything_else_is_the_appsets(self):
+        for template_name in ("portal-tenants-{{ .path.basename }}", "{{ .appName }}", None, ""):
+            with self.subTest(template_name=template_name):
+                self.assertEqual(
+                    sw.application_name("portal-tenants.yaml", template_name, {}), "portal-tenants"
+                )
+
+
+class WaveTables(unittest.TestCase):
+    """The README's and the overview's tables against the catalog's Applications."""
+
+    APPS = [("a", 1), ("b", 2), ("c", 2), ("d", 3)]
+
+    def doc(self, table: str, heading: str = sw.WAVE_TABLE_HEADING) -> pathlib.Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = pathlib.Path(tmp.name) / "README.md"
+        path.write_text(f"# Title\n\n{heading}\n\nProse.\n\n{table}\nAfter.\n")
+        return path
+
+    TABLE = (
+        "| Wave | Components | Why |\n"
+        "|------|------------|-----|\n"
+        "| 1 | `a`, then landing-zone's root | first |\n"
+        "| 2-3 | `b` (2), `c` (2) and `d` (3); `docs/x.md` | then |\n"
+    )
+
+    def test_a_table_naming_every_application_at_its_wave(self):
+        self.assertEqual(sw.wave_table_problems(self.doc(self.TABLE), self.APPS), [])
+
+    def test_the_table_is_read_where_it_stands(self):
+        # The first table under the first such heading, outside fenced blocks.
+        heading = sw.WAVE_TABLE_HEADING
+        text = (
+            f"```\n{heading}\n| Wave | Components |\n| 9 | `x` |\n```\n\n"
+            "## Elsewhere\n\n| Wave | Components |\n| 8 | `y` |\n\n"
+            f"{heading}\n\n{self.TABLE}{heading}\n| Wave | Components |\n| 7 | `z` |\n"
+        )
+        header, rows = sw.wave_table(text) or ([], [])
+        self.assertEqual(header, ["wave", "components", "why"])
+        self.assertEqual([row[0] for row in rows], ["1", "2-3"])
+        self.assertIsNone(sw.wave_table(f"{heading}\n\nNo table.\n## Next\n"))
+        self.assertIsNone(sw.wave_table("No heading at all.\n"))
+
+    def test_the_table_ends_at_its_first_line_that_is_not_a_row(self):
+        text = f"{sw.WAVE_TABLE_HEADING}\n\n{self.TABLE}\nProse after it.\n\n| 6 | `late` |\n"
+        _, rows = sw.wave_table(text) or ([], [])
+        self.assertEqual([row[0] for row in rows], ["1", "2-3"])
+
+    def test_a_table_that_is_not_there(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        missing = pathlib.Path(tmp.name) / "README.md"
+        self.assertIn("does not exist", sw.wave_table_problems(missing, self.APPS)[0])
+        for doc in (
+            self.doc(self.TABLE, heading="## Other"),
+            self.doc("| Wave | Why |\n| 1 | x |\n"),
+        ):
+            with self.subTest(doc=doc.read_text()):
+                problems = sw.wave_table_problems(doc, self.APPS)
+                self.assertEqual(len(problems), 1)
+                self.assertIn("no table with Wave and Components columns", problems[0])
+
+    def test_rows_that_cannot_be_read(self):
+        table = self.TABLE + "| 4 | `e` |\n| four | `f` | x |\n| 5 | prose only | x |\n"
+        problems = sw.wave_table_problems(self.doc(table), self.APPS)
+        self.assertEqual(
+            problems,
+            [
+                "README.md: '4 | `e`' is not a row of 3 columns",
+                "README.md: 'four' is neither a wave nor a band of waves",
+                "README.md: the row for 5 names no Application",
+            ],
+        )
+
+    def test_a_name_in_a_band_states_its_own_wave(self):
+        table = self.TABLE.replace("`b` (2)", "`b`").replace("`d` (3)", "`d` (4)")
+        problems = sw.wave_table_problems(self.doc(table), self.APPS)
+        self.assertEqual(
+            problems,
+            [
+                "README.md: `b` sits in the row for 2-3 without the wave it syncs at",
+                "README.md: `d` (4) sits in the row for 2-3",
+                "README.md leaves out `b`, which syncs at 2",
+                "README.md leaves out `d`, which syncs at 3",
+            ],
+        )
+
+    def test_the_table_and_the_catalog_both_ways(self):
+        apps = [*self.APPS, ("d", 4), ("e", 5)]
+        table = self.TABLE.replace("`c` (2)", "`c` (3)") + "| 9 | `gone` | x |\n"
+        problems = sw.wave_table_problems(self.doc(table), apps)
+        self.assertEqual(
+            problems,
+            [
+                "README.md puts `c` at 3, where the catalog syncs it at 2",
+                "README.md puts `d` at 3, where the catalog syncs it at 3 and 4",
+                "README.md leaves out `e`, which syncs at 5",
+                "README.md names `gone`, which no ApplicationSet generates",
+            ],
+        )
+
+    def test_a_table_inside_the_repository_is_named_by_its_path(self):
+        self.assertEqual(sw._shown(sw.OVERVIEW), "docs/architecture/overview.md")
+        self.assertEqual(sw._shown(pathlib.Path("/elsewhere/README.md")), "README.md")
+
+    def test_both_tables_hold_the_catalog(self):
+        cat = sw.read_catalog(sw.APPSET_DIR)
+        self.assertGreater(len(cat.applications), 50)
+        for doc in sw.WAVE_TABLES:
+            with self.subTest(doc=doc.name):
+                self.assertEqual(sw.wave_table_problems(doc, cat.applications), [])
 
 
 class ManifestKinds(unittest.TestCase):
