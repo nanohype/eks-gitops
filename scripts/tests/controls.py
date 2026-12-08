@@ -167,6 +167,10 @@ NEEDS_NETWORK_PY = {
     # Renders every Helm unit twice through render-addons.py, which reads each
     # chart from its registry.
     "check-render-determinism.py": "ra.template",
+    # Renders every source through the render-determinism gate's renderings(),
+    # each Helm unit through render-addons.py, which reads its chart from its
+    # registry.
+    "check-disruption-budgets.py": "r.render",
     # trivy pulls every image it scans.
     "check-image-vulnerabilities.py": "subprocess.run",
 }

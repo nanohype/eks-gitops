@@ -1,0 +1,70 @@
+# Runbook — Falco critical detection
+
+**Severity**: page. **Alert**: `FalcoCriticalDetection` (`dashboards/base/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
+
+## What fired
+
+A Falco rule at priority Critical or above matched on one node. The alert carries three labels:
+
+| Label | Meaning |
+| --- | --- |
+| `rule_name` | The Falco rule that matched, verbatim |
+| `priority` | Falco's number for the level: `0` Emergency, `1` Alert, `2` Critical |
+| `node` | The node the match happened on |
+
+The value is how many times the rule matched on that node in the last ten minutes. When the rule had never matched on that node before, it is the count since Falco started there.
+
+The rule sets loaded are the stable, incubating and sandbox tiers at priority `info` and above (`addons/security/falco/values.yaml`; `scripts/check-falco-rule-floor.py` holds the floor). Most Critical-level rules in them describe a container escape, a binary dropped and run inside a container, or execution from memory. Treat a page as an intrusion until the event says otherwise.
+
+## First five minutes
+
+1. **Read the event.** Falco writes every match as one JSON line on its stderr, which reaches Loki with the rest of the pod logs. In Grafana Explore, on the Loki datasource:
+
+   ```logql
+   {k8s_namespace_name="falco"} |= "<rule_name>"
+   ```
+
+   `output` is the sentence the rule formats. `output_fields` carries what that sentence names: typically the process and its command line, the user, the container and its image, and the Kubernetes namespace and pod.
+
+2. **Name the workload.** The namespace and pod in `output_fields` are the workload that did it, not the Falco pod that saw it.
+
+3. **Decide whether it is explained.** An operator's own debug session, a break-glass action or a known job can match a Critical rule. If someone can account for it now, go to [A known cause](#a-known-cause). Otherwise continue.
+
+## An unexplained detection
+
+- **Keep the evidence.** Do not delete the pod first: its filesystem, its process tree and its logs are the evidence, and a deleted pod takes them with it. Record the event JSON, `kubectl get pod -o yaml` and `kubectl logs` (with `--previous` if it restarted) before anything changes.
+- **Stop the spread.** Cordon the node so nothing new schedules onto it: `kubectl cordon <node>`.
+- **Escalate** to whoever owns security response for the cluster, with the event, the workload and the timeline.
+- **Look for siblings.** The same rule on another node is a second page with a different `node` label. Query Loki without the rule filter for everything Falco wrote about the same pod or image in the last hour.
+
+## A known cause
+
+Fix the rule, not the alert. Pausing `FalcoCriticalDetection` silences every Critical rule on every node.
+
+- A workload that legitimately does what the rule describes gets an exception on that rule, scoped to that workload, in a local rules file. The chart's `customRules` value mounts files into `/etc/falco/rules.d`, which `falco.rules_files` already loads last, so a local definition wins.
+- Keep the exception as narrow as the cause: the namespace, image and process, not the whole rule.
+- Lowering a rule's priority below Critical to stop the page is the same as disabling it for paging. Do that only with the security owner's agreement, and say so in the change.
+
+## A page with no event behind it
+
+The rule fires on a counter rising and on a counter series that did not exist ten minutes earlier, because Falco writes a rule's counter only once that rule has matched. A series the node agent fails to scrape for more than five minutes reads as new when scraping resumes, and pages once.
+
+If Loki shows no matching line in the window, check the node agent and Falco on that node:
+
+```bash
+kubectl get pods -n otel-agent -o wide --field-selector spec.nodeName=<node>
+kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>
+```
+
+A restart or a gap in either explains the page. The alert resolves by itself ten minutes later.
+
+## What this alert does not cover
+
+- **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
+- **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules.
+- **A Falco that is not running or not keeping up.** The alert reads matches. A node whose Falco pod is down, or whose kernel ring buffer drops events, produces no matches and no page.
+
+## Related
+
+- [threat-model.md §9](../threat-model.md) — runtime detection's place in the model
+- [troubleshooting.md](./troubleshooting.md) — general addon failures

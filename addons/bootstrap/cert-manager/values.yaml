@@ -2,6 +2,16 @@
 
 installCRDs: true
 
+# platform-critical (value 1000000, addons/bootstrap/priority-classes) for every
+# component, through the chart's global value. Each is something else waits on:
+# the controller issues and renews every certificate the catalog requests, the
+# webhook admits every cert-manager resource, and cainjector writes the CA bundle
+# that the AWS Load Balancer Controller's webhooks and cert-manager's own are
+# trusted by. At the default, tenant-standard (value 0), a tenant-critical pod
+# (value 10000) could preempt any of them.
+global:
+  priorityClassName: platform-critical
+
 replicaCount: 2
 
 resources:
@@ -16,9 +26,13 @@ tolerations:
   - key: CriticalAddonsOnly
     operator: Exists
 
+# maxUnavailable: 1 rather than minAvailable: 1: the same budget at two replicas,
+# and at the one replica the hub runs it lets the pod move, where minAvailable: 1
+# would allow no eviction and stall every drain of its node
+# (scripts/check-disruption-budgets.py).
 podDisruptionBudget:
   enabled: true
-  minAvailable: 1
+  maxUnavailable: 1
 
 webhook:
   replicaCount: 2

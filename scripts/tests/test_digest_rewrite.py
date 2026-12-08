@@ -832,6 +832,41 @@ class EachWaitRunsToItsOwnTimeout(AGateRun):
         )
 
 
+class InstallingThePriorityClasses(AGateRun):
+    """Kyverno's values name a PriorityClass, and the API server refuses a pod naming one it lacks."""
+
+    OVERLAY = "addons/bootstrap/priority-classes/overlays/production"
+
+    def install(self) -> tuple[int, str]:
+        return self.run_gate(f'PRIORITY_CLASSES="$ROOT/{self.OVERLAY}"\ninstall_priority_classes')
+
+    def test_the_catalogs_overlay_is_applied_under_the_request_bound(self):
+        rc, said = self.install()
+        self.assertEqual(rc, 0, said)
+        [applied] = self.calls_to("apply")
+        self.assertEqual(applied[applied.index("-k") + 1], str(ROOT / self.OVERLAY))
+        self.assertIn(f"--request-timeout={REQUEST_TIMEOUT}s", applied)
+
+    def test_priority_classes_the_api_server_refused_cannot_run(self):
+        self.answer(
+            "apply", rc=1, err="Error from server (Forbidden): priorityclasses is forbidden"
+        )
+        rc, said = self.install()
+        self.assertEqual(rc, 2, said)
+        self.assertIn(
+            f"Cannot run: the API server refused the PriorityClasses {self.OVERLAY} renders — "
+            "Error from server (Forbidden): priorityclasses is forbidden",
+            said,
+        )
+
+    def test_they_are_installed_before_kyverno(self):
+        """helm install --wait would wait out its bound on pods the API server refuses."""
+        text = SCRIPT.read_text()
+        self.assertLess(
+            text.index("\ninstall_priority_classes\n"), text.index("\ninstall_kyverno\n")
+        )
+
+
 class KindAndHelmRunUnderTheirBounds(AGateRun):
     """kind's --wait and helm's --timeout leave the image pull and chart fetch unbounded."""
 
