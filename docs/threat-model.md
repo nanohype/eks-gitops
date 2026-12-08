@@ -147,8 +147,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   both fields on every rendered overlay.
 
   That pinning is EXECUTED under real admission: `scripts/check-digest-rewrite.sh`
-  (CI job `digest-rewrite`) brings up kind, installs the pinned Kyverno chart with
-  this catalog's values, applies each rendered supply-chain overlay, and requires a
+  (CI job `digest-rewrite`) brings up kind, applies the catalog's PriorityClasses
+  and installs the pinned Kyverno chart with this catalog's values, applies each
+  rendered supply-chain overlay, and requires a
   tag-only signed pod to come back pinned to `@sha256` in its init, main and
   ephemeral containers, a Deployment of the same tag to be stored with its
   template as written while the pod its ReplicaSet creates comes back pinned,

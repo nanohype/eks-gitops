@@ -93,6 +93,22 @@ spec:
                   chartVersion: {CHART_VERSION}
                   path: addons/security/kyverno
 """
+CHECKOUT_PRIORITY_APPSET = """apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: addons-bootstrap-kustomize
+spec:
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - appName: storage-classes
+                  path: addons/bootstrap/storage-classes
+                - appName: priority-classes
+                  path: addons/bootstrap/priority-classes
+"""
+PRIORITY_OVERLAY = "addons/bootstrap/priority-classes/overlays/production"
 NODE_IMAGE = f"kindest/node:v0.0.0@sha256:{'b' * 64}"
 CHECKOUT_CI = f"env:\n  KIND_NODE_IMAGE: {NODE_IMAGE}\n"
 CHECKOUT = {
@@ -102,6 +118,8 @@ CHECKOUT = {
     "policies/kyverno/supply-chain/overlays/production/kustomization.yaml": "resources: []\n",
     "policies/kyverno/supply-chain/overlays/staging/kustomization.yaml": "resources: []\n",
     "applicationsets/addons-security.yaml": CHECKOUT_APPSET,
+    "applicationsets/addons-bootstrap-kustomize.yaml": CHECKOUT_PRIORITY_APPSET,
+    f"{PRIORITY_OVERLAY}/kustomization.yaml": "resources: []\n",
     ".github/workflows/ci.yml": CHECKOUT_CI,
     "addons/security/kyverno/values.yaml": "{}\n",
     "addons/security/kyverno/values-production.yaml": "{}\n",
@@ -225,6 +243,8 @@ class AWholeRunsOutcome(AWholeRun):
         )
         self.assertNotIn("FAIL", said)
         self.assertEqual(len(self.calls_to("create-pod")), 2, self.calls())
+        [applied] = self.calls_to("apply")
+        self.assertEqual(applied[applied.index("-k") + 1], str(self.checkout / PRIORITY_OVERLAY))
         self.assert_cluster_created_and_deleted()
 
     def test_a_finding_fails_the_run(self):
@@ -261,6 +281,19 @@ class AWholeRunInTheCluster(AWholeRun):
             "the namespace workloads could not be created — "
             "Error from server (Forbidden): namespaces is forbidden",
         )
+
+    def test_priority_classes_the_api_server_refused_cannot_run(self):
+        self.answer(
+            "apply", rc=1, err="Error from server (Forbidden): priorityclasses is forbidden"
+        )
+        rc, said = self.run_whole()
+        self.assert_undecided(
+            rc,
+            said,
+            f"the API server refused the PriorityClasses {PRIORITY_OVERLAY} renders — "
+            "Error from server (Forbidden): priorityclasses is forbidden",
+        )
+        self.assertNotIn("helm", [command[0] for _, command in self.bounded()], self.bounded())
 
     def test_an_overlay_that_does_not_render_cannot_run(self):
         self.answer("kustomize-production", err="Error: accumulating resources", rc=1)
@@ -412,6 +445,24 @@ class AWholeRunReadsTheTreeFirst(AWholeRun):
                     f"{self.checkout / rel} does not exist, so Kyverno would install"
                 )
                 self.write(rel, "{}\n")
+
+    def test_a_missing_priority_appset_refuses(self):
+        rel = "applicationsets/addons-bootstrap-kustomize.yaml"
+        (self.checkout / rel).unlink()
+        self.assert_refused(
+            f"{self.checkout / rel} does not exist, so the PriorityClasses Kyverno's values name"
+        )
+
+    def test_an_appset_with_no_priority_classes_element_refuses(self):
+        rel = "applicationsets/addons-bootstrap-kustomize.yaml"
+        self.rewrite(rel, "appName: priority-classes", "appName: other")
+        self.assert_refused(f"{self.checkout / rel} names no priority-classes element.")
+
+    def test_a_priority_overlay_with_no_kustomization_refuses(self):
+        (self.checkout / PRIORITY_OVERLAY / "kustomization.yaml").unlink()
+        self.assert_refused(
+            f"{self.checkout / PRIORITY_OVERLAY} holds no kustomization, so the PriorityClasses"
+        )
 
     def test_a_node_image_not_pinned_by_digest_refuses(self):
         self.write(".github/workflows/ci.yml", "env:\n  KIND_NODE_IMAGE: kindest/node:v0.0.0\n")

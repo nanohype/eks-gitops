@@ -19,7 +19,8 @@
 #
 # WHAT THIS RUNS
 #
-# A kind cluster on the node image ci.yml pins (KIND_NODE_IMAGE), Kyverno from
+# A kind cluster on the node image ci.yml pins (KIND_NODE_IMAGE), the
+# PriorityClasses the catalog's priority-classes element installs, Kyverno from
 # the chart and values the kyverno appset element names, and then, for each
 # rendered supply-chain overlay in turn:
 #
@@ -69,6 +70,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUITE="$ROOT/policies/kyverno/tests/supply-chain-digest"
 GROUP="$ROOT/policies/kyverno/supply-chain"
 APPSET="$ROOT/applicationsets/addons-security.yaml"
+PRIORITY_APPSET="$ROOT/applicationsets/addons-bootstrap-kustomize.yaml"
 CI="$ROOT/.github/workflows/ci.yml"
 POLICY=verify-images
 VERDICTS="$ROOT/scripts/verdicts.py"
@@ -360,6 +362,16 @@ create_cluster() {
     || { tail -20 "$WORK/kind.log"; cannot_run "kind could not create the cluster."; }
 }
 
+# The PriorityClasses the catalog installs, at the overlay the Kyverno values
+# below are read for. A cluster of the catalog has them before Kyverno, and
+# Kyverno's values name one: the API server refuses a pod that names a class it
+# does not have, so without them no Kyverno pod is created and the release never
+# becomes ready.
+install_priority_classes() {
+  kube apply -k "$PRIORITY_CLASSES" >/dev/null 2>"$WORK/err" \
+    || cannot_run "the API server refused the PriorityClasses ${PRIORITY_CLASSES#"$ROOT"/} renders — $(head -1 "$WORK/err")"
+}
+
 # Kyverno, from the chart and values the catalog installs. helm's --timeout
 # bounds its wait for the release and not the chart fetch before it, so GNU
 # timeout bounds the command as a whole.
@@ -470,6 +482,31 @@ for v in "${VALUES[@]}"; do
   [ -f "$v" ] || cannot_run "$v does not exist, so Kyverno would install with values the catalog does not ship."
 done
 
+# The catalog's PriorityClasses, read from the appset element that installs
+# them, at the overlay of the environment whose values Kyverno is installed with.
+[ -f "$PRIORITY_APPSET" ] \
+  || cannot_run "$PRIORITY_APPSET does not exist, so the PriorityClasses Kyverno's values name cannot be found."
+PRIORITY_PATH="$(python3 - "$PRIORITY_APPSET" <<'PY'
+import sys, yaml
+for doc in yaml.safe_load_all(open(sys.argv[1])):
+    def walk(n):
+        if isinstance(n, dict):
+            if n.get("appName") == "priority-classes" and n.get("path"):
+                print(n["path"])
+                sys.exit(0)
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    walk(doc)
+PY
+)"
+[ -n "$PRIORITY_PATH" ] || cannot_run "$PRIORITY_APPSET names no priority-classes element."
+PRIORITY_CLASSES="$ROOT/$PRIORITY_PATH/overlays/production"
+[ -f "$PRIORITY_CLASSES/kustomization.yaml" ] \
+  || cannot_run "$PRIORITY_CLASSES holds no kustomization, so the PriorityClasses Kyverno's values name would not exist."
+
 NODE_IMAGE="${KIND_NODE_IMAGE:-$(sed -n 's/^  KIND_NODE_IMAGE: *\([^ ]*\) *$/\1/p' "$CI" | head -1)}"
 case "$NODE_IMAGE" in
   *@sha256:*) ;;
@@ -491,6 +528,7 @@ trap cleanup EXIT INT TERM
 
 echo "── kind $NODE_IMAGE, kyverno chart $CHART_VERSION"
 create_cluster
+install_priority_classes
 install_kyverno
 
 # The namespaces the fixtures name.
