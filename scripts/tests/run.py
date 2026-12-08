@@ -49,6 +49,7 @@ EXPECTED = (
     "test_kyverno_corpus",
     "test_named_things",
     "test_falco_rule_floor",
+    "test_falco_floor_alarm",
     "test_alert_severity_routes",
     "test_gatelib",
     # The registry client every chart and OCI artifact is read through: which
@@ -315,6 +316,9 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     "scripts/render-addons.py": (98, 95),
     "scripts/check-log-volume-budget.py": (100, 97),
     "scripts/check-falco-rule-floor.py": (97, 91),
+    # Every decision on the counter's route is held by a test, and main() runs
+    # whole against stand-ins: held at 100, so a verdict added without one fails.
+    "scripts/check-falco-floor-alarm.py": (100, 100),
     "scripts/check-alert-severity-routes.py": (96, 90),
     "scripts/check-image-vulnerabilities.py": (99, 98),
     "scripts/check-image-pins.py": (93, 88),

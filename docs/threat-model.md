@@ -402,7 +402,13 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `FalcoCriticalDetection`, from Falco's per-rule match counters
   (`falcosecurity_falco_rules_matches_total`, scraped by the node agent's `falco`
   job). The event itself is the JSON line Falco writes to Loki;
-  `docs/runbooks/falco-detection.md` is the response.
+  `docs/runbooks/falco-detection.md` is the response. A floor-tier cluster has
+  no Grafana rules: its floor gateway writes the same counter to CloudWatch,
+  where landing-zone's floor-tier alarm reads it, and
+  `contracts/falco-floor-alarm.json` records the namespace, name and dimensions
+  that alarm reads. `scripts/check-falco-floor-alarm.py` holds the floor gateway
+  to them, and to keeping a series' first value, which for this counter is the
+  rule's first match on that node.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.
@@ -417,8 +423,11 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   running.
 - **Residual** — detection without prevention: Falco reports the action after it
   happens and blocks nothing. Matches below Critical are logged and page nobody.
-  A floor-tier cluster carries no Grafana rules, so its detections page nobody
-  either. A Falco pod that is down, or a kernel ring buffer that drops events,
+  A floor-tier cluster pages only through landing-zone's alarm, which this
+  catalog feeds and does not define. There, a gateway replica that restarts, or
+  a node agent that reconnects to the other replica, writes each Falco series
+  once at its count since Falco started, so a detection that already paged can
+  page again. A Falco pod that is down, or a kernel ring buffer that drops events,
   produces no matches and so no page. trivy-operator's findings stay in the
   cluster as report resources (VulnerabilityReport, ConfigAuditReport and their
   siblings): nothing scrapes its metrics endpoint, so its dashboard shows nothing

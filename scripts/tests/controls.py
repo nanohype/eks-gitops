@@ -164,6 +164,9 @@ NEEDS_NETWORK_PY = {
     "check-image-pins.py": "registry.chart_archive",
     "check-log-volume-budget.py": "gatelib.chart_archive_or_exit",
     "check-falco-rule-floor.py": "gatelib.chart_archive_or_exit",
+    # Renders the node agent and the floor gateway through render-addons.py, and
+    # reads Falco's rule sets from ghcr.io through the rule-floor gate's code.
+    "check-falco-floor-alarm.py": "gatelib.chart_archive_or_exit",
     # Renders every Helm unit twice through render-addons.py, which reads each
     # chart from its registry.
     "check-render-determinism.py": "ra.template",
