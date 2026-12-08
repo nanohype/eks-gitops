@@ -322,13 +322,17 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and when evals regress
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
   They open a **ticket** when spend crosses an alert threshold
-  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`)
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`),
+  when a budget has gone two hours without being evaluated, so its kill-switch
+  cannot fire
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetEvaluationStale"`)
   and when evals go stale or never run
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
   `dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
   Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`,
-  but AgentKillSwitchUnrouted, which links eks-agent-platform's steps for a
-  suspension that never landed.
+  but AgentKillSwitchUnrouted and AgentBudgetEvaluationStale, which link
+  eks-agent-platform's runbooks for a suspension that never landed and for a
+  stale budget.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The
   operator runs each Platform's evals under its own `eval-<platform>`
