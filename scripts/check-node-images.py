@@ -81,9 +81,6 @@ rd = _load("check_render_determinism", "check-render-determinism.py")
 KIND = "EC2NodeClass"
 # The order a release moves through the environments.
 PROMOTION = ("development", "staging", "production")
-# How check-render-determinism.kustomize_source names the environment of a
-# source with no per-environment overlay: every cluster receives it.
-EVERY_ENVIRONMENT = "-"
 # A Bottlerocket release as Karpenter's alias names it.
 RELEASE = re.compile(r"bottlerocket@v(\d+)\.(\d+)\.(\d+)")
 
@@ -117,10 +114,10 @@ def collect(renderings: Iterable[Any]) -> tuple[list[NodeClass], list[str]]:
         for doc in yaml.load_all(manifest, Loader=rd.ra._ManifestLoader):
             if isinstance(doc, dict) and doc.get("kind") == KIND:
                 placed.append((r.env, r, doc))
-    envs.discard(EVERY_ENVIRONMENT)
+    envs.discard(rd.EVERY_ENVIRONMENT)
     classes: list[NodeClass] = []
     for env, r, doc in placed:
-        for target in sorted(envs) if env == EVERY_ENVIRONMENT else [env]:
+        for target in sorted(envs) if env == rd.EVERY_ENVIRONMENT else [env]:
             spec = doc.get("spec") or {}
             name = str((doc.get("metadata") or {}).get("name", "?"))
             classes.append(NodeClass(target, name, r.source, spec.get("amiSelectorTerms")))

@@ -99,7 +99,7 @@ class Collecting(unittest.TestCase):
             [
                 rendering("a", "development", "kind: ConfigMap\n"),
                 rendering("b", "production", "kind: ConfigMap\n"),
-                rendering("c", ni.EVERY_ENVIRONMENT, nodeclass("shared")),
+                rendering("c", ni.rd.EVERY_ENVIRONMENT, nodeclass("shared")),
             ]
         )
         self.assertEqual(
