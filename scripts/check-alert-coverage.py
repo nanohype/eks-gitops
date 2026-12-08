@@ -19,9 +19,11 @@ and it was the only state the fleet had ever been in, because the in-cluster eva
 path could not run at all. A suite that had never executed looked exactly like a
 healthy one to every alert on the board.
 
-Nothing could catch that. kubeconform SKIPs the grafana.integreatly.org CRDs and
-no gate executes the PromQL, so an alert that can never fire is indistinguishable
-from one that simply has not fired.
+Nothing could catch that. kubeconform SKIPs the grafana.integreatly.org CRDs,
+and nothing then ran the PromQL, so an alert that can never fire was
+indistinguishable from one that simply has not fired. Running each rule, as
+check-alert-rule-tests.py now does, does not catch it either: each of the two
+rules fires where its tests say, and no test loads the state between them.
 
 WHAT IT CHECKS
 
