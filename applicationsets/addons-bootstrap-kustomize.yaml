@@ -1,10 +1,20 @@
+# The cluster-scoped objects every later wave can rely on: the StorageClasses,
+# the PriorityClasses and the portal's read-only ClusterRole.
+#
+# Wave -1, ahead of bootstrap. cert-manager and external-secrets, at wave 0,
+# name platform-critical, and the API server refuses a pod that names a class it
+# does not have ("no PriorityClass with name ... was found"). Created after
+# them, the classes left both refused until this Application synced.
+# `scripts/check-sync-waves.py --rendered` holds every class a rendered pod names
+# to an ApplicationSet created before the pod's own. None of the three depends
+# on anything at waves 0 to 2.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
   name: addons-bootstrap-kustomize
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
@@ -20,15 +30,15 @@ spec:
                 - appName: storage-classes
                   namespace: kube-system
                   path: addons/bootstrap/storage-classes
-                  syncWave: "2"
+                  syncWave: "-1"
                 - appName: priority-classes
                   namespace: kube-system
                   path: addons/bootstrap/priority-classes
-                  syncWave: "2"
+                  syncWave: "-1"
                 - appName: portal-reader
                   namespace: kube-system
                   path: addons/bootstrap/portal-reader
-                  syncWave: "2"
+                  syncWave: "-1"
   template:
     metadata:
       name: '{{ .appName }}'

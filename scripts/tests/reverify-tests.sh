@@ -6445,6 +6445,147 @@ rejects "sync waves: render the fleet before the built-in kinds" test_sync_waves
   test_a_program_that_cannot_answer_renders_nothing
 res $F
 
+# The sync-wave gate's PriorityClasses: which mapping is a pod spec, which
+# objects create a class and which name one, and the wave each class is held to.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if isinstance(node.get("containers"), list):\n', '        if "containers" in node:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a schema's containers property as a pod spec" test_sync_waves \
+  test_a_pod_spec_is_any_mapping_with_a_list_of_containers
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "    elif isinstance(node, list):\n        for value in node:\n            yield from pod_specs(value)\n",
+    "",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: skip the pod specs a list holds" test_sync_waves \
+  test_a_pod_spec_is_any_mapping_with_a_list_of_containers \
+  test_the_classes_created_and_the_classes_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if doc["kind"] == "PriorityClass" and api_group(doc) == "scheduling.k8s.io":\n',
+    '        if doc["kind"] == "PriorityClass":\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: take a PriorityClass of any group for the scheduler's" test_sync_waves \
+  test_the_classes_created_and_the_classes_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if isinstance(name, str) and name:\n", "            if isinstance(name, str):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: count an empty priorityClassName as a class" test_sync_waves \
+  test_the_classes_created_and_the_classes_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            for name in named - SYSTEM_PRIORITY_CLASSES:\n", "            for name in named:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: want an Application to create a class the API server does" test_sync_waves \
+  test_each_class_with_who_creates_it_and_who_names_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if name not in creators:\n", "                if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a class nothing creates" test_sync_waves \
+  test_each_class_with_who_creates_it_and_who_names_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        pw, cw = appset_waves[provider], appset_waves[consumer]\n        if pw >= cw:\n",
+    "        pw, cw = appset_waves[provider], appset_waves[consumer]\n        if pw > cw:\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: create a pod's class together with the pod" test_sync_waves \
+  test_a_class_created_with_or_after_a_pod_naming_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        provider = min(creating, key=lambda a: (appset_waves[a], a))\n",
+    "        provider = max(creating, key=lambda a: (appset_waves[a], a))\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: wait for the latest of a class's creators" test_sync_waves \
+  test_the_earliest_of_several_creators_is_the_one_a_pod_waits_for \
+  test_a_class_created_with_or_after_a_pod_naming_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if unread:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a wave an ApplicationSet does not carry" test_sync_waves \
+  test_a_wave_that_cannot_be_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    problems += class_problems\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: print a class created too late and pass it" test_sync_waves \
+  test_a_class_created_too_late_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not uses:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a derivation that found no class" test_sync_waves \
+  test_a_derivation_that_named_no_class
+res $F
+
 # The render-determinism gate: what it renders, that it renders everything twice,
 # how it keys an object, and that it holds each difference to the record's paths
 # in both directions.

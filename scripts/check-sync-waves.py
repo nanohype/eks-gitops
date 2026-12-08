@@ -68,9 +68,21 @@ THE RECORD AGAINST THE RENDERS
     API server's own registration, at the version its go.mod pins. A custom
     resource nothing installs would otherwise sync into "no matches for kind" on
     every cluster, and no schema check catches it: kubeconform reads the CRDs
-    catalog, not the cluster. This half needs the chart cache, helm, kustomize
-    and Go, so CI runs it in the helm-render job; the rest of this gate is
-    offline.
+    catalog, not the cluster.
+
+    Every PriorityClass a rendered pod names must be one the API server creates
+    itself, or be created by an ApplicationSet at a lower wave than the pod's
+    own. The API server refuses to create a pod that names a class it does not
+    have ("no PriorityClass with name ... was found"), and the pod's controller
+    can only retry, so on a new cluster the class has to come first. A pod spec
+    is any mapping with a list of containers, which is what the API requires of
+    one, so a custom resource that embeds one is read as well. A class that a
+    controller reads from its own configuration when it starts a pod, as Trivy's
+    scan Jobs and Velero's maintenance Jobs do, is in no render, so this check
+    does not read it.
+
+    This half needs the chart cache, helm, kustomize and Go, so CI runs it in the
+    helm-render job; the rest of this gate is offline.
 """
 
 from __future__ import annotations
@@ -83,7 +95,7 @@ import pathlib
 import re
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any, NoReturn
@@ -111,7 +123,9 @@ PRIMARY_ORDER = [
 
 # Per-category wave bands (inclusive), from CLAUDE.md "Sync Waves".
 BANDS = {
-    "bootstrap": (0, 2),
+    # From -1: addons-bootstrap-kustomize creates the PriorityClasses that
+    # bootstrap's own controllers name, so it is created ahead of them.
+    "bootstrap": (-1, 2),
     "networking": (1, 1),
     "security": (10, 12),
     "policies": (20, 23),
@@ -684,8 +698,8 @@ def documented_waves_exist(apps) -> list[str]:
             "matches its formatting, so this check is asserting nothing"
         ]
     in_use = {wave for _, _, _, wave in apps}
-    # -1 is the app-of-apps root, which lives in landing-zone rather than in an
-    # ApplicationSet here, so it is documented without appearing in `apps`.
+    # -1 also documents the app-of-apps root, which lives in landing-zone rather
+    # than in an ApplicationSet here, so its row stands with nothing here at -1.
     problems = []
     for wave in sorted(set(rows)):
         if wave == -1:
@@ -837,6 +851,15 @@ GO_CALL_TIMEOUT = 120
 Edge = tuple[str, str, str]  # (group, provider ApplicationSet, consumer ApplicationSet)
 App = tuple[str, str]  # (ApplicationSet, the Application's source path)
 Kind = tuple[str, str]  # (group, kind); the core group is ""
+# (PriorityClass, ApplicationSet creating it, ApplicationSet whose pod names it)
+ClassUse = tuple[str, str, str]
+
+# The two PriorityClasses the API server creates itself when it starts, and the
+# only names it lets carry the reserved `system-` prefix: systemPriorityClasses in
+# Kubernetes' pkg/apis/scheduling/v1/helpers.go, created by the
+# scheduling/bootstrap-system-priority-classes post-start hook, at the v1.37.3
+# whose client libraries scripts/builtinkinds pins.
+SYSTEM_PRIORITY_CLASSES = frozenset({"system-node-critical", "system-cluster-critical"})
 
 
 def _load(name: str, file: str) -> ModuleType:
@@ -858,20 +881,63 @@ _ManifestLoader.add_constructor(
 )
 
 
-def manifest_kinds(text: str) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+def manifest_objects(text: str) -> list[dict[str, Any]]:
+    """Every object a manifest stream holds: each document that is a mapping with a kind."""
+    return [
+        doc
+        for doc in yaml.load_all(text, Loader=_ManifestLoader)
+        if isinstance(doc, dict) and doc.get("kind")
+    ]
+
+
+def api_group(doc: Mapping[str, Any]) -> str:
+    """The API group an object's apiVersion names; the core group is ""."""
+    api_version = str(doc.get("apiVersion", ""))
+    return api_version.partition("/")[0] if "/" in api_version else ""
+
+
+def manifest_kinds(
+    objects: Iterable[Mapping[str, Any]],
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     """(the (group, kind) of every object, the (group, kind) every CRD defines)."""
     kinds: set[tuple[str, str]] = set()
     crds: set[tuple[str, str]] = set()
-    for doc in yaml.load_all(text, Loader=_ManifestLoader):
-        if not isinstance(doc, dict) or not doc.get("kind"):
-            continue
-        api_version = str(doc.get("apiVersion", ""))
-        group = api_version.partition("/")[0] if "/" in api_version else ""
+    for doc in objects:
+        group = api_group(doc)
         kinds.add((group, str(doc["kind"])))
         if doc["kind"] == "CustomResourceDefinition" and group == "apiextensions.k8s.io":
             spec = doc.get("spec") or {}
             crds.add((str(spec.get("group")), str((spec.get("names") or {}).get("kind"))))
     return kinds, crds
+
+
+def pod_specs(node: Any) -> Iterator[Mapping[str, Any]]:
+    """Every pod spec in `node`, however deep it sits: a mapping with a list of
+    containers, which is what the API requires of one. A workload's template, a
+    CronJob's job template and a custom resource's embedded pod spec are all read
+    the same way."""
+    if isinstance(node, Mapping):
+        if isinstance(node.get("containers"), list):
+            yield node
+        for value in node.values():
+            yield from pod_specs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from pod_specs(value)
+
+
+def priority_classes(objects: Iterable[Mapping[str, Any]]) -> tuple[set[str], set[str]]:
+    """(the PriorityClasses the objects create, the classes their pods name)."""
+    created: set[str] = set()
+    named: set[str] = set()
+    for doc in objects:
+        if doc["kind"] == "PriorityClass" and api_group(doc) == "scheduling.k8s.io":
+            created.add(str((doc.get("metadata") or {}).get("name")))
+        for spec in pod_specs(doc):
+            name = spec.get("priorityClassName")
+            if isinstance(name, str) and name:
+                named.add(name)
+    return created, named
 
 
 def plurals(kind: str) -> set[str]:
@@ -892,11 +958,18 @@ class Fleet:
     # CRDs recorded rather than rendered: a whole group, or a CRD by name.
     group_owners: dict[str, set[App]] = field(default_factory=dict)
     named_owners: dict[tuple[str, str], set[App]] = field(default_factory=dict)  # (group, plural)
+    # The PriorityClasses each Application creates, and the classes its pods name.
+    classes: dict[App, set[str]] = field(default_factory=dict)
+    named_classes: dict[App, set[str]] = field(default_factory=dict)
 
     def add(self, app: App, text: str) -> None:
-        kinds, crds = manifest_kinds(text)
+        objects = manifest_objects(text)
+        kinds, crds = manifest_kinds(objects)
         self.renders.setdefault(app, set()).update(kinds)
         self.installs.setdefault(app, set()).update(crds)
+        created, named = priority_classes(objects)
+        self.classes.setdefault(app, set()).update(created)
+        self.named_classes.setdefault(app, set()).update(named)
 
     def providers(self, group: str, kind: str) -> set[App]:
         found = {a for a, crds in self.installs.items() if (group, kind) in crds}
@@ -913,6 +986,24 @@ class Fleet:
                     if provider != app:
                         out.add((group, provider[0], app[0]))
         return out
+
+    def class_uses(self) -> tuple[set[ClassUse], dict[str, set[App]]]:
+        """(each class a pod names, with an ApplicationSet creating it and the one
+        whose pod names it; each class a pod names that neither an Application
+        nor the API server creates, with every Application naming it)."""
+        creators: dict[str, set[str]] = {}
+        for app, created in self.classes.items():
+            for name in created:
+                creators.setdefault(name, set()).add(app[0])
+        uses: set[ClassUse] = set()
+        missing: dict[str, set[App]] = {}
+        for app, named in self.named_classes.items():
+            for name in named - SYSTEM_PRIORITY_CLASSES:
+                if name not in creators:
+                    missing.setdefault(name, set()).add(app)
+                for provider in creators.get(name, set()):
+                    uses.add((name, provider, app[0]))
+        return uses, missing
 
     def unserved(self, builtin: Set[Kind]) -> dict[Kind, set[App]]:
         """Each kind an Application renders that is not built in and that no
@@ -1112,6 +1203,47 @@ def edge_drift(derived: set[Edge], recorded: set[Edge]) -> list[str]:
     return problems
 
 
+def priority_class_problems(
+    uses: Iterable[ClassUse], missing: Mapping[str, Set[App]], appset_waves: Mapping[str, int]
+) -> tuple[list[str], list[str]]:
+    """(problems, report lines): each class a pod names is created by an
+    ApplicationSet at a lower wave than the pod's own. Where more than one
+    creates a class, the earliest is the one a pod waits for."""
+    problems: list[str] = []
+    lines: list[str] = []
+    providers: dict[tuple[str, str], set[str]] = {}
+    for name, provider, consumer in uses:
+        providers.setdefault((name, consumer), set()).add(provider)
+    for (name, consumer), creating in sorted(providers.items()):
+        unread = sorted(a for a in creating | {consumer} if a not in appset_waves)
+        if unread:
+            problems.append(
+                f"PriorityClass {name}: {', '.join(unread)} is not an ApplicationSet with a "
+                f"sync-wave annotation, so when its Applications are created cannot be read"
+            )
+            lines.append(f"  UNREAD      {name:24} {', '.join(sorted(creating))} -> {consumer}")
+            continue
+        provider = min(creating, key=lambda a: (appset_waves[a], a))
+        pw, cw = appset_waves[provider], appset_waves[consumer]
+        if pw >= cw:
+            problems.append(
+                f"{consumer} (wave {cw}) renders pods naming PriorityClass {name} but is not "
+                f"created after {provider} (wave {pw}), which creates it: on a new cluster the "
+                f"API server refuses those pods until the class exists"
+            )
+            lines.append(f"  CONFLICT    {name:24} {provider} @{pw} -> {consumer} @{cw}")
+        else:
+            lines.append(f"  ok          {name:24} {provider} @{pw} -> {consumer} @{cw}")
+    for name, apps in sorted(missing.items()):
+        who = ", ".join(f"{appset} ({path})" for appset, path in sorted(apps))
+        problems.append(
+            f"{who} renders pods naming PriorityClass {name}, which neither an Application nor "
+            f"the API server creates: the API server refuses every one of those pods"
+        )
+        lines.append(f"  MISSING     {name:24} <- {', '.join(sorted({a for a, _ in apps}))}")
+    return problems, lines
+
+
 def check_rendered() -> int:
     library, builtin = builtin_kinds()
     fleet, failures = render_fleet(CRD_PRECEDENCE)
@@ -1128,6 +1260,15 @@ def check_rendered() -> int:
             f"nothing, and a clean comparison would describe the derivation, not the fleet."
         )
         return gatelib.CANNOT_RUN
+    uses, missing = fleet.class_uses()
+    if not uses:
+        print(
+            f"Cannot run: no pod in the {len(fleet.renders)} Application(s) rendered names a "
+            f"PriorityClass an Application creates. This catalog's pods name several, so the "
+            f"derivation read nothing, and a clean result would describe the derivation, not "
+            f"the fleet."
+        )
+        return gatelib.CANNOT_RUN
     recorded = recorded_edges(CRD_PRECEDENCE)
     print(f"Rendered {len(fleet.renders)} Applications; {len(derived)} CRD edge(s):")
     for group, provider, consumer in sorted(derived):
@@ -1141,19 +1282,22 @@ def check_rendered() -> int:
         print(
             f"  UNSERVED   {kind} ({group or 'core'}) <- {', '.join(sorted({a for a, _ in apps}))}"
         )
+    waves = read_catalog(APPSET_DIR).appset_waves
+    class_problems, class_lines = priority_class_problems(uses, missing, waves)
+    print("PriorityClasses, each created before the pods that name it:")
+    for line in class_lines:
+        print(line)
     problems = edge_drift(derived, recorded) + unserved_problems(unserved, builtin)
+    problems += class_problems
     if problems:
-        print(
-            f"\n{len(problems)} difference(s) between the renders, CRD_PRECEDENCE and the kinds "
-            f"the API server serves:",
-            file=sys.stderr,
-        )
+        print(f"\n{len(problems)} finding(s) in what the fleet renders:", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
     print(
         "\nEvery CRD edge the fleet renders is in CRD_PRECEDENCE, every recorded edge renders, "
-        "and every kind rendered is built in or installed by an Application."
+        "every kind rendered is built in or installed by an Application, and every "
+        "PriorityClass a pod names is created before it."
     )
     return 0
 
@@ -1166,8 +1310,9 @@ def main(argv: list[str] | None = None) -> int:
         "--rendered",
         action="store_true",
         help="derive the CRD edges from the fleet's renders and compare them with CRD_PRECEDENCE, "
-        "and fail a rendered kind that is neither built in nor installed (needs the chart "
-        "cache, helm, kustomize and Go)",
+        "fail a rendered kind that is neither built in nor installed, and fail a PriorityClass "
+        "a rendered pod names that is not created before it (needs the chart cache, helm, "
+        "kustomize and Go)",
     )
     args = ap.parse_args(argv)
     return check_rendered() if args.rendered else check_offline()
