@@ -81,6 +81,15 @@ falco:
 # is not created: nothing would read it.
 metrics:
   enabled: true
+  # Only the per-rule match counters (rulesCountersEnabled, on by default) feed
+  # anything here: FalcoCriticalDetection. The rest default to on, and each would
+  # add per-node series to AMP that no dashboard or rule reads.
+  resourceUtilizationEnabled: false
+  stateCountersEnabled: false
+  kernelEventCountersEnabled: false
+  kernelIterEventCountersEnabled: false
+  libbpfStatsEnabled: false
+  pluginsMetricsEnabled: false
   service:
     create: false
 

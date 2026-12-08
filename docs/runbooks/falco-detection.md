@@ -4,13 +4,14 @@
 
 ## What fired
 
-A Falco rule at priority Critical or above matched on one node. The alert carries three labels:
+A Falco rule at priority Critical or above matched on one node. The alert carries four labels:
 
 | Label | Meaning |
 | --- | --- |
 | `rule_name` | The Falco rule that matched, verbatim |
 | `priority` | Falco's number for the level: `0` Emergency, `1` Alert, `2` Critical |
 | `node` | The node the match happened on |
+| `cluster` | The cluster that node belongs to, from the gateway's external label |
 
 The value is how many times the rule matched on that node in the last ten minutes. When the rule had never matched on that node before, it is the count since Falco started there.
 
