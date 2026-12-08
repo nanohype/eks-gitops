@@ -246,3 +246,28 @@ tests:
     alerts:
       - at: 60m
         firing: []
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a VClusterReady condition False for 15 minutes files a ticket, though its series reads 0
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x20'
+    alerts:
+      - at: 14m
+        firing: []
+      - at: 15m
+        firing:
+          - namespace: tenants-acme
+            name: acme
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a vcluster that comes up inside 15 minutes stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x8'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="True",namespace="tenants-acme",name="acme"} _x9 1x20'
+    alerts:
+      - at: 15m
+        firing: []
+      - at: 25m
+        firing: []
