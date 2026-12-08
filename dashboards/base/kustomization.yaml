@@ -35,6 +35,7 @@ resources:
   - alerting/agent-platform.yaml
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
+  - alerting/falco.yaml
   - platform/kubernetes-cluster.yaml
   - platform/kubernetes-views-pods.yaml
   - platform/kubernetes-views-namespaces.yaml
