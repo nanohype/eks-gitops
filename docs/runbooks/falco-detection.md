@@ -59,7 +59,7 @@ kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>
 
 A restart or a gap in either explains the page. The alert resolves by itself ten minutes later.
 
-On a floor-tier cluster the page comes from Falco's own event records, once per detection, whatever the gateway does. landing-zone's counter alarm, `<cluster>-falco-critical-count`, opens a ticket beside it, and the ticket can open with no new event behind it. The floor gateway writes each Falco series as the difference from the last value it holds for it, and keeps a series' first value, so that a rule's first match reaches CloudWatch. A gateway replica holds no values after it restarts. Every five minutes it also drops the value of any series it has gone five minutes without. Three things can therefore make the gateway write matches it has already written, up to a series' whole count since Falco started:
+On a floor-tier cluster the page comes from Falco's own event records, once per detection, unaffected by gateway restarts. landing-zone's counter alarm, `<cluster>-falco-critical-count`, opens a ticket beside it, and the ticket can open with no new event behind it. The floor gateway writes each Falco series as the difference from the last value it holds for it, and keeps a series' first value, so that a rule's first match reaches CloudWatch. A gateway replica holds no values after it restarts. Every five minutes it also drops the value of any series it has gone five minutes without. Three things can therefore make the gateway write matches it has already written, up to a series' whole count since Falco started:
 
 - a gateway restart;
 - a node agent reconnecting to the other replica;

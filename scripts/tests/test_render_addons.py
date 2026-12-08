@@ -656,14 +656,33 @@ class EachGeneratorPlacesItsOwn(unittest.TestCase):
             [(u.namespace, u.placement_refused) for u in units], [("a", ""), ("b", "")]
         )
 
-    def test_the_secret_type_marker_selects_nothing(self):
-        """Every cluster Secret carries it, so naming it narrows nothing."""
+    def test_the_secret_type_marker_narrows_nothing(self):
+        """Every cluster Secret carries it, so naming it narrows nothing: the
+        marker alone reads as every cluster."""
         marker = {"argocd.argoproj.io/secret-type": "cluster"}
         a = element("addons/o/x")
         doc = appset(TEMPLATED, [matrix({**marker, **FULL}, a)])
         self.assertEqual(gate.generator_placements(doc), [(FULL, [a])])
         [unit] = self.discover([matrix(marker, a), matrix({}, a)])
         self.assertEqual((unit.cluster_labels, unit.placement_refused), ({}, ""))
+
+    def test_a_secret_type_other_than_cluster_is_kept(self):
+        """Only the cluster marker narrows nothing. Another secret-type selects
+        Secrets that are not clusters, so it stays in the selector."""
+        other = {"argocd.argoproj.io/secret-type": "repository"}
+        a = element("addons/o/x")
+        doc = appset(TEMPLATED, [matrix(other, a)])
+        self.assertEqual(gate.generator_placements(doc), [(other, [a])])
+
+    def test_a_listing_that_differs_in_version_is_another_unit(self):
+        """Listed again means the same in everything but where it lands. One with
+        another chartVersion is another Application, whatever path it names."""
+        a = element("addons/o/x")
+        b = {**a, "chartVersion": "2.0.0"}
+        units = self.discover([matrix(FULL, a), matrix(FULL, b)])
+        self.assertEqual(
+            [(u.path, u.version) for u in units], [("addons/o/x", "1.0.0"), ("addons/o/x", "2.0.0")]
+        )
 
     def test_generators_that_select_alike_place_one_unit_by_their_selector(self):
         units = self.discover([clusters(FULL), clusters(FULL)], LITERAL)

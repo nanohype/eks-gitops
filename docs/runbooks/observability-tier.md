@@ -99,7 +99,7 @@ If the count is larger than you expected, the lever is `metric_declarations` in 
 Procedure:
 
 1. **Full → floor only**: confirm nothing depends on the trace or log query paths you are about to remove. Loki and Tempo are pruned; anything stored in them is gone with their buckets' retention.
-2. Change `observability_tier` in the environment's `env.hcl` (or `spec.observabilityTier` on the `Cluster` CR for a vended one). Two landing-zone components read it. `cluster-bootstrap` moves the label. `observability`, where its cluster alarms are on, keeps the floor tier's log group, `/aws/otel/<cluster>/logs`, and the Falco page and ticket that read it. Which to apply first depends on the direction:
+2. Change `observability_tier` where landing-zone sets it: in a workload environment's `env.hcl`, or in the hub's `cluster-bootstrap` leaf, where the hub pins it (or `spec.observabilityTier` on the `Cluster` CR for a vended cluster). In a workload environment two landing-zone components read it. `cluster-bootstrap` moves the label. `observability`, where its cluster alarms are on, keeps the floor tier's log group, `/aws/otel/<cluster>/logs`, and the Falco page and ticket that read it. Which to apply first depends on the direction:
    - **Full → floor**: apply `observability`, then `cluster-bootstrap`, so the group exists before the floor gateway first writes.
    - **Floor → full**: apply `cluster-bootstrap` alone. `observability` waits for step 4.
 3. Watch the gateway swap. Both ApplicationSets template the same Application name, so this is an **ownership handoff between two independently-reconciling controllers**, not a create-then-delete: the incoming ApplicationSet cannot adopt an Application the outgoing one still controller-owns (it gets `AlreadyOwnedError` and retries), so it waits for the outgoing appset to finish deleting. Nothing supervises that ordering — if the outgoing delete stalls, the cluster runs with no gateway and the appset just logs and retries.
@@ -112,7 +112,7 @@ Procedure:
    ```
 
 4. **Floor → full only**: once ArgoCD has removed the floor gateway, apply `observability`. It deletes the log group, with every pod's logs it still holds (up to `otel_log_retention_days` of them), and the Falco page and ticket. Applied while a floor gateway still runs, the gateway creates the group again, outside terraform, and the next flip to floor fails at `observability` until that group is imported ([landing-zone's operations guide](https://github.com/nanohype/landing-zone/blob/main/docs/operations.md#falco-detections)).
-5. Confirm the new gateway is exporting, using steps 3 and 4 of [Bringing up the first floor cluster](#bringing-up-the-first-floor-cluster).
+5. Confirm the new gateway is exporting, using steps 2 and 3 of [Bringing up the first floor cluster](#bringing-up-the-first-floor-cluster), which hold at either tier, and step 4 as well when the new tier is floor.
 
 The gap has not been measured on a production-sized cluster. If you need a zero-gap flip, the shape that gives it is a rename of one side's `fullnameOverride` so the two can coexist for one sync — that is a real change to this repo, not something to improvise during a flip.
 

@@ -662,7 +662,31 @@ assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "placement: read the secret-type marker as narrowing" test_render_addons \
-  test_the_secret_type_marker_selects_nothing
+  test_the_secret_type_marker_narrows_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if (str(key), str(value)) != SECRET_TYPE:\n",
+              "                if str(key) != SECRET_TYPE[0]:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: drop every secret-type value, not just the cluster marker" test_render_addons \
+  test_a_secret_type_other_than_cluster_is_kept
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return moved == first\n",
+              "    return (second.path, second.namespace) == (first.path, first.namespace)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: take a listing by its path and namespace alone" test_render_addons \
+  test_a_listing_that_differs_in_version_is_another_unit
 res $F
 
 edit $F <<'PY'
