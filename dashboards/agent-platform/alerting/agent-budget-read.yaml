@@ -1,0 +1,120 @@
+# eks-agent-platform budget reads: AgentBudgetSpendUnreadable, in a group of its
+# own.
+#
+# The rule reads the operator's own counter, as the otel-agent's authenticated
+# eks-agent-platform-operator scrape delivers it. The BudgetPolicy's namespace
+# arrives as `exported_namespace`, because that scrape sets `namespace` as a target
+# label:
+#   agents_budget_spend_unreadable_total{exported_namespace, budgetpolicy, platform}
+#
+# SEVERITY FOLLOWS THE ENVIRONMENT. In production a BudgetPolicy that cannot read
+# its spend guards live spend with a kill switch that cannot fire, so the rule
+# pages. Elsewhere a cluster may run BudgetPolicies with no cost pipeline by
+# design, the operator counts every such tick, and a page that cannot clear
+# teaches people to mute the channel, so the same condition opens a ticket. The
+# severity written below is production's. applicationsets/dashboards.yaml replaces
+# it with `ticket` on every cluster whose `environment` label is not production,
+# with one JSON patch op on this group's first rule. That is why this group holds
+# this one rule and nothing else: applicationsets/rendertest renders the patch for
+# every environment, and fails if the group gains a rule or the patch stops naming
+# this one.
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: agent-platform-budget-read
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: external
+  folderRef: slo-alerts
+  interval: 1m
+  rules:
+    # Spend unreadable — PAGE in production, TICKET elsewhere.
+    #    The budget reconciler counts each tick on which it could not read a
+    #    BudgetPolicy's spend, on agents_budget_spend_unreadable_total. There are
+    #    three such ticks: a reconcile that failed (BudgetReconciled=False,
+    #    reason ReconcileFailed), an operator with no cluster name, and a cost
+    #    pipeline that never published its outputs to SSM, where the CUR leg
+    #    reads zero. On each one the budget was not evaluated against its real
+    #    spend, so the kill switch cannot fire. None of them reaches
+    #    controller_runtime_reconcile_errors_total, and a policy that has never
+    #    once succeeded has no lastReconciled for a lag alert to read, so this
+    #    counter is the only signal there is.
+    #
+    #    The counter exists only once it has counted, so a series is born at 1,
+    #    a point increase() cannot see. The second half of the expression takes a
+    #    series newer than the window, so the first unread tick pages too. The
+    #    first half keeps only a positive increase: a zero there is still a
+    #    sample, and `or` keeps the left side's, so it would hide a new series.
+    #    The window is twice the longest tick, production's 1h, and the page
+    #    clears two hours after the last unread tick.
+    #
+    #    Where a cost pipeline has not published its outputs, the operator counts
+    #    every tick by design, since a failed pipeline looks the same from there.
+    #    This fires until the pipeline is applied: a page in production, a ticket
+    #    elsewhere (see the header).
+    #
+    #    If the operator scrape stops, this rule reads no data and stays OK;
+    #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
+    #
+    #    derived_from: eks-agent-platform at operator-v0.7.2, the operator the
+    #      pinned chart 0.7.6 runs: operators/internal/controller/metrics.go
+    #      (the counter and its namespace, budgetpolicy and platform labels), and
+    #      its increments in budget_controller.go and budget_reconcile.go.
+    - uid: agent-platform-budget-spend-unreadable
+      title: AgentBudgetSpendUnreadable
+      condition: B
+      for: 0m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        # Production's severity. applicationsets/dashboards.yaml sets `ticket` on
+        # every other cluster; applicationsets/rendertest holds that patch.
+        severity: page
+        service: eks-agent-platform
+        component: budget
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.exported_namespace }}/{{ $labels.budgetpolicy }}
+          could not read its spend, so its budget was not evaluated
+        description: >
+          In the last two hours the budget reconciler could not read the spend of
+          this BudgetPolicy (Platform {{ $labels.platform }}). Its budget was
+          not evaluated against real spend, so its kill switch cannot fire. Read
+          the BudgetPolicy's BudgetReconciled condition: ReconcileFailed names the
+          error. A policy reconciling without error while this fires has no CUR
+          leg: the cost pipeline has not published its outputs.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 7200, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: >-
+              (sum by (cluster, exported_namespace, budgetpolicy, platform)
+              (increase(agents_budget_spend_unreadable_total{namespace="eks-agent-platform"}[2h])) > 0)
+              or sum by (cluster, exported_namespace, budgetpolicy, platform)
+              (agents_budget_spend_unreadable_total{namespace="eks-agent-platform"}
+              unless agents_budget_spend_unreadable_total{namespace="eks-agent-platform"} offset 2h)
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 7200, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}

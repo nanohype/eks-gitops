@@ -52,8 +52,7 @@ try:
 except ImportError:
     sys.exit("PyYAML required: pip install pyyaml")
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-ALERT_DIR = REPO_ROOT / "dashboards" / "base" / "alerting"
+import dashboard_roots
 
 # Guards where zero is the HEALTHY state, so there is nothing to cover.
 #
@@ -99,10 +98,23 @@ def rule_exprs(group: dict) -> list[tuple[str, str]]:
     return out
 
 
+def alert_files() -> list[pathlib.Path]:
+    """Every alert file a dashboards root keeps, whichever clusters it lands on.
+
+    The cover a guard needs sits in the guard's own group, so the root a group is
+    delivered by does not change the verdict. Every root is read so that none of
+    its groups goes unexamined (dashboard_roots).
+    """
+    return sorted(path for root in dashboard_roots.roots() for path in root.alerting.glob("*.yaml"))
+
+
 def main() -> int:
-    files = sorted(ALERT_DIR.glob("*.yaml"))
+    files = alert_files()
     if not files:
-        sys.exit(f"FAIL  no alert files under {ALERT_DIR.relative_to(REPO_ROOT)}")
+        sys.exit(
+            f"FAIL  no alert files under any root "
+            f"{dashboard_roots.relative(dashboard_roots.APPSET)} delivers"
+        )
 
     errors: list[str] = []
     guards_seen = 0

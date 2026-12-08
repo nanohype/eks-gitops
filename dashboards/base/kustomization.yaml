@@ -28,11 +28,11 @@ resources:
   - alerting/alert-destinations.yaml
   - alerting/contact-points.yaml
   - alerting/notification-policy.yaml
-  - alerting/portal.yaml
-  - alerting/agent-operator.yaml
-  - alerting/fleet-vend.yaml
-  - alerting/ksm-health.yaml
-  - alerting/agent-platform.yaml
+  # The rule groups of systems every full-tier cluster runs. A system that runs
+  # on some clusters only keeps its groups in a root of its own, which
+  # applicationsets/dashboards.yaml delivers where that system runs:
+  # dashboards/hub (the portal and the vend pipeline) and
+  # dashboards/agent-platform (the eks-agent-platform operator and what it runs).
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - alerting/falco.yaml

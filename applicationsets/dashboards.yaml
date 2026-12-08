@@ -8,6 +8,13 @@ metadata:
 spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
+  # One generator per kustomize root. Every root lands on full-tier clusters
+  # only; each of the last two narrows that to the clusters running the systems
+  # whose alert rule groups it holds, so an absent() page for a system cannot
+  # fire on a cluster that does not run it. Each root's groups route through the
+  # notification policy and contact points in dashboards/base, which reaches
+  # every full-tier cluster; scripts/check-alert-severity-routes.py fails a root
+  # that could land where that tree does not.
   generators:
     - matrix:
         generators:
@@ -28,7 +35,39 @@ spec:
               elements:
                 - appName: dashboards
                   namespace: grafana-operator
-                  path: dashboards
+                  path: dashboards/base
+                  syncWave: "60"
+    # The hub is the eks-fleet management plane, and the only cluster running
+    # the portal and the cluster-vend pipeline.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  observability/tier: full
+                  environment: hub
+          - list:
+              elements:
+                - appName: dashboards-hub
+                  namespace: grafana-operator
+                  path: dashboards/hub
+                  syncWave: "60"
+    # The label landing-zone's cluster-bootstrap sets where eks-agent-platform
+    # is enabled, and the one addons-agent-operator.yaml installs the operator by.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  observability/tier: full
+                  eks-agent-platform/enabled: "true"
+          - list:
+              elements:
+                - appName: dashboards-agent-platform
+                  namespace: grafana-operator
+                  path: dashboards/agent-platform
                   syncWave: "60"
   template:
     metadata:
@@ -46,7 +85,7 @@ spec:
       source:
         repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
         targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
-        path: '{{ .path }}/base'
+        path: '{{ .path }}'
         # The Grafana CR's workspace URL is per-cluster and can't be templated
         # from a Secret, so inject it here from the monitoring/grafana-url
         # annotation cluster-bootstrap publishes on the cluster Secret. Every
@@ -136,6 +175,18 @@ spec:
                 - op: replace
                   path: /spec/datasource/jsonData/defaultRegion
                   value: '{{ index .metadata.labels "region" }}'
+            # AgentBudgetSpendUnreadable pages in production, where an unread
+            # budget guards live spend, and opens a ticket on every other cluster,
+            # where BudgetPolicies may run with no cost pipeline by design. The
+            # group holds that one rule, so index 0 names it; rendertest holds the
+            # patch for every environment and the group to its one rule.
+            - target:
+                kind: GrafanaAlertRuleGroup
+                name: agent-platform-budget-read
+              patch: |-
+                - op: replace
+                  path: /spec/rules/0/labels/severity
+                  value: '{{ if eq (index .metadata.labels "environment") "production" }}page{{ else }}ticket{{ end }}'
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .namespace }}'
