@@ -336,8 +336,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
-  separate repo). The alert PromQL is untestable in CI (KSM CRDs are schema-skipped)
-  and correct only if each selector matches the series KSM emits.
+  separate repo). The alert PromQL runs in CI, on Prometheus's engine, against the
+  series its tests in `dashboards/tests/` load, and is correct only if each
+  selector matches the series KSM emits.
   The eval run RBAC the operator chart installs is shared by every Platform's
   runs: it binds the `eval-runner` namespace's ServiceAccount group to `get` on
   every EvalSuite and `get`/`patch` on every EvalSuite's status, cluster-wide, so a
