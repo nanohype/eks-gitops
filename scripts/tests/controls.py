@@ -175,6 +175,8 @@ NEEDS_NETWORK_PY = {
     # registry.
     "check-disruption-budgets.py": "r.render",
     "check-node-images.py": "r.render",
+    # Builds scripts/promrules, which reads Prometheus's modules from the Go proxy.
+    "check-alert-rule-tests.py": "build_program",
     # trivy pulls every image it scans.
     "check-image-vulnerabilities.py": "subprocess.run",
 }

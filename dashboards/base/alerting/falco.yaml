@@ -27,9 +27,10 @@
 # lookback (five minutes) and comes back reads as new, and pages once for a match
 # that is not. It errs toward paging, which is the direction to err here.
 #
-# WHY CI CANNOT TEST THIS: kubeconform SKIPs the grafana.integreatly.org CRDs and
-# nothing in CI executes PromQL, so a wrong metric name or label yields a rule
-# that silently never fires. The metric name and both label names are the ones
+# WHAT CI CANNOT TEST: kubeconform SKIPs the grafana.integreatly.org CRDs, and
+# scripts/check-alert-rule-tests.py runs the rule only against the series its
+# test names, so a wrong metric name or label, copied into the test, yields a
+# rule that silently never fires. The metric name and both label names are the ones
 # falco_metrics.cpp at 0.45.2 writes; `namespace` and `node` are the ones the
 # agent's job sets.
 #

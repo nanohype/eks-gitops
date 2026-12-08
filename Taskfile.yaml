@@ -41,11 +41,12 @@ tasks:
       - task: install:go
 
   install:go:
-    desc: "Download the Go modules the ApplicationSet render harness, the Pod Security evaluator and the built-in kinds lister build against"
+    desc: "Download the Go modules the ApplicationSet render harness, the Pod Security evaluator, the built-in kinds lister and the alert rule evaluator build against"
     cmds:
       - cd applicationsets/rendertest && go mod download
       - cd scripts/podsecurity && go mod download
       - cd scripts/builtinkinds && go mod download
+      - cd scripts/promrules && go mod download
 
   # === Validation ===
 
@@ -180,6 +181,12 @@ tasks:
     desc: "Alert routing gate — every severity a rule claims resolves to a declared contact point"
     cmds:
       - ./scripts/check-alert-severity-routes.py
+
+  validate:alert-rule-tests:
+    desc: "Alert rule tests — every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else"
+    cmds:
+      - cd scripts/promrules && go test ./...
+      - ./scripts/check-alert-rule-tests.py
 
   validate:empty-corpus:
     desc: "Vacuity gate — no gate reports success over a corpus that is not there"
@@ -328,8 +335,8 @@ tasks:
     desc: >-
       Run every gate this repo runs locally — lint, build, helm-render, schema,
       sync waves, render determinism, disruption budgets, node images, label values,
-      appset render, policy admission, pod security, the Druid runtime, and the
-      reference/derivation gates. Not all of it is offline: validate:dashboards reads
+      appset render, policy admission, pod security, the Druid runtime, the alert
+      rule tests, and the reference/derivation gates. Not all of it is offline: validate:dashboards reads
       grafana.com on every run, and every gate that renders a pinned chart reads its
       registry until the chart cache holds it
     deps:
@@ -364,6 +371,7 @@ tasks:
       - validate:gate-tests
       - validate:gate-controls
       - validate:alert-severity-routes
+      - validate:alert-rule-tests
       - validate:empty-corpus
       - validate:named-things
       - validate:ai-config

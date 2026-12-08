@@ -131,9 +131,10 @@ eks-gitops/
 │
 ├── contracts/                          # What another repository is held to (JSON)
 │
-├── dashboards/{base,hub,agent-platform}/
+├── dashboards/{base,hub,agent-platform,tests}/
 │                                       # Grafana dashboards and alert rules, one root
-│                                       #   per place a system runs (grafana-operator)
+│                                       #   per place a system runs (grafana-operator),
+│                                       #   and the series each alert rule is tested on
 │
 ├── scripts/                            # CI gate + validation scripts
 │

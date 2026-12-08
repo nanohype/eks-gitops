@@ -335,7 +335,9 @@ jobs:
   dashboards:
     name: Dashboard gate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Above the rule tests' first build, which compiles Prometheus's engine when
+    # the Go cache is cold.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -378,9 +380,9 @@ jobs:
 
       # A rule that excludes a state is asserting some other rule covers it. Two
       # rules can each be individually correct and leave the state reported by
-      # nobody. kubeconform SKIPs the Grafana CRDs and no gate executes the
-      # PromQL, so an alert that can never fire looks exactly like one that has
-      # not fired yet.
+      # nobody. kubeconform SKIPs the Grafana CRDs, and the rule tests below run
+      # each rule only against the series its tests load, so a state no rule
+      # fires on looks exactly like one nothing has entered yet.
       - name: Excluded alert states are somebody's job
         run: ./scripts/check-alert-coverage.py
 
@@ -404,6 +406,25 @@ jobs:
       # compared to nothing tomorrow.
       - name: Burn-rate summaries state the budget their expression spends
         run: ./scripts/check-burn-rate-budgets.py
+
+      # The steps above read each rule; this runs it. Each rule's query is
+      # evaluated by Prometheus's own engine, the one promtool's rule tests use,
+      # over the series its tests in dashboards/tests load, and judged as Grafana
+      # judges the rule. A threshold on the wrong side, a window its rate cannot
+      # fill, or a `for` that outlasts the outage fails here rather than paging
+      # nobody, and a rule of a shape the gate does not model is a finding.
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: scripts/promrules/go.mod
+          cache-dependency-path: scripts/promrules/go.sum
+
+      - name: Test the evaluator
+        working-directory: scripts/promrules
+        run: go test ./...
+
+      - name: Every alert rule fires where its tests say, and nowhere else
+        run: ./scripts/check-alert-rule-tests.py
 
   # ── Kyverno policy unit tests ────────────────────────────────────────
   # `kyverno test` proves each policy rule PASSES a compliant resource and FAILS
