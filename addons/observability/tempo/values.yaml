@@ -48,6 +48,12 @@ persistence:
 tolerations:
   - key: CriticalAddonsOnly
     operator: Exists
+
+# platform-standard (value 100000, addons/bootstrap/priority-classes). Tempo
+# holds the cluster's traces. At the default, tenant-standard (value 0), a
+# tenant-critical pod (value 10000) could preempt it.
+priorityClassName: platform-standard
+
 # Scrape Tempo's own metrics (:3200) -> AMP (dashboards/base/addons/tempo.yaml).
 podAnnotations:
   prometheus.io/scrape: "true"
