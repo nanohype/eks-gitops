@@ -8,13 +8,14 @@ replicas: 2
 # bootstrap node. (#82)
 priorityClassName: system-cluster-critical
 
-resources:
-  requests:
-    cpu: 100m
-    memory: 256Mi
-  limits:
-    cpu: 500m
-    memory: 512Mi
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 tolerations:
   - key: CriticalAddonsOnly

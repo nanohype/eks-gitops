@@ -1,11 +1,6 @@
 # OpenCost - Kubernetes cost allocation and visibility
 
 opencost:
-  # Scrape the OpenCost exporter metrics (:9003) -> AMP (addons/opencost.yaml).
-  podAnnotations:
-    prometheus.io/scrape: "true"
-    prometheus.io/port: "9003"
-    prometheus.io/path: /metrics
   exporter:
     defaultClusterId: eks
     resources:
@@ -36,3 +31,10 @@ opencost:
 # top level, not under `opencost`. At the default, tenant-standard (value 0), a
 # tenant-critical pod (value 10000) could preempt it.
 priorityClassName: platform-standard
+
+# Scrape the OpenCost exporter metrics (:9003) -> AMP (addons/opencost.yaml).
+# The chart reads the pod's annotations at the top level too.
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "9003"
+  prometheus.io/path: /metrics
