@@ -99,7 +99,7 @@ task lint:yaml                     # YAML lint all files
 task lint:shell                    # shellcheck the shell gates and harnesses under scripts/
 task lint:python                   # ruff's rules and its formatter over scripts/, tests included
 task typecheck                     # mypy over scripts/, tests included
-task docs                          # every repo path, task target and file:line citation the markdown names resolves
+task docs                          # every repo path and task target the markdown names resolves, every quoted citation's file holds its text once, and none cites a line number
 task kustomize:build               # Build all overlays (all environments)
 task kustomize:build:env           # Build overlays for ENVIRONMENT (default: development)
 task validate                      # Every gate below, in order

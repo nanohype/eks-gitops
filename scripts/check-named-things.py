@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every repo path, task target and script named in prose resolves.
+"""Every repo path, task target, script and quoted citation named in prose resolves.
 
 Prose that names a thing is a claim about the world. The claim is true when
 written and nothing keeps it true, so it decays into a confident false statement
@@ -7,13 +7,29 @@ at the first unrelated edit — a reader following a runbook under pressure land
 on a path that no longer exists, and the document that was supposed to help is
 the thing that misled them.
 
-Three claims are mechanically checkable, so they are checked here rather than
+Four claims are mechanically checkable, so they are checked here rather than
 described:
 
   * a repo-relative path in a markdown link or in backticks names a file or
     directory that exists
   * `task <target>` names a target the Taskfile defines
   * a `scripts/<name>` reference names a script that exists
+  * a quoted citation, a backticked `path:"text"`, names a file that holds the
+    text exactly once, with every run of whitespace read as one space
+
+A citation by line number fails: `path:12`, `path:12-30`, a link's `#L12`
+anchor, and `(:41)` continuing the citation before it. A line number names
+whatever the file holds at that line today. Add lines above it and the
+citation goes on reading as precise while it names other content, and nothing
+about the number can show that. A quote names the content, so it stays true
+wherever the content moves within the file and fails when the content changes
+or goes. Once, because a quote the file holds twice does not say which place
+it means, and a quote short enough to match anywhere verifies nothing.
+
+A bare `:41` continues a citation only where its paragraph has named a file
+before it, and it is read as a line of the last file named. With no file named
+before it, it is a port. Where a file is named and the number is a port, the
+port is written as code, `:8765`, which is not read.
 
 DECLARED ESCAPE SURFACE. Inputs that name a thing and are deliberately not
 checked, established by running them rather than by reading the patterns:
@@ -22,17 +38,22 @@ checked, established by running them rather than by reading the patterns:
     narrowing that makes the gate usable — `values.yaml` in this repo's prose is
     a convention, not a path — and it means `see scripts/typo.py` passes.
   * a path inside an HTML comment, which renders to nothing.
+  * a quoted citation proves the file holds the text, not that the text bears
+    out the sentence citing it. Choosing a quote that carries the claim is the
+    author's work; this keeps the quote from going stale under it.
+  * a quoted citation of a file whose name starts at no top-level entry and
+    ends in no extension a tracked file carries. The path has to look like one
+    before the quote is read, because `json:"name"` is a struct tag and
+    `name:"foo"` a key and its value.
+  * a URL, `#L` anchor or not. It names text on the network rather than in
+    this tree: a permalink at a commit names text that cannot move, and one
+    at a branch is not read here.
 
-Two halves of the same rule are NOT checked here, and a pass says nothing about
-either:
+One half of the same rule is NOT checked here, and a pass says nothing about it:
 
   * A measurement stated as documentation. "returns an empty list", "four hits",
     "all 34" are claims with no mechanism keeping them true and no syntax
     marking them out. They need a reader.
-  * A citation whose line number is in range but names the wrong content. The
-    range check catches a citation that outlived its file; it cannot catch one
-    that outlived the lines while the file kept growing. That is the more common
-    direction, and it is unaddressed.
 
 The count of references examined is printed on every run. A gate that passes
 over a corpus it silently stopped matching reads exactly like a clean tree, so
@@ -51,6 +72,8 @@ import pathlib
 import re
 import shutil
 import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
 
 import gatelib
 
@@ -63,6 +86,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # inferred from silence.
 MIN_DOCS = 15
 MIN_REFS = 60
+# docs/threat-model.md alone carries more than this. A quote extractor that
+# stopped matching would otherwise read as a tree whose citations all hold.
+MIN_QUOTES = 20
 
 # Placeholder syntax: prose that names a SHAPE rather than a path. Angle
 # brackets and template braces are the two spellings this repo uses.
@@ -82,7 +108,7 @@ PLACEHOLDER = re.compile(r"[<>{}*]|\.\.\.")
 # and either resolves or does not; `values.yaml` names a convention. Markdown
 # link targets are checked whatever they look like, because a link is a claim
 # that following it arrives somewhere.
-def rooted_prefixes(root: pathlib.Path) -> tuple[str, ...]:
+def rooted_prefixes(root: pathlib.Path, tracked: Iterable[pathlib.Path]) -> tuple[str, ...]:
     """Top-level entries of the tree UNDER TEST, not of the tree this file ships in.
 
     Derived from the passed root. Computed once at import from the module's own
@@ -92,21 +118,78 @@ def rooted_prefixes(root: pathlib.Path) -> tuple[str, ...]:
     Taskfile was reported missing because the real repo's Taskfile was consulted.
     That direction fails closed; the mirror image, a fixture MISSING something
     this repo has, would have passed falsely.
+
+    Read from the files the tree tracks rather than from a listing of the
+    directory. The listing left `.git` out by prefix, which took `.github/` with
+    it, so no backticked workflow path was ever checked; and it named
+    `rendered/` as an exception, because generated output is on disk on one
+    machine and absent on the next. The tracked set is the boundary
+    tracked_files() states, and it holds neither.
     """
     return tuple(
         sorted(
-            p.name + ("/" if p.is_dir() else "")
-            for p in root.iterdir()
-            if not p.name.startswith(".git") and p.name not in {"rendered"}
+            {
+                rel.parts[0] + ("/" if len(rel.parts) > 1 else "")
+                for rel in (p.relative_to(root) for p in tracked)
+            }
         )
     )
 
 
-# A `path:line` or `path:lo-hi` citation. The file must exist and the line must
-# be inside it: a citation past the end of a file is a reference that grew stale
-# while reading as precise, which is the failure mode a line number has that a
-# path does not.
-CITATION = re.compile(r"([A-Za-z0-9._/-]+\.(?:yaml|yml|py|sh|go|json|md)):(\d+)(?:-(\d+))?\b")
+@dataclass(frozen=True)
+class Shapes:
+    """A tracked file's name as prose writes it, for the extensions the tree carries.
+
+    `citation` reads `name.ext:12` and `name.ext:12-30`. `filename` reads
+    `name.ext` alone: the file a later `(:41)` continues, and the shape a quoted
+    citation's path must have.
+    """
+
+    citation: re.Pattern[str]
+    filename: re.Pattern[str]
+
+
+def shapes(extensions: Iterable[str]) -> Shapes:
+    """A file's name and a citation of one of its lines, for each extension given.
+
+    The caller passes the extensions the tree's tracked files carry. A fixed list
+    left `.tpl` out, so `_helpers.tpl:481-492` read as prose and a Helm template
+    could be cited by a line number nothing ever looked at. A host and port such
+    as `example.com:443` stays out because no tracked file ends in `.com`.
+
+    Matched on the raw line rather than in backticks alone, because this repo
+    wrote them as bare prose: "wired as the CI fork-safety job (ci.yml:122-130)".
+    """
+    alternatives = "|".join(sorted(map(re.escape, extensions), key=len, reverse=True))
+    name = rf"[A-Za-z0-9._/-]+\.(?:{alternatives})"
+    return Shapes(re.compile(rf"({name}):(\d+)(?:-(\d+))?\b"), re.compile(rf"{name}\b"))
+
+
+# A line number written without its file, continuing the citation before it:
+# "(:41)", "(:108,165)", "an env var, :86-111)". It names a line of whichever
+# file the paragraph named last, so it drifts exactly as `path:line` does. A
+# colon-number glued to a word, a dot, a slash or a bracket is a host's port or
+# an address, not this; it is read outside code spans, where `:8765` is a port
+# written as code; and check_doc reads it only after a file is named.
+BARE_LINE = re.compile(r"(?<![\w.:/\]\)>-])(:\d+(?:\s*[-,]\s*\d+)*)(?![\w.:/])")
+
+# A quoted citation: a backticked span naming a file and, in double quotes,
+# text that file holds. The quote runs to the span's last double quote, so it
+# may itself contain one: `catalog/druid/values.yaml:"a="b""` quotes `a="b"`.
+QUOTE_CITATION = re.compile(r'^(?P<path>[A-Za-z0-9._/-]+):"(?P<quote>.+)"$')
+
+# GitHub's anchor for a line or a range of them: `#L41`, `#L41-L50`, and with
+# columns, `#L41C3-L50C7`. On a path into this tree it is a citation by line
+# number, written as a link.
+LINE_ANCHOR = re.compile(r"#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$")
+
+# A heading ends the paragraph before it, as a blank line does.
+HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+
+BY_LINE = (
+    "cites by line number, which goes on naming that line whatever the file holds "
+    'there — quote the text: `path:"text"`'
+)
 
 # Inline link. The target stops at whitespace so a titled link — [x](path "T") —
 # yields the path rather than `path "T"`, which resolved to nothing and so was
@@ -195,6 +278,16 @@ def command_spans(text: str):
             yield lineno, m.group(1).strip().lstrip("$ ").strip()
 
 
+def cites_a_file(path: str, rooted: tuple[str, ...], shape: Shapes) -> bool:
+    """Whether a quoted citation's path has the shape of a file in this tree.
+
+    It starts at a top-level entry, or ends in an extension a tracked file
+    carries. Short of that, `json:"name"` and `name:"foo"` are code, not
+    citations, and were reported as quoting files that do not exist.
+    """
+    return path.startswith(rooted) or shape.filename.fullmatch(path) is not None
+
+
 def is_repo_path(ref: str, from_link: bool, rooted: tuple[str, ...]) -> bool:
     if ref.startswith(("http://", "https://", "mailto:", "#", "oci://", "git@")):
         return False
@@ -256,39 +349,122 @@ def tracked_files(root: pathlib.Path) -> list[pathlib.Path]:
     return files
 
 
-def index_by_name(root: pathlib.Path) -> dict[str, list[pathlib.Path]]:
-    """basename -> files carrying it, so a bare-filename citation can resolve."""
-    idx: dict[str, list[pathlib.Path]] = {}
-    for p in tracked_files(root):
-        idx.setdefault(p.name, []).append(p)
-    return idx
+def normalize(text: str) -> str:
+    """Every run of whitespace as one space: a quote may wrap where the file does not."""
+    return " ".join(text.split())
 
 
-def resolve(root, doc, target, by_name) -> pathlib.Path | None:
-    """The file a citation names, or None when it is absent or ambiguous.
+def quote_failure(root: pathlib.Path, doc: pathlib.Path, path: str, quote: str) -> str | None:
+    """Why a quoted citation does not hold, or None when it does.
 
-    A bare filename resolves only when exactly one file in the tree carries it.
-    Two candidates means the citation does not identify a file and this gate
-    cannot say which line count to check against — reported as nothing rather
-    than as a guess.
+    The path resolves against the document's directory and then the repo root,
+    as a path reference does. A bare filename resolves only where one of those
+    holds it, so `ci.yml:"..."` names nothing: the citation must say which file.
     """
-    for base in (doc.parent, root):
-        if (base / target).is_file():
-            return base / target
-    if "/" not in target:
-        hits = by_name.get(target, [])
-        if len(hits) == 1:
-            return hits[0]
-    return None
+    target = next((base / path for base in (doc.parent, root) if (base / path).is_file()), None)
+    if target is None:
+        return f"`{path}` in a quoted citation names no file"
+    found = normalize(target.read_text(errors="replace")).count(normalize(quote))
+    if found == 1:
+        return None
+    if found == 0:
+        return f'{path} does not hold "{quote}" — the citation outlived the text it quoted'
+    return f'{path} holds "{quote}" {found} times — quote enough of it to name one place'
 
 
-def main() -> int:
+def _blank(m: re.Match[str]) -> str:
+    return " " * len(m.group(0))
+
+
+def check_doc(
+    root: pathlib.Path,
+    doc: pathlib.Path,
+    rooted: tuple[str, ...],
+    targets: set[str],
+    shape: Shapes,
+) -> tuple[int, int, list[str]]:
+    """(references examined, quoted citations among them, failures) for one document.
+
+    `shape` is `shapes()` over the tree's tracked extensions.
+    """
+    rel_doc = doc.relative_to(root)
+    text = doc.read_text()
+    failures: list[str] = []
+    checked = quotes = 0
+
+    for lineno, ref, from_link in candidates(text):
+        # A quoted citation is a span with a path in it, and the quote below
+        # checks it. Read as a path, `scripts/x.py:"BANDS"` names no file.
+        if not from_link and QUOTE_CITATION.match(ref.strip()):
+            continue
+        if not is_repo_path(ref, from_link, rooted):
+            continue
+        checked += 1
+        bare = ref.split("#", 1)[0].strip().rstrip("/")
+        # Relative to the document, then to the repo root: both spellings
+        # appear in this tree and both are legitimate.
+        if not ((doc.parent / bare).exists() or (root / bare).exists()):
+            failures.append(f"{rel_doc}:{lineno}: `{ref}` names no file or directory")
+        elif LINE_ANCHOR.search(ref):
+            failures.append(f"{rel_doc}:{lineno}: `{ref}` {BY_LINE}")
+
+    for lineno, cmd in command_spans(text):
+        m = TASK_REF.match(cmd)
+        if not m:
+            continue
+        name = m.group(1)
+        checked += 1
+        if name not in targets:
+            failures.append(
+                f"{rel_doc}:{lineno}: `task {name}` names no target the Taskfile defines"
+            )
+
+    named: str | None = None  # the file this paragraph named last
+    for lineno, line in enumerate(strip_fences(text).splitlines(), 1):
+        if not line.strip() or HEADING.match(line):
+            named = None
+        prose = line
+        files: list[tuple[int, str]] = []  # (where its name ends, the file)
+        for span in CODE_SPAN.finditer(line):
+            q = QUOTE_CITATION.match(span.group(1).strip())
+            if q is None or not cites_a_file(q.group("path"), rooted, shape):
+                continue
+            checked += 1
+            quotes += 1
+            failure = quote_failure(root, doc, q.group("path"), q.group("quote"))
+            if failure:
+                failures.append(f"{rel_doc}:{lineno}: {failure}")
+            files.append((span.end(), q.group("path")))
+            # Blanked, so `values.yaml:12` inside quoted text is read as part of
+            # the quote rather than as this document citing a line.
+            prose = prose.replace(span.group(0), _blank(span), 1)
+        for m in shape.citation.finditer(prose):
+            checked += 1
+            failures.append(f"{rel_doc}:{lineno}: `{m.group(0)}` {BY_LINE}")
+        files = sorted(files + [(m.end(), m.group(0)) for m in shape.filename.finditer(prose)])
+        for m in BARE_LINE.finditer(CODE_SPAN.sub(_blank, prose)):
+            before = [name for end, name in files if end <= m.start()]
+            cited = before[-1] if before else named
+            if cited is None:
+                continue
+            checked += 1
+            failures.append(
+                f"{rel_doc}:{lineno}: `{m.group(1)}` reads as a line of {cited}, named before "
+                f'it — quote the text instead: `path:"text"`, or write a port as code'
+            )
+        if files:
+            named = files[-1][1]
+    return checked, quotes, failures
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT), help="tree to check (default: the repo)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     root = pathlib.Path(args.root).resolve()
 
-    docs = sorted(p for p in tracked_files(root) if p.suffix == ".md")
+    tracked = tracked_files(root)
+    docs = sorted(p for p in tracked if p.suffix == ".md")
     if len(docs) < MIN_DOCS:
         print(
             f"FAIL  found {len(docs)} markdown file(s), fewer than the {MIN_DOCS} this "
@@ -305,63 +481,29 @@ def main() -> int:
         )
         return 2
 
-    rooted = rooted_prefixes(root)
-    by_name = index_by_name(root)
+    rooted = rooted_prefixes(root, tracked)
+    shape = shapes({p.suffix[1:] for p in tracked if p.suffix})
     failures: list[str] = []
-    checked = 0
-
+    checked = quotes = 0
     for doc in docs:
-        rel_doc = doc.relative_to(root)
-        text = doc.read_text()
-
-        for lineno, ref, from_link in candidates(text):
-            if not is_repo_path(ref, from_link, rooted):
-                continue
-            checked += 1
-            bare = ref.split("#", 1)[0].strip().rstrip("/")
-            # Relative to the document, then to the repo root: both spellings
-            # appear in this tree and both are legitimate.
-            if (doc.parent / bare).exists() or (root / bare).exists():
-                continue
-            failures.append(f"{rel_doc}:{lineno}: `{ref}` names no file or directory")
-
-        for lineno, cmd in command_spans(text):
-            m = TASK_REF.match(cmd)
-            if not m:
-                continue
-            name = m.group(1)
-            checked += 1
-            if name not in targets:
-                failures.append(
-                    f"{rel_doc}:{lineno}: `task {name}` names no target the Taskfile defines"
-                )
-
-        # Citations are read from the RAW line, not from backticked spans:
-        # this repo writes them as bare prose ("wired as the CI fork-safety job
-        # (ci.yml:122-130)"), so the view that finds paths would find none of
-        # them.
-        for lineno, line in enumerate(strip_fences(text).splitlines(), 1):
-            for m in CITATION.finditer(line):
-                target, lo = m.group(1), int(m.group(2))
-                hi = int(m.group(3) or lo)
-                cited = resolve(root, doc, target, by_name)
-                if cited is None:
-                    continue  # ambiguous or absent; the path half covers absence
-                checked += 1
-                total = len(cited.read_text().splitlines())
-                if hi > total:
-                    failures.append(
-                        f"{rel_doc}:{lineno}: cites {target}:{m.group(2)}"
-                        f"{'-' + m.group(3) if m.group(3) else ''} but "
-                        f"{cited.relative_to(root)} has {total} line(s) — the citation "
-                        f"outlived the lines it named"
-                    )
+        n, q, found = check_doc(root, doc, rooted, targets, shape)
+        checked += n
+        quotes += q
+        failures += found
 
     if checked < MIN_REFS:
         print(
             f"FAIL  extracted only {checked} reference(s) from {len(docs)} document(s), "
             f"fewer than the {MIN_REFS} this repo's prose carries — the extractor is "
             f"matching almost nothing."
+        )
+        return 2
+
+    if quotes < MIN_QUOTES:
+        print(
+            f"FAIL  read only {quotes} quoted citation(s), fewer than the {MIN_QUOTES} "
+            f"docs/threat-model.md alone carries — the quote extractor is matching "
+            f"almost nothing, so a citation that outlived its text would pass."
         )
         return 2
 
@@ -374,7 +516,10 @@ def main() -> int:
         print("  or fix the reference.")
         return 1
 
-    print(f"✓ all {checked} path/target reference(s) across {len(docs)} document(s) resolve")
+    print(
+        f"✓ all {checked} reference(s) across {len(docs)} document(s) resolve, "
+        f"{quotes} of them quoted citations"
+    )
     return 0
 
 

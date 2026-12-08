@@ -5,7 +5,10 @@ repo is not a running system — it is the GitOps source of truth (Helm values,
 kustomize overlays, ArgoCD ApplicationSets, Kyverno policies) that a customer
 **forks** and points a hub cluster at. Every mitigation below is a control that
 lives **in this repo**, cited to the component that implements it, with the
-residual risk a fork should weigh.
+residual risk a fork should weigh. A citation quotes the text it points at,
+`<file>:"<text>"`, and `task docs` fails the moment that file stops holding the
+text exactly once, so a citation cannot go on naming content that has moved or
+gone.
 
 The substrate this catalog deploys onto — the EKS control plane, node security,
 Terraform state, per-tenant IAM — is modeled separately in the
@@ -32,9 +35,13 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   upstream and the fork's edits silently never take effect. Mitigated: every
   applied ApplicationSet resolves its source from
   `{{ index .metadata.annotations "gitops/repo-url" }}` off the ArgoCD cluster
-  Secret (e.g. addons-observability.yaml and siblings), and `check-hardcoded-org.py:89` matches
-  any `repoURL:` pointing at the catalog repo, exiting non-zero under `--blocking`
-  (:167) — wired as the CI **fork-safety** job (ci.yml:122-130). Expected count: 0.
+  Secret (e.g. addons-observability.yaml and siblings), and
+  `scripts/check-hardcoded-org.py:"CATALOG_REPO_URL = re.compile("` matches any
+  `repoURL:` pointing at the catalog repo, exiting non-zero under `--blocking`
+  (`scripts/check-hardcoded-org.py:"if args.blocking: return 1"`) — wired as the CI
+  **fork-safety** job
+  (`.github/workflows/ci.yml:"run: ./scripts/check-hardcoded-org.py --blocking"`).
+  Expected count: 0.
 - **Residual** — the gate is deliberately catalog-only and non-recursive: it does
   not touch `applicationsets/opt-in/` (never applied by app-of-apps) or published
   artifacts (`ghcr.io/nanohype/*`, the eks-agent-platform product repo), which a
@@ -45,10 +52,13 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 
 - **Tampering** — a merged manifest deploys fleet-wide with no further review.
   Mitigated at PR time by a render→validate→scan gate: kustomize/helm render every
-  overlay (ci.yml:335-370), `kubeconform -strict` with **no** `-ignore-missing-schemas`
-  (ci.yml:416-419), and `trivy config` hard-failing on **MEDIUM+** against the
-  *rendered* output (ci.yml:433-438). The workflow itself is least-privilege
-  (`permissions: contents: read`, ci.yml:9-10).
+  overlay (`.github/workflows/ci.yml:"- name: Render manifests"`),
+  `kubeconform -strict` with **no** `-ignore-missing-schemas`
+  (`scripts/kubeconform-scan.sh:"args=(-strict -summary"`), and `trivy config`
+  hard-failing on **MEDIUM+** against the *rendered* output
+  (`.github/workflows/ci.yml:"trivy config --exit-code 1 \ --severity MEDIUM,HIGH,CRITICAL"`).
+  The workflow itself is least-privilege
+  (`.github/workflows/ci.yml:"branches: [main] permissions: contents: read"`).
 - **Elevation of privilege through the CI OIDC token** — `charts` and
   `image-vulnerabilities` grant `id-token: write` so they can assume the ECR
   Public pull role the `ECR_PUBLIC_PULL_ROLE_ARN` repository secret names.
@@ -209,19 +219,22 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
     pods would land where it cannot see them.
 - **Elevation of privilege** — a root or unconstrained pod in a non-exempt
   namespace. Mitigated further by the organization's own rules, as Kyverno
-  ValidatingPolicies, one check each: `runAsNonRoot: true` (require-non-root.yaml:102-110),
-  a CPU limit and a memory limit on every container (require-cpu-limit.yaml:105-116,
-  require-memory-limit.yaml:105-116), readiness and liveness probes on every
-  long-running controller (require-readiness-probe.yaml:137-148,
-  require-liveness-probe.yaml), and the five-label org tier —
-  `app.kubernetes.io/name`, `managed-by`, `component`,
-  `platform.nanohype.dev/environment`, `platform.nanohype.dev/team`
-  (require-labels.yaml:110-126).
+  ValidatingPolicies, one check each: `runAsNonRoot: true`
+  (`policies/kyverno/pod-security-standards/base/require-non-root.yaml:"expression: object.spec.?securityContext.?runAsNonRoot.orValue(false) == true"`),
+  a CPU limit and a memory limit on every container
+  (`policies/kyverno/pod-security-standards/base/require-cpu-limit.yaml:"object.spec.containers.all(c, string(c.?resources.?limits[?'cpu']"`,
+  `policies/kyverno/pod-security-standards/base/require-memory-limit.yaml:"object.spec.containers.all(c, string(c.?resources.?limits[?'memory']"`),
+  readiness and liveness probes on every long-running controller
+  (`policies/kyverno/best-practices/base/require-readiness-probe.yaml:"object.spec.template.spec.containers.all(c, c.?readinessProbe.?periodSeconds.orValue(0) > 0)"`,
+  `policies/kyverno/best-practices/base/require-liveness-probe.yaml:"object.spec.template.spec.containers.all(c, c.?livenessProbe.?periodSeconds.orValue(0) > 0)"`),
+  and the five-label org tier — `app.kubernetes.io/name`, `managed-by`,
+  `component`, `platform.nanohype.dev/environment`, `platform.nanohype.dev/team`
+  (`policies/kyverno/best-practices/base/require-labels.yaml:"'platform.nanohype.dev/team'].all(k, k in object.metadata.?labels.orValue({})"`).
   Base is `[Audit]`; each group's **production overlay patches every
   ValidatingPolicy to `validationActions: [Deny]`** — both
-  `best-practices/overlays/production/kustomization.yaml:8-15` (require-labels and
-  the two probe policies) and
-  `pod-security-standards/overlays/production/kustomization.yaml:8-15`
+  `policies/kyverno/best-practices/overlays/production/kustomization.yaml:"value: [Deny] target: group: policies.kyverno.io kind: ValidatingPolicy"`
+  (require-labels and the two probe policies) and
+  `policies/kyverno/pod-security-standards/overlays/production/kustomization.yaml:"value: [Deny] target: group: policies.kyverno.io kind: ValidatingPolicy"`
   (require-run-as-non-root and the two limit policies).
   `kyverno test` proves each policy passes a compliant and fails a violating
   resource (CI job `kyverno`), and `trivy config` MEDIUM+ backstops the rendered
@@ -260,11 +273,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Mitigated by construction: secrets are pulled at runtime from AWS Secrets Manager
   via a `ClusterSecretStore` with **no auth block and no static keys** — the
   operator authenticates through an EKS Pod Identity association
-  (cluster-secret-store.yaml:9-18). Workloads reference only Secrets Manager keys,
-  never literals (externalsecret.yaml:9-33; the druid keystore password is read
-  back through an env var, :86-111). Cloud IAM is externalized too: the agent
-  operator's `role-arn` is injected from a **cluster-Secret annotation**, so the
-  AWS account ID never lands in git (addons-agent-operator.yaml:89).
+  (`addons/bootstrap/secret-stores/cluster-secret-store.yaml:"provider: aws: service: SecretsManager"`).
+  Workloads reference only Secrets Manager keys, never literals
+  (`catalog/druid/chart/templates/externalsecret.yaml:"remoteRef: key: {{ .Values.secrets.metadata }} property: username"`;
+  the druid keystore password is read back through an env var,
+  `catalog/druid/values.yaml:"druid.server.https.keyManagerPassword=${env:DRUID_TLS_KEYSTORE_PASSWORD}"`).
+  Cloud IAM is externalized too: the agent operator's `role-arn` is injected from
+  a **cluster-Secret annotation**, so the AWS account ID never lands in git
+  (`applicationsets/addons-agent-operator.yaml:"eks.amazonaws.com/role-arn: '{{ index .metadata.annotations "eks-agent-platform/operator-role-arn" }}'"`).
   `no-placeholders.sh` blocks the JVM `changeit` default and `FILL_ME`-class
   sentinels from shipping as config.
 - **Residual** — the architecture is backstopped by an enforced scan: a
@@ -286,14 +302,25 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   bundled runtime rather than shipping one with its dangerous options defaulted
   off: a surface that does not exist needs no refusal, and a refusal is only safe
   for as long as everyone keeps making it correctly.
-  Model access is an explicit `allowedModels` allowlist, not a family
-  wildcard (platform.yaml:35-37), and operator sessions cap at 1h (:41).
+  Model access is an explicit `allowedModels` allowlist, not a family wildcard
+  (`addons/ai-platform/agent-platform/base/platform.yaml:"allowedModels: - us.anthropic.claude-sonnet-5"`),
+  and operator sessions cap at 1h
+  (`addons/ai-platform/agent-platform/base/platform.yaml:"sessionRoleMaxDurationSeconds: 3600"`).
 - **Denial of service (runaway spend)** — a two-tier budget with
   `killSwitchEnabled: true` and `alertThresholdsPercent: [50,80,100]`
-  (platform.yaml:50-52). Grafana **paging** alerts fire the instant the kill-switch
-  stamps (agent-platform.yaml:49-70), when a budget crosses its cap (:108,165), and
-  when evals regress or go stale (:224,284), each linking the recovery runbook
-  (docs/runbooks/ai-platform-budget-killswitch.md).
+  (`addons/ai-platform/agent-platform/base/platform.yaml:"killSwitchEnabled: true alertThresholdsPercent: [50, 80, 100]"`).
+  Grafana alerts **page** the instant the kill-switch stamps
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
+  when a budget breaches its hard cap
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`)
+  and when evals regress
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
+  They open a **ticket** when spend crosses an alert threshold
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`)
+  and when evals go stale or never run
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
+  `dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
+  Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The
   operator runs each Platform's evals under its own `eval-<platform>`
@@ -320,9 +347,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   workloads. Mitigated: each tenant deploy is expected to land in its own
   `druid-<name>` namespace, and the tenant chart's Roles are namespace-scoped with
   **enumerated verbs, never `"*"`** so a new API verb does not silently widen the
-  grant (role.yaml:1-11). Each Role carries one need: discovery, leader election,
-  or the overlord's task runner. Each is bound only to the ServiceAccounts whose
-  pods have that need (rolebinding.yaml:1-12). None grants Secrets, so a
+  grant
+  (`catalog/druid/chart/templates/role.yaml:"They are enumerated, never "*", so a grant does not widen with new API verbs."`).
+  Each Role carries one need: discovery, leader election, or the overlord's task
+  runner. Each is bound only to the ServiceAccounts whose pods have that need
+  (`catalog/druid/chart/templates/rolebinding.yaml:"$holders := dict "discovery" (list "historical" "broker" "overlord")"`).
+  None grants Secrets, so a
   compromised broker or router cannot read the tenant's Secrets through the API.
   Kyverno admission (boundaries 3-4) applies fleet-wide across tenant namespaces.
 - **Residual** — namespace + RBAC scoping is soft isolation on shared nodes; it is
@@ -336,7 +366,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   takes new ServiceAccounts that landing-zone associates with the query and
   ingestion roles.
 - **Residual** — Druid's Jetty runs with its strict SNI host check off
-  (catalog/druid/values.yaml:117), so it no longer refuses a request whose Host
+  (`catalog/druid/values.yaml:"druid.server.http.enforceStrictSNIHostChecking=false"`),
+  so it no longer refuses a request whose Host
   its certificate does not name. TLS and the requested client certificate are
   unchanged. The kubelet probes each pod and the overlord reaches each peon at
   the pod's IP, which the chart's one certificate cannot carry, and with the
@@ -349,10 +380,13 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 
 - **Denial of service** — a node drain or rolling upgrade taking a stateful role
   fully offline. Mitigated: one PodDisruptionBudget per long-running druid role
-  (poddisruptionbudget.yaml:9-11) and soft topology spread across zones
-  (_helpers.tpl:481-492). The resource-limit ValidatingPolicies (boundary 4) cap
-  noisy-neighbor consumption.
-- **Residual** — HA is per-role and single-cluster: PDBs self-gate on `replicas>1`,
+  (`catalog/druid/chart/templates/poddisruptionbudget.yaml:"(list "broker" "router" "coordinator" "overlord" "historical")"`)
+  and soft topology spread across zones
+  (`catalog/druid/chart/templates/_helpers.tpl:"define "druid.component.topologySpread""`).
+  The resource-limit ValidatingPolicies (boundary 4) cap noisy-neighbor
+  consumption.
+- **Residual** — HA is per-role and single-cluster: PDBs self-gate on `replicas>1`
+  (`catalog/druid/chart/templates/_helpers.tpl:"if and $pdb.enabled (gt $replicas 1)"`),
   topology spread is `ScheduleAnyway` (advisory, not hard), and there is no
   cross-region or cross-cluster failover in the catalog. Regional resilience is a
   substrate/landing-zone concern.

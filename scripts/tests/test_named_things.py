@@ -13,9 +13,13 @@ actually contains.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from gateloader import load
 
@@ -24,13 +28,16 @@ gate = load("check-named-things")
 # The prefixes are derived from the tree under test, not from module state, so
 # a caller must supply them. Pinning the real repo's here keeps these unit
 # tests asserting the classification rule rather than the tree's shape.
-ROOTED = gate.rooted_prefixes(pathlib.Path(__file__).resolve().parent.parent.parent)
+REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+ROOTED = gate.rooted_prefixes(REPO, gate.tracked_files(REPO))
 
 
 class ClassifyReference(unittest.TestCase):
     def test_rooted_backtick_is_a_claim(self):
         self.assertTrue(gate.is_repo_path("scripts/check-sync-waves.py", False, ROOTED))
         self.assertTrue(gate.is_repo_path("docs/runbooks/rollback.md", False, ROOTED))
+        # A prefix rule that left `.git` out took `.github/` with it.
+        self.assertTrue(gate.is_repo_path(".github/workflows/ci.yml", False, ROOTED))
 
     def test_bare_convention_name_is_not_a_claim(self):
         # `values.yaml` in this repo's prose means "the addon's values.yaml": a
@@ -133,22 +140,375 @@ class TaskfileTargets(unittest.TestCase):
             )
 
 
-class Citations(unittest.TestCase):
+# What main() derives from a tree's tracked files; the unit tests pin a set.
+SHAPE = gate.shapes(("yaml", "yml", "py", "sh", "md", "tpl"))
+CITATION = SHAPE.citation
+
+
+class LineNumberShapes(unittest.TestCase):
+    """What reads as a citation by line number, and what does not."""
+
     def test_citation_shape_is_recognised(self):
-        m = gate.CITATION.search("wired as the fork-safety job (ci.yml:122-130).")
+        m = CITATION.search("wired as the fork-safety job (ci.yml:122-130).")
         self.assertIsNotNone(m)
+        assert m is not None
         self.assertEqual(m.group(1), "ci.yml")
         self.assertEqual((m.group(2), m.group(3)), ("122", "130"))
 
     def test_single_line_citation(self):
-        m = gate.CITATION.search("the base keeps it at verify-images.yaml:21")
+        m = CITATION.search("the base keeps it at verify-images.yaml:21")
         self.assertIsNotNone(m)
+        assert m is not None
         self.assertEqual((m.group(1), m.group(2), m.group(3)), ("verify-images.yaml", "21", None))
 
     def test_a_version_is_not_a_citation(self):
         # `chart 1.4.2` and `KSV-0012` must not read as file:line.
-        self.assertIsNone(gate.CITATION.search("cert-manager v1.21.1"))
-        self.assertIsNone(gate.CITATION.search("KSV-0012/0023"))
+        self.assertIsNone(CITATION.search("cert-manager v1.21.1"))
+        self.assertIsNone(CITATION.search("KSV-0012/0023"))
+
+    def test_a_template_is_cited_like_any_tracked_file(self):
+        # A fixed extension list left .tpl out, and a Helm template's lines were
+        # cited for months with nothing reading the citation.
+        m = CITATION.search("soft topology spread (_helpers.tpl:481-492)")
+        self.assertIsNotNone(m)
+        assert m is not None
+        self.assertEqual(m.group(1), "_helpers.tpl")
+
+    def test_a_host_and_port_is_not_a_citation(self):
+        # No tracked file ends in .com, so the derived pattern cannot read one.
+        self.assertIsNone(CITATION.search("the API answers at api.example.com:443"))
+
+    def test_a_file_named_alone_is_read(self):
+        # The file a later `(:41)` continues, written with no line of its own.
+        m = SHAPE.filename.search("sessions cap at 1h in platform.yaml (:41)")
+        self.assertIsNotNone(m)
+        assert m is not None
+        self.assertEqual(m.group(0), "platform.yaml")
+        self.assertIsNone(SHAPE.filename.search("the API answers at api.example.com"))
+
+    def test_a_line_number_continuing_a_citation_is_read(self):
+        for text in ("(:167)", "sessions cap at 1h (:41).", "(:108,165)", "an env var, :86-111)."):
+            with self.subTest(text=text):
+                self.assertIsNotNone(gate.BARE_LINE.search(text))
+
+    def test_a_port_or_an_address_is_not_a_continuation(self):
+        for text in (
+            "https://grafana.example.com:3000/d/x",
+            "localhost:8080",
+            "[::1]:9090",
+            "v1.2:3",
+            "ratio 2:1",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(gate.BARE_LINE.search(text))
+
+
+class CheckDoc(unittest.TestCase):
+    """The verdict check_doc gives each citation shape, over a small tree."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._tmp.name)
+        (self.root / "docs").mkdir()
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "gate.py").write_text(
+            "BANDS = {\n    'bootstrap': (0, 2),\n}\n# twice: x\n# twice: x\n"
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def verdict(self, text: str, untracked: str = "") -> tuple[int, int, list[str]]:
+        """check_doc over a document holding `text`, every file but `untracked/` tracked."""
+        doc = self.root / "docs" / "model.md"
+        doc.write_text(text + "\n")
+        tracked = [
+            f
+            for f in self.root.rglob("*")
+            if f.is_file() and not (untracked and f.relative_to(self.root).parts[0] == untracked)
+        ]
+        rooted = gate.rooted_prefixes(self.root, tracked)
+        return gate.check_doc(self.root, doc, rooted, {"docs"}, SHAPE)
+
+    def test_a_quote_the_file_holds_once_resolves(self):
+        checked, quotes, failures = self.verdict('the bands (`scripts/gate.py:"BANDS = {"`)')
+        self.assertEqual((checked, quotes, failures), (1, 1, []))
+
+    def test_a_quote_that_wraps_where_the_file_does_not_resolves(self):
+        # The file breaks the line after the brace and indents the next; the
+        # quote runs on. Whitespace is a layout choice, not content.
+        _, _, failures = self.verdict("""`scripts/gate.py:"BANDS = { 'bootstrap': (0, 2),"`""")
+        self.assertEqual(failures, [])
+
+    def test_a_quote_the_file_no_longer_holds_fails(self):
+        _, _, failures = self.verdict('`scripts/gate.py:"BANDS = ["`')
+        self.assertEqual(len(failures), 1)
+        self.assertIn('scripts/gate.py does not hold "BANDS = ["', failures[0])
+
+    def test_a_quote_the_file_holds_twice_fails(self):
+        _, _, failures = self.verdict('`scripts/gate.py:"# twice: x"`')
+        self.assertEqual(len(failures), 1)
+        self.assertIn("2 times", failures[0])
+
+    def test_a_quote_naming_no_file_fails(self):
+        _, _, failures = self.verdict('`scripts/gone.py:"BANDS = {"`')
+        self.assertEqual(
+            failures, ["docs/model.md:1: `scripts/gone.py` in a quoted citation names no file"]
+        )
+
+    def test_a_bare_filename_names_no_file(self):
+        # gate.py is under scripts/. A citation has to say which file it means.
+        _, _, failures = self.verdict('`gate.py:"BANDS = {"`')
+        self.assertIn("`gate.py` in a quoted citation names no file", failures[0])
+
+    def test_a_quote_resolves_against_the_document_directory_too(self):
+        (self.root / "docs" / "notes.md").write_text("alpha beta\n")
+        _, quotes, failures = self.verdict('`notes.md:"alpha beta"`')
+        self.assertEqual((quotes, failures), (1, []))
+
+    def test_a_quote_without_spaces_is_not_also_read_as_a_path(self):
+        # As a path, `scripts/gate.py:"BANDS"` names nothing on disk.
+        checked, quotes, failures = self.verdict('`scripts/gate.py:"BANDS"`')
+        self.assertEqual((checked, quotes, failures), (1, 1, []))
+
+    def test_a_line_number_inside_a_quote_is_part_of_the_quote(self):
+        (self.root / "scripts" / "notes.py").write_text("# see values.yaml:12 for the default\n")
+        _, quotes, failures = self.verdict('`scripts/notes.py:"see values.yaml:12 for"`')
+        self.assertEqual((quotes, failures), (1, []))
+
+    def test_a_line_citation_fails(self):
+        _, _, failures = self.verdict("the bands (scripts/gate.py:1)")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("`scripts/gate.py:1` cites by line number", failures[0])
+
+    def test_a_range_citation_fails(self):
+        _, _, failures = self.verdict("the bands (scripts/gate.py:1-3)")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("`scripts/gate.py:1-3` cites by line number", failures[0])
+
+    def test_a_line_citation_in_backticks_fails(self):
+        _, _, failures = self.verdict("the bands (`scripts/gate.py:1`)")
+        self.assertTrue(any("cites by line number" in f for f in failures), failures)
+
+    def test_a_line_number_continuing_a_citation_fails(self):
+        _, _, failures = self.verdict(
+            'the role (`scripts/gate.py:"BANDS = {"`) caps sessions at 1h (:41), budgets (:108,165)'
+        )
+        self.assertEqual(len(failures), 2)
+        self.assertIn("`:41` reads as a line of scripts/gate.py, named before it", failures[0])
+
+    def test_a_line_number_continues_the_last_file_named_before_it(self):
+        _, _, failures = self.verdict("`README.md` and then `scripts/gate.py` (:2)")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("`:2` reads as a line of scripts/gate.py", failures[0])
+
+    def test_a_line_number_continues_a_file_named_on_an_earlier_line(self):
+        # A hard-wrapped paragraph: the file on one line, its line on the next.
+        _, _, failures = self.verdict(
+            "the bands are in platform.yaml, and\nsessions cap at 1h (:41)"
+        )
+        self.assertEqual(
+            failures,
+            [
+                "docs/model.md:2: `:41` reads as a line of platform.yaml, named before it — "
+                'quote the text instead: `path:"text"`, or write a port as code'
+            ],
+        )
+
+    def test_a_port_with_no_file_named_before_it_is_not_a_line(self):
+        checked, quotes, failures = self.verdict("the agent scrapes Falco on :8765 (:9443)")
+        self.assertEqual((checked, quotes, failures), (0, 0, []))
+
+    def test_a_blank_line_ends_the_paragraph_that_named_a_file(self):
+        _, _, failures = self.verdict("see `scripts/gate.py`\n\nthe agent scrapes Falco (:8765)")
+        self.assertEqual(failures, [])
+
+    def test_a_heading_ends_the_paragraph_that_named_a_file(self):
+        _, _, failures = self.verdict("see `scripts/gate.py`\n## Ports\nthe agent scrapes (:8765)")
+        self.assertEqual(failures, [])
+
+    def test_a_port_written_as_code_is_not_a_continuation(self):
+        _, _, failures = self.verdict("see `scripts/gate.py`; the webserver listens on (`:8765`)")
+        self.assertEqual(failures, [])
+
+    def test_code_that_is_not_a_path_and_a_quote_is_not_a_quoted_citation(self):
+        # A struct tag, a key and its value, a dotted values key: none names a file.
+        checked, quotes, failures = self.verdict(
+            '`json:"name,omitempty"`, `name:"foo"` and `controller.image:"x"`'
+        )
+        self.assertEqual((checked, quotes, failures), (0, 0, []))
+
+    def test_a_rooted_path_with_no_extension_is_still_a_quoted_citation(self):
+        _, quotes, failures = self.verdict('`scripts/gate:"BANDS = {"`')
+        self.assertEqual(quotes, 1)
+        self.assertEqual(
+            failures, ["docs/model.md:1: `scripts/gate` in a quoted citation names no file"]
+        )
+
+    def test_a_line_anchor_on_a_path_into_the_tree_fails(self):
+        _, _, failures = self.verdict(
+            "[the bands](../scripts/gate.py#L1) and `scripts/gate.py#L1-L3`"
+        )
+        self.assertEqual(len(failures), 2)
+        for failure in failures:
+            self.assertIn("cites by line number", failure)
+
+    def test_a_heading_anchor_is_not_a_line(self):
+        checked, _, failures = self.verdict("[ports](model.md#l10n-and-ports)")
+        self.assertEqual((checked, failures), (1, []))
+
+    def test_a_url_with_a_line_anchor_is_not_read(self):
+        checked, _, failures = self.verdict(
+            "[x](https://github.com/nanohype/eks-gitops/blob/main/scripts/gate.py#L1)"
+        )
+        self.assertEqual((checked, failures), (0, []))
+
+    def test_a_workflow_path_is_checked(self):
+        (self.root / ".github" / "workflows").mkdir(parents=True)
+        (self.root / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+        _, _, failures = self.verdict("`.github/workflows/ci.yml` and `.github/workflows/gone.yml`")
+        self.assertEqual(
+            failures, ["docs/model.md:1: `.github/workflows/gone.yml` names no file or directory"]
+        )
+
+    def test_an_untracked_top_level_directory_is_not_a_root(self):
+        # Generated output is on disk on one machine and absent on the next.
+        (self.root / "build").mkdir()
+        (self.root / "build" / "out.yaml").write_text("x: 1\n")
+        checked, _, failures = self.verdict("`build/gone.yaml`", untracked="build")
+        self.assertEqual((checked, failures), (0, []))
+
+    def test_a_fenced_citation_is_not_read(self):
+        checked, quotes, failures = self.verdict("```\nscripts/gate.py:1 and (:41)\n```")
+        self.assertEqual((checked, quotes, failures), (0, 0, []))
+
+    def test_a_path_that_exists_resolves(self):
+        checked, quotes, failures = self.verdict("the bands live in `scripts/gate.py`")
+        self.assertEqual((checked, quotes, failures), (1, 0, []))
+
+    def test_paths_and_targets_are_still_checked(self):
+        _, _, failures = self.verdict("see `scripts/gone.py` and run `task nope`")
+        self.assertEqual(
+            failures,
+            [
+                "docs/model.md:1: `scripts/gone.py` names no file or directory",
+                "docs/model.md:1: `task nope` names no target the Taskfile defines",
+            ],
+        )
+
+
+class Main(unittest.TestCase):
+    """main() over a tree git tracks: the floors, and the exit status a run earns."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._tmp.name)
+        (self.root / "Taskfile.yaml").write_text(
+            "version: '3'\ntasks:\n  docs:\n    cmds: [true]\n"
+        )
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "gate.py").write_text("BANDS = {}\n")
+        (self.root / "README.md").write_text(
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n'
+        )
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.floors = mock.patch.multiple(gate, MIN_DOCS=1, MIN_REFS=2, MIN_QUOTES=1)
+        self.floors.start()
+
+    def tearDown(self):
+        self.floors.stop()
+        self._tmp.cleanup()
+
+    def run_gate(self) -> tuple[int, str]:
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = gate.main(["--root", str(self.root)])
+        return code, out.getvalue()
+
+    def test_a_clean_tree_passes_and_states_its_counts(self):
+        code, out = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertIn(
+            "all 2 reference(s) across 1 document(s) resolve, 1 of them quoted citations", out
+        )
+
+    def test_a_stale_citation_fails_the_run(self):
+        (self.root / "scripts" / "gate.py").write_text("BANDS = {'x': (0, 1)}\n")
+        code, out = self.run_gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn('scripts/gate.py does not hold "BANDS = {}"', out)
+
+    def test_a_line_citation_fails_the_run(self):
+        (self.root / "README.md").write_text(
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"` (scripts/gate.py:1).\n'
+        )
+        code, out = self.run_gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn("`scripts/gate.py:1` cites by line number", out)
+
+    def test_a_template_cited_by_line_fails_the_run(self):
+        # The extensions come from the tracked files, so a .tpl is read the
+        # moment the tree carries one.
+        (self.root / "scripts" / "_helpers.tpl").write_text('{{- define "x" -}}\n')
+        (self.root / "README.md").write_text(
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"` (_helpers.tpl:1).\n'
+        )
+        code, out = self.run_gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn("`_helpers.tpl:1` cites by line number", out)
+
+    def test_too_few_quoted_citations_cannot_pass(self):
+        with mock.patch.object(gate, "MIN_QUOTES", 2):
+            code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("read only 1 quoted citation(s), fewer than the 2", out)
+
+    def test_too_few_references_cannot_pass(self):
+        with mock.patch.object(gate, "MIN_REFS", 3):
+            code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("extracted only 2 reference(s)", out)
+
+    def test_too_few_documents_cannot_pass(self):
+        with mock.patch.object(gate, "MIN_DOCS", 2):
+            code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("found 1 markdown file(s), fewer than the 2", out)
+
+    def test_a_taskfile_with_no_targets_cannot_pass(self):
+        (self.root / "Taskfile.yaml").write_text("version: '3'\n")
+        code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("read no task targets", out)
+
+    def test_a_repository_tracking_nothing_cannot_run(self):
+        with tempfile.TemporaryDirectory() as empty:
+            subprocess.run(["git", "init", "-q", empty], check=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as caught:
+                gate.main(["--root", empty])
+        self.assertEqual(caught.exception.code, gate.CANNOT_RUN)
+        self.assertIn("reports no tracked files", out.getvalue())
+
+    def test_without_git_the_population_is_unknown(self):
+        out = io.StringIO()
+        with (
+            mock.patch.object(gate.shutil, "which", return_value=None),
+            contextlib.redirect_stdout(out),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            gate.main(["--root", str(self.root)])
+        self.assertEqual(caught.exception.code, gate.CANNOT_RUN)
+        self.assertIn("git is not on PATH", out.getvalue())
+
+    def test_a_tree_git_does_not_track_cannot_run(self):
+        with tempfile.TemporaryDirectory() as bare:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as caught:
+                gate.main(["--root", bare])
+        self.assertEqual(caught.exception.code, gate.CANNOT_RUN)
+        self.assertIn("Cannot run", out.getvalue())
 
 
 if __name__ == "__main__":
