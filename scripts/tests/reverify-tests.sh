@@ -3592,6 +3592,108 @@ rejects "floor route: resolve the gateway's names from its own namespace" test_f
   test_an_agent_naming_the_gateway_by_its_bare_name_fails
 res $F
 
+# The ticket backs the page: the alarm contract's priorities, as Falco numbers
+# them on the counter, reverted at each decision holding them to the page's.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            dimensions=tuple(str(d) for d in listed(raw["dimensions"])),\n            priorities=tuple(str(p) for p in listed(raw["priorities"])),\n',
+              '            dimensions=tuple(str(d) for d in listed(raw["dimensions"])),\n            priorities=tuple(str(p) for p in raw["priorities"]),\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: read a string as the ticket's priorities" test_falco_floor_alarm \
+  test_a_contract_with_a_string_for_a_list_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            dimensions=tuple(str(d) for d in listed(raw["dimensions"])),\n',
+              '            dimensions=tuple(str(d) for d in raw["dimensions"]),\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: read a string as the ticket's dimensions" test_falco_floor_alarm \
+  test_a_contract_with_a_string_for_a_list_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if p not in written\n',
+              '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: accept a ticket priority Falco never writes" test_falco_floor_alarm \
+  test_a_priority_falco_never_writes_on_the_counter_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if number not in contract.priorities\n',
+              '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: let the ticket miss a priority the page reads" test_falco_floor_alarm \
+  test_a_ticket_missing_a_priority_the_page_reads_is_a_finding \
+  test_a_ticket_that_does_not_back_the_page_fails_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if p in written and p not in paged\n',
+              '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: let the ticket read priorities the page does not" test_falco_floor_alarm \
+  test_a_ticket_reading_a_priority_the_page_does_not_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    written = {str(number): name for number, name in enumerate(rulesets.SEVERITY)}\n',
+              '    written = {str(number): name for number, name in enumerate(rulesets.SEVERITY, 1)}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: number Falco's priorities from one" test_falco_floor_alarm \
+  test_the_shipped_contracts_read_the_same_detections \
+  test_falco_numbers_a_priority_by_its_place_in_falcos_order
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    paged = {str(rulesets.rank(p)): p for p in page.priorities if rulesets.rank(p) >= 0}\n',
+              '    paged = {str(rulesets.rank(p)): p for p in page.priorities}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: hold a page name Falco does not write against the ticket" test_falco_floor_alarm \
+  test_a_page_name_falco_does_not_write_is_left_to_falcos_own_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    findings = ticket_backs_page(contract, page)\n',
+              '    findings: list[str] = []\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: run without holding the ticket to the page" test_falco_floor_alarm \
+  test_a_ticket_that_does_not_back_the_page_fails_once
+res $F
+
+
 
 
 # A chart repository that could not be read says nothing about the controller

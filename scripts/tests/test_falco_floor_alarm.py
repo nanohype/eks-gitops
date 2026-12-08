@@ -280,12 +280,67 @@ class TheContract(unittest.TestCase):
         raw["dimensions"] = 7
         self.assertIn("lacks or misshapes", gate.load_contract(self.write(json.dumps(raw))))
 
+    def test_a_contract_with_a_string_for_a_list_is_a_finding(self):
+        for key, value in (("dimensions", "ClusterName"), ("priorities", "012")):
+            with self.subTest(key=key):
+                raw = json.loads(gate.CONTRACT.read_text())
+                raw[key] = value
+                self.assertIn("lacks or misshapes", gate.load_contract(self.write(json.dumps(raw))))
+
     def test_a_contract_with_a_string_for_a_flag_is_a_finding(self):
         for key, value in (("firstValueRetained", "yes"), ("maxDimensions", "30")):
             with self.subTest(key=key):
                 raw = json.loads(gate.CONTRACT.read_text())
                 raw[key] = value
                 self.assertIn("must be a boolean", gate.load_contract(self.write(json.dumps(raw))))
+
+
+class TheTicketAndThePage(unittest.TestCase):
+    def test_the_shipped_contracts_read_the_same_detections(self):
+        contract, page = gate.load_contract(), gate.load_page_contract()
+        assert isinstance(contract, gate.Contract) and isinstance(page, gate.PageContract)
+        self.assertEqual(gate.ticket_backs_page(contract, page), [])
+
+    def test_falco_numbers_a_priority_by_its_place_in_falcos_order(self):
+        page = dataclasses.replace(PAGE, priorities=("Error", "Debug"))
+        contract = dataclasses.replace(CONTRACT, priorities=("3", "7"))
+        self.assertEqual(gate.ticket_backs_page(contract, page), [])
+
+    def test_a_ticket_missing_a_priority_the_page_reads_is_a_finding(self):
+        contract = dataclasses.replace(CONTRACT, priorities=("0", "1"))
+        self.assertEqual(
+            gate.ticket_backs_page(contract, PAGE),
+            [
+                "the page reads Critical events and the ticket does not read priority 2, Falco's "
+                "number for Critical, so no ticket backs those pages"
+            ],
+        )
+
+    def test_a_ticket_reading_a_priority_the_page_does_not_is_a_finding(self):
+        contract = dataclasses.replace(CONTRACT, priorities=("0", "1", "2", "3"))
+        self.assertEqual(
+            gate.ticket_backs_page(contract, PAGE),
+            [
+                "the ticket reads priority 3 (error), which the page does not read, so it tickets "
+                "detections no page raised"
+            ],
+        )
+
+    def test_a_priority_falco_never_writes_on_the_counter_is_a_finding(self):
+        for written in ("Critical", "02", "8", "-1"):
+            with self.subTest(written=written):
+                contract = dataclasses.replace(CONTRACT, priorities=("0", "1", "2", written))
+                self.assertEqual(
+                    gate.ticket_backs_page(contract, PAGE),
+                    [
+                        f"the ticket reads priority {written!r} on the counter, which Falco never "
+                        f"writes: the label is a priority's number, 0 (emergency) to 7 (debug)"
+                    ],
+                )
+
+    def test_a_page_name_falco_does_not_write_is_left_to_falcos_own_finding(self):
+        page = dataclasses.replace(PAGE, priorities=("Emergency", "Alert", "Critical", "Urgent"))
+        self.assertEqual(gate.ticket_backs_page(CONTRACT, page), [])
 
 
 class ThePageContract(unittest.TestCase):
@@ -1072,6 +1127,18 @@ class TheGateRunWhole(unittest.TestCase):
         with mock.patch.object(gate, "load_contract", return_value="contract.json is broken"):
             code, out = self.run_gate()
         self.assertEqual((code, out), (1, "FAIL  contract.json is broken\n"))
+
+    def test_a_ticket_that_does_not_back_the_page_fails_once(self):
+        contract = dataclasses.replace(CONTRACT, priorities=("0", "1"))
+        with mock.patch.object(gate, "load_contract", return_value=contract):
+            code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            out.count(
+                "FAIL  the page reads Critical events and the ticket does not read priority 2"
+            ),
+            1,
+        )
 
     def test_an_unreadable_page_contract_fails(self):
         with mock.patch.object(gate, "load_page_contract", return_value="page.json is broken"):
