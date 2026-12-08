@@ -136,6 +136,18 @@ spec:
                 - op: replace
                   path: /spec/datasource/jsonData/defaultRegion
                   value: '{{ index .metadata.labels "region" }}'
+            # AgentBudgetSpendUnreadable pages in production, where an unread
+            # budget guards live spend, and opens a ticket on every other cluster,
+            # where BudgetPolicies may run with no cost pipeline by design. The
+            # group holds that one rule, so index 0 names it; rendertest holds the
+            # patch for every environment and the group to its one rule.
+            - target:
+                kind: GrafanaAlertRuleGroup
+                name: agent-platform-budget-read
+              patch: |-
+                - op: replace
+                  path: /spec/rules/0/labels/severity
+                  value: '{{ if eq (index .metadata.labels "environment") "production" }}page{{ else }}ticket{{ end }}'
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .namespace }}'

@@ -265,7 +265,7 @@ tasks:
       - ./scripts/check-label-values.py
 
   validate:appset-render:
-    desc: "Appset render gate — render the appset template strings (Karpenter patch, argo-workflows/loki/tempo buckets, ai-platform prune templatePatch)"
+    desc: "Appset render gate — render the appset template strings (Karpenter patch, argo-workflows/loki/tempo buckets, ai-platform prune templatePatch, budget-read severity)"
     dir: applicationsets/rendertest
     cmds:
       - go test ./...

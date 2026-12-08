@@ -48,9 +48,11 @@ The current reading is written to `BudgetPolicy.status`:
 ## When spend cannot be read
 
 The operator counts each tick on which it could not read a policy's spend on
-`agents_budget_spend_unreadable_total`, and `AgentBudgetSpendUnreadable` pages on
-it. On such a tick the budget is not evaluated against real spend, so the
-kill-switch cannot fire. Three things count:
+`agents_budget_spend_unreadable_total`, and `AgentBudgetSpendUnreadable` fires on
+it: a page in production, and a ticket on every other cluster, where
+BudgetPolicies may run with no cost pipeline by design. On such a tick the budget
+is not evaluated against real spend, so the kill-switch cannot fire. Three things
+count:
 
 - **A reconcile that failed.** `BudgetReconciled` is `False` with reason
   `ReconcileFailed`, and its message names the error, usually a query refused
@@ -59,11 +61,11 @@ kill-switch cannot fire. Three things count:
   lists the grants that query needs. Without KMS `GenerateDataKey` on the
   account's cost key, every query fails when it writes its results.
 - **No cost-pipeline outputs in SSM.** The policy reconciles without error, with
-  a CUR leg of zero. The page stays until the cost pipeline publishes its outputs.
+  a CUR leg of zero. The alert stays until the cost pipeline publishes its outputs.
 - **No cluster name.** The operator refuses to start without one, so this is a
   second guard. If it fires, every policy fails at once.
 
-The page clears two hours after the last unread tick.
+The alert clears two hours after the last unread tick.
 
 ```bash
 # Why the last tick failed, if it did
