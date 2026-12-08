@@ -18,3 +18,13 @@ podDisruptionBudget:
   minAvailable: 1
 
 enableServiceMutatorWebhook: false
+
+# The webhook's serving certificate comes from cert-manager. Left to the chart it
+# is generated at render time, with genCA and genSignedCert, and kept only by a
+# lookup that finds nothing under helm template, so every repo-server render
+# would mint a new CA and certificate and self-heal would apply them. The Secret
+# the controller serves from and the caBundle in both webhook configurations then
+# land one after the other, and admission through the webhook fails between
+# them. cert-manager issues the certificate in the cluster, and its cainjector
+# writes the CA into each webhook's caBundle.
+enableCertManager: true

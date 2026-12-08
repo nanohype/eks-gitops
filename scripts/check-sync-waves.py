@@ -239,6 +239,16 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         "addons-bootstrap.yaml",
         {"addons-agent-operator.yaml": "the operator chart renders a ServiceMonitor"},
     ),
+    # The cert-manager chart, a bootstrap element, installs its CRDs
+    # (installCRDs: true).
+    CrdEdge(
+        "cert-manager.io",
+        "addons-bootstrap.yaml",
+        {
+            "addons-networking.yaml": "aws-load-balancer-controller renders the Issuers and "
+            "Certificate for its webhook (enableCertManager)",
+        },
+    ),
     # The external-secrets chart, a bootstrap element, installs its CRDs.
     CrdEdge(
         "external-secrets.io",

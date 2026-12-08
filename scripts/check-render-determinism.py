@@ -136,21 +136,6 @@ NONDETERMINISTIC: dict[str, Known] = {
             "(controller.mutatingWebhook.certManager.enable)"
         ),
     ),
-    "addons/networking/aws-load-balancer-controller": Known(
-        paths={
-            "admissionregistration.k8s.io/v1/MutatingWebhookConfiguration/"
-            "aws-load-balancer-webhook": CA_BUNDLES,
-            "admissionregistration.k8s.io/v1/ValidatingWebhookConfiguration/"
-            "aws-load-balancer-webhook": CA_BUNDLES,
-            "v1/Secret/kube-system/aws-load-balancer-tls": CERT,
-        },
-        why=(
-            "aws-load-balancer-controller generates its webhook's CA and serving "
-            "certificate with genCA and genSignedCert, and both webhook configurations "
-            "carry that CA as their caBundle"
-        ),
-        removed_by="the certificate through cert-manager (enableCertManager)",
-    ),
 }
 
 Rendered = tuple[bool, str, str]  # (ok, message, manifest), as render-addons.template returns
