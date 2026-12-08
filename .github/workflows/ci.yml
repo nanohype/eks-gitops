@@ -1118,9 +1118,10 @@ jobs:
       # bump that starts rendering a ServiceMonitor cannot ship unprotected. It
       # also fails a rendered kind that is neither built in, as
       # scripts/builtinkinds names those, nor defined by a CRD an Application
-      # installs. It needs the chart cache, helm, kustomize and Go, which is this
-      # job.
-      - name: Every CRD consumer the fleet renders is recorded, and every kind it renders is served
+      # installs, and a PriorityClass a rendered pod names that neither the API
+      # server nor an ApplicationSet at a lower wave than the pod's own creates.
+      # It needs the chart cache, helm, kustomize and Go, which is this job.
+      - name: Every CRD consumer the fleet renders is recorded, every kind it renders is served, and every class its pods name comes first
         run: ./scripts/check-sync-waves.py --rendered
       # The repo-server renders again on every manifest-cache miss, and a chart
       # that generates a seed or a certificate at render time generates a new
@@ -1449,8 +1450,8 @@ jobs:
   # argo-workflows/loki/tempo bucket injection (with- and without-bucket
   # fixtures), the addons-ai-platform.yaml prune templatePatch (every element,
   # plus a synthetic element on each autoPrune arm), and the dashboards
-  # AgentBudgetSpendUnreadable severity, page in production and ticket in
-  # every other environment.
+  # AgentBudgetSpendUnreadable severity, ticket on hub, development and staging
+  # and page on every other label, a missing, empty or unknown one included.
   appset-render:
     name: Appset render (ApplicationSet template strings)
     runs-on: ubuntu-latest

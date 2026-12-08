@@ -49,10 +49,11 @@ The current reading is written to `BudgetPolicy.status`:
 
 The operator counts each tick on which it could not read a policy's spend on
 `agents_budget_spend_unreadable_total`, and `AgentBudgetSpendUnreadable` fires on
-it: a page in production, and a ticket on every other cluster, where
-BudgetPolicies may run with no cost pipeline by design. On such a tick the budget
-is not evaluated against real spend, so the kill-switch cannot fire. Three things
-count:
+it: a ticket on hub, development and staging clusters, where BudgetPolicies
+may run with no cost pipeline by design, and a page on every other, production
+and any cluster whose environment label is missing, empty or unknown included.
+On such a tick the budget is not evaluated against real spend, so the
+kill-switch cannot fire. Three things count:
 
 - **A reconcile that failed.** `BudgetReconciled` is `False` with reason
   `ReconcileFailed`, and its message names the error, usually a query refused

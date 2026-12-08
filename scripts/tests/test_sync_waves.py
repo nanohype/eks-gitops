@@ -569,7 +569,7 @@ kind: Thing
 ---
 {}
 """
-        kinds, crds = sw.manifest_kinds(text)
+        kinds, crds = sw.manifest_kinds(sw.manifest_objects(text))
         self.assertEqual(
             kinds,
             {
@@ -584,6 +584,205 @@ kind: Thing
         self.assertIn("workflowtemplates", sw.plurals("WorkflowTemplate"))
         self.assertIn("policies", sw.plurals("Policy"))
         self.assertIn("ingresses", sw.plurals("Ingress"))
+
+
+class PriorityClassesInARender(unittest.TestCase):
+    """The classes a render creates, and the ones its pods name."""
+
+    STREAM = """
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: platform-critical}
+value: 1000000
+---
+apiVersion: example.io/v1
+kind: PriorityClass
+metadata: {name: not-a-scheduling-class}
+---
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      priorityClassName: platform-critical
+      containers: [{name: a}]
+---
+apiVersion: batch/v1
+kind: CronJob
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec: {priorityClassName: from-a-cronjob, containers: [{name: b}]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+spec:
+  template:
+    spec: {priorityClassName: from-a-custom-resource, containers: [{name: c}]}
+---
+apiVersion: v1
+kind: List
+items:
+  - {priorityClassName: in-a-list, containers: []}
+  - {priorityClassName: "", containers: [{name: unnamed}]}
+  - {priorityClassName: 7, containers: [{name: not-a-name}]}
+  - {containers: [{name: none-named}]}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+spec:
+  versions:
+    - schema:
+        openAPIV3Schema:
+          properties:
+            priorityClassName: {type: string}
+            containers: {type: array}
+"""
+
+    def test_a_pod_spec_is_any_mapping_with_a_list_of_containers(self):
+        objects = sw.manifest_objects(self.STREAM)
+        names = [str(spec.get("priorityClassName")) for spec in sw.pod_specs(objects)]
+        self.assertEqual(
+            names,
+            [
+                "platform-critical",
+                "from-a-cronjob",
+                "from-a-custom-resource",
+                "in-a-list",
+                "",
+                "7",
+                "None",
+            ],
+        )
+        self.assertEqual(list(sw.pod_specs("containers")), [])
+
+    def test_the_classes_created_and_the_classes_named(self):
+        created, named = sw.priority_classes(sw.manifest_objects(self.STREAM))
+        self.assertEqual(created, {"platform-critical"})
+        self.assertEqual(
+            named,
+            {"platform-critical", "from-a-cronjob", "from-a-custom-resource", "in-a-list"},
+        )
+
+    def test_the_group_an_api_version_names(self):
+        self.assertEqual(sw.api_group({"apiVersion": "scheduling.k8s.io/v1"}), "scheduling.k8s.io")
+        self.assertEqual(sw.api_group({"apiVersion": "v1"}), "")
+        self.assertEqual(sw.api_group({}), "")
+
+
+class FleetClassUses(unittest.TestCase):
+    CLASSES = (
+        "apiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: critical}\n"
+        "---\napiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: standard}\n"
+    )
+
+    @staticmethod
+    def pod(name: str) -> str:
+        return f"apiVersion: v1\nkind: Pod\nspec: {{priorityClassName: {name}, containers: []}}\n"
+
+    def test_each_class_with_who_creates_it_and_who_names_it(self):
+        fleet = sw.Fleet()
+        fleet.add(("classes.yaml", "addons/bootstrap/priority-classes"), self.CLASSES)
+        fleet.add(("again.yaml", "elsewhere"), self.CLASSES.split("---")[0])
+        fleet.add(("boot.yaml", "addons/bootstrap/cert-manager"), self.pod("critical"))
+        fleet.add(("obs.yaml", "addons/observability/loki"), self.pod("standard"))
+        fleet.add(("ops.yaml", "addons/operations/karpenter"), self.pod("system-cluster-critical"))
+        fleet.add(("ops.yaml", "addons/operations/typo"), self.pod("platfrom-standard"))
+        fleet.add(("obs.yaml", "addons/observability/typo"), self.pod("platfrom-standard"))
+        uses, missing = fleet.class_uses()
+        self.assertEqual(
+            uses,
+            {
+                ("critical", "classes.yaml", "boot.yaml"),
+                ("critical", "again.yaml", "boot.yaml"),
+                ("standard", "classes.yaml", "obs.yaml"),
+            },
+        )
+        self.assertEqual(
+            missing,
+            {
+                "platfrom-standard": {
+                    ("ops.yaml", "addons/operations/typo"),
+                    ("obs.yaml", "addons/observability/typo"),
+                }
+            },
+        )
+
+
+class PriorityClassProblems(unittest.TestCase):
+    WAVES = {"classes.yaml": -1, "late.yaml": 5, "boot.yaml": 0, "security.yaml": 10}
+
+    def test_a_class_created_ahead_of_every_pod_naming_it(self):
+        uses = {
+            ("critical", "classes.yaml", "boot.yaml"),
+            ("critical", "classes.yaml", "security.yaml"),
+        }
+        problems, lines = sw.priority_class_problems(uses, {}, self.WAVES)
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            lines,
+            [
+                f"  ok          {'critical':24} classes.yaml @-1 -> boot.yaml @0",
+                f"  ok          {'critical':24} classes.yaml @-1 -> security.yaml @10",
+            ],
+        )
+
+    def test_a_class_created_with_or_after_a_pod_naming_it(self):
+        uses = {
+            ("critical", "late.yaml", "boot.yaml"),
+            ("critical", "boot.yaml", "boot.yaml"),
+        }
+        problems, lines = sw.priority_class_problems(uses, {}, self.WAVES)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(
+            "boot.yaml (wave 0) renders pods naming PriorityClass critical but is not created "
+            "after boot.yaml (wave 0), which creates it",
+            problems[0],
+        )
+        self.assertIn("refuses those pods until the class exists", problems[0])
+        self.assertEqual(lines, [f"  CONFLICT    {'critical':24} boot.yaml @0 -> boot.yaml @0"])
+
+    def test_the_earliest_of_several_creators_is_the_one_a_pod_waits_for(self):
+        uses = {
+            ("critical", "late.yaml", "security.yaml"),
+            ("critical", "classes.yaml", "security.yaml"),
+        }
+        problems, lines = sw.priority_class_problems(uses, {}, self.WAVES)
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            lines, [f"  ok          {'critical':24} classes.yaml @-1 -> security.yaml @10"]
+        )
+
+    def test_a_wave_that_cannot_be_read(self):
+        uses = {("critical", "classes.yaml", "unannotated.yaml")}
+        problems, lines = sw.priority_class_problems(uses, {}, self.WAVES)
+        self.assertEqual(
+            problems,
+            [
+                "PriorityClass critical: unannotated.yaml is not an ApplicationSet with a "
+                "sync-wave annotation, so when its Applications are created cannot be read"
+            ],
+        )
+        self.assertEqual(lines, [f"  UNREAD      {'critical':24} classes.yaml -> unannotated.yaml"])
+
+    def test_a_class_nothing_creates(self):
+        missing = {"typo": {("b.yaml", "addons/b"), ("a.yaml", "addons/a")}}
+        problems, lines = sw.priority_class_problems(set(), missing, self.WAVES)
+        self.assertEqual(
+            problems,
+            [
+                "a.yaml (addons/a), b.yaml (addons/b) renders pods naming PriorityClass typo, "
+                "which neither an Application nor the API server creates: the API server "
+                "refuses every one of those pods"
+            ],
+        )
+        self.assertEqual(lines, [f"  MISSING     {'typo':24} <- a.yaml, b.yaml"])
+
+    def test_the_classes_the_api_server_creates(self):
+        self.assertEqual(
+            sw.SYSTEM_PRIORITY_CLASSES, {"system-node-critical", "system-cluster-critical"}
+        )
 
 
 class FleetEdges(unittest.TestCase):
@@ -894,24 +1093,32 @@ class RenderFleet(unittest.TestCase):
 class CheckRendered(unittest.TestCase):
     EDGES = {("policies.kyverno.io", "addons-security.yaml", "kyverno-policies.yaml")}
     BUILTIN = ("v0.37.3", frozenset({("", "ConfigMap")}))
+    USES = {("platform-critical", "addons-bootstrap-kustomize.yaml", "addons-bootstrap.yaml")}
+    WAVES = {"addons-bootstrap-kustomize.yaml": -1, "addons-bootstrap.yaml": 0}
 
     def run_with(self, fleet: Any, failures: list[str]) -> tuple[int, str, str]:
         with (
             mock.patch.object(sw, "builtin_kinds", return_value=self.BUILTIN),
             mock.patch.object(sw, "render_fleet", return_value=(fleet, failures)),
+            mock.patch.object(
+                sw, "read_catalog", return_value=sw.Catalog(appset_waves=dict(self.WAVES))
+            ),
         ):
             return quiet(sw.check_rendered)
 
-    @staticmethod
+    @classmethod
     def fleet(
+        cls,
         edges: set[tuple[str, str, str]],
         renders: bool = True,
         unserved: dict[tuple[str, str], set[tuple[str, str]]] | None = None,
+        uses: set[tuple[str, str, str]] | None = None,
     ) -> Any:
         return types.SimpleNamespace(
             renders={("a", "b"): set()} if renders else {},
             edges=lambda: edges,
             unserved=lambda builtin: unserved or {},
+            class_uses=lambda: (cls.USES if uses is None else uses, {}),
         )
 
     def test_a_program_that_cannot_answer_renders_nothing(self):
@@ -942,7 +1149,25 @@ class CheckRendered(unittest.TestCase):
         code, out, err = self.run_with(self.fleet(self.EDGES | {("g.io", "p.yaml", "c.yaml")}), [])
         self.assertEqual(code, 1)
         self.assertIn("UNRECORDED", out)
-        self.assertIn("difference(s) between the renders, CRD_PRECEDENCE and the kinds", err)
+        self.assertIn("finding(s) in what the fleet renders", err)
+
+    def test_a_derivation_that_named_no_class(self):
+        code, out, _ = self.run_with(self.fleet(self.EDGES, uses=set()), [])
+        self.assertEqual(code, sw.gatelib.CANNOT_RUN)
+        self.assertIn("no pod in the 1 Application(s) rendered names a PriorityClass", out)
+
+    def test_a_class_created_too_late_fails(self):
+        late = {("platform-critical", "addons-bootstrap.yaml", "addons-bootstrap-kustomize.yaml")}
+        recorded = sw.recorded_edges(sw.CRD_PRECEDENCE)
+        code, out, err = self.run_with(self.fleet(recorded, uses=late), [])
+        self.assertEqual(code, 1)
+        self.assertIn("CONFLICT    platform-critical", out)
+        self.assertIn("1 finding(s) in what the fleet renders", err)
+        self.assertIn(
+            "addons-bootstrap-kustomize.yaml (wave -1) renders pods naming PriorityClass "
+            "platform-critical but is not created after addons-bootstrap.yaml (wave 0)",
+            err,
+        )
 
     def test_a_kind_nothing_serves_fails(self):
         recorded = sw.recorded_edges(sw.CRD_PRECEDENCE)
@@ -950,7 +1175,7 @@ class CheckRendered(unittest.TestCase):
         code, out, err = self.run_with(self.fleet(recorded, unserved=unserved), [])
         self.assertEqual(code, 1)
         self.assertIn("UNSERVED   X (x.io) <- c.yaml, d.yaml", out)
-        self.assertIn("1 difference(s)", err)
+        self.assertIn("1 finding(s)", err)
         self.assertIn("serves only once a CRD defines it", err)
 
     def test_the_record_and_the_renders_agree(self):
@@ -961,6 +1186,12 @@ class CheckRendered(unittest.TestCase):
         self.assertIn("1 kinds are built in (client-go v0.37.3)", out)
         self.assertIn("recorded   portal-tenants.yaml", out)
         self.assertNotIn("UNSERVED", out)
+        self.assertIn(
+            f"  ok          {'platform-critical':24} addons-bootstrap-kustomize.yaml @-1 -> "
+            "addons-bootstrap.yaml @0",
+            out,
+        )
+        self.assertIn("every PriorityClass a pod names is created before it", out)
 
 
 class Main(unittest.TestCase):

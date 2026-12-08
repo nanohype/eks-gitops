@@ -66,11 +66,14 @@ the next wave once the ApplicationSets in the current one have generated their
 Applications, not once those have synced, so waves do not make one Application wait for
 another's sync. An Application that renders a kind whose CRD another installs carries
 `SkipDryRunOnMissingResource=true` and ten retries instead; `scripts/check-sync-waves.py`
-records every such consumer in `CRD_PRECEDENCE` and holds both.
+records every such consumer in `CRD_PRECEDENCE` and holds both. A pod that names a
+PriorityClass the cluster does not have is refused outright, so the PriorityClasses are
+created first, at -1, and the same script fails a class a rendered pod names unless the
+API server or an ApplicationSet at a lower wave than the pod's own creates it.
 
 ```mermaid
 graph LR
-    A[Wave 0-2: Bootstrap] --> B[Wave 1: Networking]
+    A[Wave -1 to 2: Bootstrap] --> B[Wave 1: Networking]
     B --> C[Wave 5: Karpenter]
     C --> D[Wave 10-12: Security]
     D --> W[Wave 13: Argo Workflows CRDs]
@@ -85,10 +88,11 @@ graph LR
 
 | Wave | Category | Components |
 |------|----------|------------|
+| -1 | Bootstrap | storage-classes, priority-classes, portal-reader |
 | 0 | Bootstrap | cert-manager, external-secrets, prometheus-operator-crds |
 | 1 | Networking | Cilium, ALB Controller, External DNS |
 | 1 | Bootstrap | Secret stores (the ClusterSecretStores) |
-| 2 | Bootstrap | metrics-server, reloader, storage-classes, priority-classes, portal-reader |
+| 2 | Bootstrap | metrics-server, reloader |
 | 5 | Karpenter | Karpenter (nodes ready before workloads) |
 | 10-12 | Security | Kyverno (10), Trivy Operator (11), Falco (12) |
 | 13 | CRDs | Argo Workflows CRDs (ahead of the operator chart that declares argoproj.io CRs) |

@@ -2,6 +2,15 @@
 
 deploymentMode: SingleBinary
 
+# platform-standard (value 100000, addons/bootstrap/priority-classes) for every
+# Loki pod. The chart's global value reaches the single binary and the gateway;
+# the canary and the two caches read only their own key, so each sets it below.
+# Loki holds the cluster's logs, and the canary is the one end-to-end read on its
+# write path. At the default, tenant-standard (value 0), a tenant-critical pod
+# (value 10000) could preempt any of them.
+global:
+  priorityClassName: platform-standard
+
 loki:
   auth_enabled: false
   commonConfig:
@@ -104,6 +113,8 @@ lokiCanary:
     prometheus.io/scrape: "true"
     prometheus.io/port: "3500"
     prometheus.io/path: /metrics
+  # The chart's global priorityClassName does not reach the canary.
+  priorityClassName: platform-standard
   resources:
     requests:
       cpu: 10m
@@ -130,6 +141,8 @@ test:
 
 # Caches
 chunksCache:
+  # The chart's global priorityClassName does not reach the caches.
+  priorityClassName: platform-standard
   resources:
     requests:
       cpu: 50m
@@ -142,6 +155,8 @@ chunksCache:
       operator: Exists
 
 resultsCache:
+  # The chart's global priorityClassName does not reach the caches.
+  priorityClassName: platform-standard
   resources:
     requests:
       cpu: 50m
