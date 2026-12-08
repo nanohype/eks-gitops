@@ -1,0 +1,243 @@
+# eks-agent-platform model gateway — Grafana-managed SLO / burn-rate alert
+# rules, on the portal's pattern (dashboards/hub/alerting/portal.yaml): each burn
+# rule is a dual-window check encoded with PromQL `> bool` products, divides by
+# clamp_min(<denominator>, 0.001), the org's sliDenominatorFloor, and ends in a
+# minimum-traffic gate of about one request a minute over the long window.
+#
+# Two objectives, both over 30 days, each measured on the dashboard that
+# displays it (dashboards/base/platform/agent-model-gateway.yaml):
+#
+#   availability — 99.5% of requests succeed (budget 0.005). The extproc
+#     records every request it does not complete with a 2xx as failed, with
+#     error_type="_OTHER" (envoyproxy/ai-gateway v1.3.0,
+#     internal/metrics/metrics_impl.go RecordRequestCompletion, and
+#     internal/extproc/util.go isGoodStatusCode), and nothing finer: a request
+#     the gateway refuses, an upstream 5xx and a client's 4xx all spend this
+#     budget, so read the response codes in the proxy's access log before
+#     blaming the provider.
+#   first token — 95% of streaming requests receive their first token within
+#     2.5s (budget 0.05). gen_ai_server_time_to_first_token_seconds is recorded
+#     for streaming responses only, at the first chunk, and 2.5 is one of its
+#     bucket boundaries, so `le="2.5"` counts exactly the streams that made it.
+#
+# The extproc pushes these metrics over OTLP to the telemetry collector, which
+# writes them to AMP; there is no scrape job, so no `up` series stands for
+# them. A request series exists only once the extproc has served a request, so
+# an idle gateway has none, and so does a gateway restarted since its last
+# request. That is why there is no absent() page here as the portal has: on a
+# cluster where nothing calls a model it would page for the gateway's ordinary
+# state. While traffic is below the gate, these rules read nothing.
+#
+# This root, dashboards/agent-platform, lands only where the agent platform is
+# enabled, which is where the AI-platform stack, and so the gateway, is
+# installed (applicationsets/addons-ai-platform.yaml selects on the same
+# label).
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: model-gateway-slo
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: external
+  folderRef: slo-alerts
+  interval: 1m
+  rules:
+    - uid: model-gateway-availability-fast-burn
+      title: ModelGatewayErrorBudgetFastBurn
+      condition: B
+      for: 2m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: model-gateway
+      annotations:
+        summary: model gateway is burning its availability budget fast (2% in 1h)
+        description: >
+          The share of model-gateway requests that did not complete with a 2xx
+          exceeds 14.4x the 99.5% availability objective over both the 1h and 5m
+          windows. At this rate the 30-day error budget is gone in about 2 days.
+          Check the proxy's access log for which status codes, and Bedrock
+          throttling on the gateway's dashboard, before blaming the provider.
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange:
+            from: 3600
+            to: 0
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[1h])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[5m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[5m])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > bool 0.0167)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange:
+            from: 3600
+            to: 0
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: model-gateway-availability-slow-burn
+      title: ModelGatewayErrorBudgetSlowBurn
+      condition: B
+      for: 15m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: model-gateway
+      annotations:
+        summary: model gateway is burning its availability budget (5% in 6h)
+        description: >
+          The share of model-gateway requests that did not complete with a 2xx
+          exceeds 6x the 99.5% availability objective over both the 6h and 30m
+          windows: a sustained, slower burn. Investigate before it becomes a fast
+          burn.
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange:
+            from: 21600
+            to: 0
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[6h])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30m])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > bool 0.0167)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange:
+            from: 21600
+            to: 0
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: model-gateway-first-token-fast-burn
+      title: ModelGatewayFirstTokenFastBurn
+      condition: B
+      for: 2m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: model-gateway
+      annotations:
+        summary: model gateway streams are burning their first-token budget fast (2% in 1h)
+        description: >
+          The share of streaming requests whose first token took longer than 2.5s
+          exceeds 14.4x the objective (95% within 2.5s) over both the 1h and 5m
+          windows. At this rate the 30-day budget is gone in about 2 days. Compare
+          the time to first token by model on the gateway's dashboard with Bedrock
+          latency for the same models.
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange:
+            from: 3600
+            to: 0
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])), 0.001) / 0.05 > bool 14.4) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[5m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])), 0.001) / 0.05 > bool 14.4) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > bool 0.0167)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange:
+            from: 3600
+            to: 0
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: model-gateway-first-token-slow-burn
+      title: ModelGatewayFirstTokenSlowBurn
+      condition: B
+      for: 15m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: model-gateway
+      annotations:
+        summary: model gateway streams are burning their first-token budget (5% in 6h)
+        description: >
+          The share of streaming requests whose first token took longer than 2.5s
+          exceeds 6x the objective (95% within 2.5s) over both the 6h and 30m
+          windows: a sustained, slower burn. Investigate before it becomes a fast
+          burn.
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange:
+            from: 21600
+            to: 0
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])), 0.001) / 0.05 > bool 6) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])), 0.001) / 0.05 > bool 6) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > bool 0.0167)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange:
+            from: 21600
+            to: 0
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
