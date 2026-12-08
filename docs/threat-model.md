@@ -356,6 +356,24 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   cross-region or cross-cluster failover in the catalog. Regional resilience is a
   substrate/landing-zone concern.
 
+## 9. Runtime detection  (`addons/security/falco/`, `dashboards/base/alerting/falco.yaml`)
+
+- **Elevation of privilege / tampering** — a workload that admission let
+  through doing at runtime what admission cannot see: escaping its container,
+  dropping a binary and running it, executing from memory. Detected, not
+  prevented, by Falco on every spoke node, evaluating the stable, incubating and
+  sandbox rule sets at priority `info` and above (`scripts/check-falco-rule-floor.py`
+  holds that floor). A match at priority Critical or above pages through
+  `FalcoCriticalDetection`, from Falco's per-rule match counters
+  (`falcosecurity_falco_rules_matches_total`, scraped by the node agent's `falco`
+  job). The event itself is the JSON line Falco writes to Loki;
+  `docs/runbooks/falco-detection.md` is the response.
+- **Residual** — detection without prevention: Falco reports the action after it
+  happens and blocks nothing. Matches below Critical are logged and page nobody.
+  A floor-tier cluster carries no Grafana rules, so its detections page nobody
+  either. A Falco pod that is down, or a kernel ring buffer that drops events,
+  produces no matches and so no page.
+
 ## What this model excludes
 
 - **The running cluster and its substrate** — EKS control plane, node security,

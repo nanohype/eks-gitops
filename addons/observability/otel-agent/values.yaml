@@ -233,6 +233,33 @@ config:
                 target_label: namespace
               - source_labels: [__meta_kubernetes_pod_name]
                 target_label: pod
+          # Falco, for its per-rule match counters, which the
+          # FalcoCriticalDetection page (dashboards/base/alerting/falco.yaml)
+          # reads. Not the annotation job: it makes a target for every container
+          # in a pod and points each at the annotated port, and Falco's pod
+          # holds falcoctl containers beside Falco, so one endpoint would be
+          # scraped once per container under different `container` labels and
+          # every sum over it multiplied. Kept to the falco container's `web`
+          # port, where Falco serves /metrics beside its probes. `node` names
+          # where a detection happened, for whoever is paged.
+          - job_name: falco
+            kubernetes_sd_configs:
+              - role: pod
+                namespaces:
+                  names: [falco]
+                selectors:
+                  - role: pod
+                    field: spec.nodeName=${env:K8S_NODE_NAME}
+            relabel_configs:
+              - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+                regex: falco;web
+                action: keep
+              - source_labels: [__meta_kubernetes_namespace]
+                target_label: namespace
+              - source_labels: [__meta_kubernetes_pod_name]
+                target_label: pod
+              - source_labels: [__meta_kubernetes_pod_node_name]
+                target_label: node
   processors:
     batch: {}
     memory_limiter:
