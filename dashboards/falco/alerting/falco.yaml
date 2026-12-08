@@ -34,12 +34,27 @@
 # falco_metrics.cpp at 0.45.2 writes; `namespace` and `node` are the ones the
 # agent's job sets.
 #
+# Every detection depends on that scrape, so a cluster whose Falco reports
+# nothing is a cluster where a Critical match pages nobody: Falco down on every
+# node, the node agent refused at :8765 (addons/security/falco-resources), or the
+# agent's job broken. FalcoMetricsAbsent pages on that. It reads
+#
+#   falcosecurity_falco_version_info{version}
+#
+# which falco_metrics.cpp at 0.45.2 writes first on every scrape, ahead of and
+# apart from every metric group the chart's values turn off. absent() is a fact
+# about the whole cluster, so one node's Falco going quiet while the others report
+# does not page.
+#
 # Grafana-managed rules evaluate in the cluster's own Amazon Managed Grafana
-# against its own AMP, so this pages on full-tier clusters. A floor cluster's
-# metrics leave as CloudWatch EMF and carry no Grafana rules. The gateway writes
-# every series with a `cluster` external label, and the rule keeps it, so a page
-# names the cluster as well as the node: one workspace per cluster makes it
-# constant within a rule, and a pager that receives every cluster's pages needs it.
+# against its own AMP, so this pages on full-tier clusters, and this root reaches
+# only the spokes, where Falco runs. A floor cluster's metrics leave as CloudWatch
+# EMF and carry no Grafana rules. The gateway writes every series with a `cluster`
+# external label, and FalcoCriticalDetection keeps it, so its page names the
+# cluster as well as the node: one workspace per cluster makes it constant within
+# a rule, and a pager that receives every cluster's pages needs it. absent()
+# returns only the labels its selector fixes, so FalcoMetricsAbsent's page carries
+# no `cluster`, as no absent() page here does.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
@@ -93,6 +108,53 @@ spec:
               (falcosecurity_falco_rules_matches_total{namespace="falco",priority=~"[0-2]"}
               unless falcosecurity_falco_rules_matches_total{namespace="falco",priority=~"[0-2]"} offset 10m)
               )
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: falco-metrics-absent
+      title: FalcoMetricsAbsent
+      condition: B
+      for: 5m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: falco
+        component: runtime-detection
+      annotations:
+        summary: Falco reports nothing on this cluster, so no Falco detection can page
+        description: >
+          No Falco pod's metrics have reached AMP for five minutes. Falco is down
+          on every node, the node agent is refused at Falco's :8765, or the
+          agent's falco job has broken. FalcoCriticalDetection reads the same
+          scrape, so until it is back a Critical match pages nobody. Check the
+          Falco pods, and the otel-agent pods' logs for the falco job.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/falco-detection.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "absent(falcosecurity_falco_version_info{namespace=\"falco\"})"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}

@@ -4,7 +4,8 @@ The three alert gates take every root, and where each lands, from here. So a
 root this misses is a root none of them reads, and a placement this gets wrong
 is one every one of their verdicts rests on. These hold the derivation against
 ApplicationSets written for each case, the one shipped included, and the
-reading of "reaches every cluster another root does" in both directions.
+reading of "reaches every cluster another root does" in both directions, for
+every kind of requirement a cluster selector can make.
 """
 
 from __future__ import annotations
@@ -24,21 +25,20 @@ roots = load("dashboard_roots")
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 FULL = {"observability/tier": "full"}
 HUB = {"observability/tier": "full", "environment": "hub"}
+NOT_HUB = {"key": "environment", "operator": "NotIn", "values": ["hub"]}
 IN_TREE = '{{ index .metadata.annotations "gitops/repo-url" }}'
 
 
-def generator(labels: dict[str, str], *paths: str) -> dict:
-    """A matrix generator placing each of `paths` on the clusters `labels` select."""
+def generator(labels: dict[str, str], *paths: str, expressions: tuple = ()) -> dict:
+    """A matrix generator placing each of `paths` on the clusters `labels` and
+    `expressions` select."""
+    selector: dict = {"matchLabels": {"argocd.argoproj.io/secret-type": "cluster", **labels}}
+    if expressions:
+        selector["matchExpressions"] = list(expressions)
     return {
         "matrix": {
             "generators": [
-                {
-                    "clusters": {
-                        "selector": {
-                            "matchLabels": {"argocd.argoproj.io/secret-type": "cluster", **labels}
-                        }
-                    }
-                },
+                {"clusters": {"selector": selector}},
                 {"list": {"elements": [{"path": p} for p in paths]}},
             ]
         }
@@ -55,6 +55,16 @@ def appset(*generators: dict, path: str = "{{ .path }}", repo: str = IN_TREE) ->
             "template": {"spec": {"source": {"repoURL": repo, "path": path}}},
         },
     }
+
+
+def env(operator: str, *values: str):
+    """A requirement on the environment label."""
+    return roots.Requirement("environment", operator, values)
+
+
+def root(labels: dict[str, str] | None = None, *expressions):
+    """A root landing where `labels` and `expressions` select."""
+    return roots.Root(REPO / "x", labels or {}, tuple(expressions))
 
 
 class Planted(unittest.TestCase):
@@ -94,8 +104,39 @@ class EveryRootAndWhereItLands(Planted):
             appset(generator(FULL, "dashboards/base"), generator(HUB, "dashboards/hub"))
         )
         self.assertEqual(
-            [(r.name, dict(r.labels)) for r in found],
-            [("dashboards/base", FULL), ("dashboards/hub", HUB)],
+            [(r.name, dict(r.labels), r.expressions) for r in found],
+            [("dashboards/base", FULL, ()), ("dashboards/hub", HUB, ())],
+        )
+
+    def test_a_generators_match_expressions_place_its_root(self):
+        found = self.read(
+            appset(
+                generator(FULL, "dashboards/base"),
+                generator(FULL, "dashboards/hub", expressions=(NOT_HUB,)),
+            )
+        )
+        self.assertEqual(
+            [(r.name, dict(r.labels), r.expressions) for r in found],
+            [("dashboards/base", FULL, ()), ("dashboards/hub", FULL, (env("NotIn", "hub"),))],
+        )
+        self.assertEqual(found[1].where(), "environment notin (hub), observability/tier=full")
+
+    def test_generators_making_one_selection_in_any_order_place_one_root(self):
+        tier = {"key": "observability/tier", "operator": "Exists"}
+        found = self.read(
+            appset(
+                generator({}, "dashboards/base", expressions=(NOT_HUB, tier)),
+                generator({}, "dashboards/base", expressions=(tier, NOT_HUB, NOT_HUB)),
+            )
+        )
+        self.assertEqual(
+            [(r.name, r.expressions) for r in found],
+            [
+                (
+                    "dashboards/base",
+                    (env("NotIn", "hub"), roots.Requirement("observability/tier", "Exists")),
+                )
+            ],
         )
 
     def test_the_template_path_is_expanded_as_argo_cd_expands_it(self):
@@ -117,6 +158,39 @@ class EveryRootAndWhereItLands(Planted):
             appset(generator(FULL, "dashboards/base"), generator(HUB, "dashboards/base"))
         )
         self.assertIn("generators that select different clusters", out)
+        self.assertIn("(environment=hub, observability/tier=full | observability/tier=full)", out)
+
+    def test_a_root_two_generators_place_apart_by_an_expression_alone_is_refused(self):
+        out = self.refused(
+            appset(
+                generator(FULL, "dashboards/base"),
+                generator(FULL, "dashboards/base", expressions=(NOT_HUB,)),
+            )
+        )
+        self.assertIn("dashboards/base is deployed through generators that select different", out)
+        self.assertIn(
+            "(environment notin (hub), observability/tier=full | observability/tier=full)", out
+        )
+
+    def test_an_expression_kubernetes_would_not_read_is_refused(self):
+        for entry in (
+            "junk",
+            {"operator": "Exists"},
+            {"key": "", "operator": "Exists"},
+            {"key": "environment", "operator": "Near", "values": ["hub"]},
+            {"key": "environment", "operator": "Near"},
+            {"key": "environment", "operator": "In"},
+            {"key": "environment", "operator": "NotIn", "values": "hub"},
+            {"key": "environment", "operator": "In", "values": [1]},
+            {"key": "environment", "operator": "Exists", "values": ["hub"]},
+        ):
+            with self.subTest(entry=entry):
+                out = self.refused(appset(generator(FULL, "dashboards/base", expressions=(entry,))))
+                self.assertIn(
+                    f"dashboards.yaml selects clusters by {entry!r}, which is not a "
+                    "matchExpressions entry Kubernetes reads.",
+                    out,
+                )
 
     def test_an_applicationset_that_is_not_there_is_refused(self):
         with (
@@ -145,8 +219,9 @@ class EveryRootAndWhereItLands(Planted):
 
 
 class ReachesWherever(unittest.TestCase):
-    """A cluster matches a selector carrying labels it has all of, so a root
-    reaches wherever another does when it asks for nothing the other does not."""
+    """A cluster meets a selector when each label it names takes a value the
+    selector allows, so a root reaches wherever another does when, label by
+    label, the other allows nothing it does not."""
 
     BASE = roots.Root(REPO / "dashboards" / "base", FULL)
     HUB_ROOT = roots.Root(REPO / "dashboards" / "hub", HUB)
@@ -165,12 +240,129 @@ class ReachesWherever(unittest.TestCase):
         self.assertFalse(agents.reaches_wherever(self.HUB_ROOT))
         self.assertFalse(self.HUB_ROOT.reaches_wherever(agents))
 
+    def test_every_requirement_a_selector_can_make(self):
+        dev = {"environment": "development"}
+        spokes = root(FULL, env("NotIn", "hub"))
+        cases = (
+            ("base reaches the spokes", root(FULL), spokes, True),
+            ("the spokes do not reach the hub", spokes, root(HUB), False),
+            ("the spokes do not reach wherever base does", spokes, root(FULL), False),
+            (
+                "a wider exclusion does not reach wherever a narrower one does",
+                root({}, env("NotIn", "development", "hub")),
+                root({}, env("NotIn", "hub")),
+                False,
+            ),
+            (
+                "a narrower exclusion reaches wherever a wider one does",
+                root({}, env("NotIn", "hub")),
+                root({}, env("NotIn", "development", "hub")),
+                True,
+            ),
+            (
+                "a listing reaches wherever one of its values is the label",
+                root({}, env("In", "development", "staging")),
+                root(dev),
+                True,
+            ),
+            (
+                "a label does not reach wherever a listing allows another value",
+                root(dev),
+                root({}, env("In", "development", "staging")),
+                False,
+            ),
+            (
+                "an exclusion reaches a listing of none of its values",
+                root({}, env("NotIn", "hub")),
+                root({}, env("In", "development")),
+                True,
+            ),
+            (
+                "an exclusion does not reach a listing of one of its values",
+                root({}, env("NotIn", "hub")),
+                root({}, env("In", "development", "hub")),
+                False,
+            ),
+            (
+                "a listing does not reach wherever an exclusion does",
+                root({}, env("In", "development")),
+                root({}, env("NotIn", "hub")),
+                False,
+            ),
+            ("Exists reaches wherever the label is set", root({}, env("Exists")), root(dev), True),
+            (
+                "Exists does not reach a cluster without the label",
+                root({}, env("Exists")),
+                root({}, env("NotIn", "hub")),
+                False,
+            ),
+            (
+                "an exclusion reaches a cluster without the label",
+                root({}, env("NotIn", "hub")),
+                root({}, env("DoesNotExist")),
+                True,
+            ),
+            (
+                "DoesNotExist does not reach a cluster carrying the label",
+                root({}, env("DoesNotExist")),
+                root({}, env("NotIn", "hub")),
+                False,
+            ),
+            (
+                "two exclusions of one label leave out both values",
+                root({}, env("NotIn", "hub"), env("NotIn", "development")),
+                root({}, env("In", "development")),
+                False,
+            ),
+            (
+                "an exclusion narrows a listing that follows it",
+                root({}, env("NotIn", "hub"), env("In", "development", "hub")),
+                root(dev),
+                True,
+            ),
+            (
+                "an exclusion narrows a label it follows",
+                root(dev, env("NotIn", "hub")),
+                root(dev),
+                True,
+            ),
+            (
+                "a listing narrows a label it follows",
+                root(dev, env("In", "development", "staging")),
+                root({"environment": "staging"}),
+                False,
+            ),
+            (
+                "every root reaches a selector no cluster meets",
+                root(HUB),
+                root({"environment": "hub"}, env("NotIn", "hub")),
+                True,
+            ),
+            (
+                "a selector no cluster meets reaches no cluster",
+                root({"environment": "hub"}, env("NotIn", "hub")),
+                root(FULL),
+                False,
+            ),
+        )
+        for name, mine, theirs, expected in cases:
+            with self.subTest(name):
+                self.assertIs(mine.reaches_wherever(theirs), expected)
+
     def test_how_a_root_is_named(self):
         self.assertEqual(self.HUB_ROOT.name, "dashboards/hub")
         self.assertEqual(self.HUB_ROOT.alerting, REPO / "dashboards" / "hub" / "alerting")
         self.assertEqual(self.HUB_ROOT.where(), "environment=hub, observability/tier=full")
         self.assertEqual(roots.Root(REPO).where(), "every cluster")
         self.assertEqual(roots.relative(pathlib.Path("/elsewhere")), "/elsewhere")
+
+    def test_each_requirement_is_spelled_as_a_label_selector_string(self):
+        self.assertEqual(
+            str(env("In", "development", "staging")), "environment in (development,staging)"
+        )
+        self.assertEqual(str(env("NotIn", "hub")), "environment notin (hub)")
+        self.assertEqual(str(env("Exists")), "environment")
+        self.assertEqual(str(env("DoesNotExist")), "!environment")
 
 
 class TheShippedRoots(unittest.TestCase):
@@ -179,9 +371,10 @@ class TheShippedRoots(unittest.TestCase):
     def test_base_lands_everywhere_the_others_do(self):
         found = {r.name: r for r in roots.roots()}
         self.assertEqual(
-            sorted(found), ["dashboards/agent-platform", "dashboards/base", "dashboards/hub"]
+            sorted(found),
+            ["dashboards/agent-platform", "dashboards/base", "dashboards/falco", "dashboards/hub"],
         )
-        for name in ("dashboards/agent-platform", "dashboards/hub"):
+        for name in ("dashboards/agent-platform", "dashboards/falco", "dashboards/hub"):
             with self.subTest(root=name):
                 self.assertTrue(found["dashboards/base"].reaches_wherever(found[name]))
                 self.assertFalse(found[name].reaches_wherever(found["dashboards/base"]))
@@ -189,6 +382,15 @@ class TheShippedRoots(unittest.TestCase):
             dict(found["dashboards/agent-platform"].labels),
             {"observability/tier": "full", "eks-agent-platform/enabled": "true"},
         )
+
+    def test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub(self):
+        """Falco runs on every spoke, and addons-security.yaml leaves the hub out
+        by the same expression."""
+        found = {r.name: r for r in roots.roots()}
+        falco = found["dashboards/falco"]
+        self.assertEqual((dict(falco.labels), falco.expressions), (FULL, (env("NotIn", "hub"),)))
+        self.assertFalse(falco.reaches_wherever(found["dashboards/hub"]))
+        self.assertFalse(found["dashboards/hub"].reaches_wherever(falco))
 
 
 if __name__ == "__main__":

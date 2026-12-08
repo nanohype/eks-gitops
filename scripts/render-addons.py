@@ -291,7 +291,17 @@ def _path_from_valuefiles(helm: dict) -> str | None:
 SECRET_TYPE = ("argocd.argoproj.io/secret-type", "cluster")
 
 
-def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
+class Generated(NamedTuple):
+    """One generator's cluster selector, read whole, and the list elements it carries."""
+
+    labels: dict[str, str]
+    # Its clusters members' matchExpressions as written, each entry unread:
+    # what an entry means is the reader's to decide (dashboard_roots).
+    expressions: list[object]
+    elements: list[dict]
+
+
+def generators_of(doc: dict) -> list[Generated]:
     """Each generator's cluster selector, with the list elements it carries.
 
     Every generator an ApplicationSet lists makes Applications of its own, and
@@ -302,17 +312,14 @@ def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
 
     Every element of every list generator is returned, not the first list's:
     gatelib.list_elements records how dropping the rest looked like a full run.
-
-    matchExpressions are not read: they can only narrow where an Application
-    lands, so leaving them out can only make two Applications look able to
-    share a cluster, never hide that they can.
     """
-    placements: list[tuple[dict[str, str], list[dict]]] = []
+    generated: list[Generated] = []
     for gen in (doc.get("spec") or {}).get("generators") or []:
         if not isinstance(gen, dict):
             continue
         members = ((gen.get("matrix") or {}).get("generators") or []) if "matrix" in gen else [gen]
         labels: dict[str, str] = {}
+        expressions: list[object] = []
         elements: list[dict] = []
         for member in members:
             if not isinstance(member, dict):
@@ -321,10 +328,23 @@ def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
             for key, value in (selector.get("matchLabels") or {}).items():
                 if (str(key), str(value)) != SECRET_TYPE:
                     labels[str(key)] = str(value)
+            written = selector.get("matchExpressions") or []
+            expressions += written if isinstance(written, list) else [written]
             items = (member.get("list") or {}).get("elements") or []
             elements += [el for el in items if isinstance(el, dict)]
-        placements.append((labels, elements))
-    return placements
+        generated.append(Generated(labels, expressions, elements))
+    return generated
+
+
+def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
+    """Each generator's matchLabels, with the list elements it carries (generators_of).
+
+    matchExpressions are not read: they can only narrow where an Application
+    lands, so leaving them out can only make two Applications look able to
+    share a cluster, never hide that they can. A reader asking whether one
+    source reaches every cluster another does needs them (dashboard_roots).
+    """
+    return [(g.labels, g.elements) for g in generators_of(doc)]
 
 
 class Placement(NamedTuple):
