@@ -547,7 +547,27 @@ class TheGateRunWhole(unittest.TestCase):
         self.values("values-development.yaml", priority="urgent")
         rc, out = self.run_gate()
         self.assertEqual(rc, 1, out)
-        self.assertIn("values-development.yaml: the render sets falco.priority to 'urgent'", out)
+        self.assertIn(
+            "values-development.yaml: the render sets falco.priority to 'urgent', which is not "
+            "one of emergency, alert, critical, error, warning, notice, info, debug, and Falco "
+            "refuses to start",
+            out,
+        )
+        self.assertNotIn("values-development.yaml: 0 rule(s) load", out)
+
+    def test_a_render_leaving_the_floor_unset_fails_and_counts_nothing(self):
+        self.values(
+            "values.yaml",
+            rules_files=["/etc/falco/falco_rules.yaml", "/etc/falco/rules.d"],
+            refs=["falco-rules:4", f"ghcr.io/{self.PLUGIN}:0.3"],
+        )
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn(
+            "values-development.yaml: the render leaves falco.priority unset, so Falco loads at "
+            "its built-in default, debug",
+            out,
+        )
         self.assertNotIn("values-development.yaml: 0 rule(s) load", out)
 
     def test_an_environment_installing_no_refs_fails(self):

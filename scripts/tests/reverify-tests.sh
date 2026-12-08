@@ -2699,6 +2699,30 @@ rejects "falco run: count a rule set read wherever it is written" test_falco_rul
   test_a_rule_set_installed_where_falco_does_not_read_fails
 res $F
 
+# Falco's floor, read as Falco reads it: unset is its built-in debug, and a
+# spelling it cannot parse stops it starting.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if floor is None:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "falco run: read an unset floor as one Falco cannot parse" test_falco_rule_floor \
+  test_a_render_leaving_the_floor_unset_fails_and_counts_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if rank(str(floor)) < 0:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "falco run: count at a floor Falco cannot parse" test_falco_rule_floor \
+  test_a_priority_falco_does_not_know_fails_and_counts_nothing
+res $F
+
 # The floor-alarm gate, reverted at each decision on the counter's route to
 # CloudWatch: which filters pass it, which exporter it reaches, what that
 # exporter keeps, which dimensions it carries and how many.
@@ -3156,7 +3180,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths)]\n',
+m = s.replace('        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths, endpoints)]\n',
               '', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
@@ -3176,6 +3200,398 @@ PY
 rejects "floor page: drop the gateway's findings on the records" test_falco_floor_alarm \
   test_findings_on_the_page_route_fail_with_their_environment
 res $F
+
+# Each route ends at the floor gateway, and the page reads what Falco writes:
+# reverted at each decision on where an agent's exporter lands and at which
+# priorities Falco writes the events the page reads.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(value, list):\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: read a string as a list of priorities" test_falco_floor_alarm \
+  test_a_page_contract_with_a_string_for_a_list_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if page.body_encoding not in BODY_ENCODINGS:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: accept a body encoding the gate does not hold" test_falco_floor_alarm \
+  test_a_page_contract_with_a_body_the_gate_does_not_hold_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if page.raw_log or not page.json_output:\n',
+              '    if page.raw_log and not page.json_output:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: hold a json-string body to only one of its two flags" test_falco_floor_alarm \
+  test_a_json_string_body_needs_json_output_and_no_raw_log
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if rulesets.rank(priority) < 0:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a priority Falco does not write" test_falco_floor_alarm \
+  test_a_priority_falco_does_not_write_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif rulesets.rank(floor) < rulesets.rank(priority):\n',
+              '        elif rulesets.rank(floor) > rulesets.rank(priority):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: read the priority floor's order backwards" test_falco_floor_alarm \
+  test_a_floor_above_a_priority_the_page_reads_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('FALCO_DEFAULT_FLOOR = "debug"\n',
+              'FALCO_DEFAULT_FLOOR = ""\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: take an unset floor as admitting nothing" test_falco_floor_alarm \
+  test_falco_with_no_floor_set_loads_every_rule \
+  test_falco_with_no_floor_set_counts_every_rule
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    floor = falco_floor(falco)\n',
+              '    floor = str(falco.get("priority", ""))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: read Falco's floor without its default" test_falco_floor_alarm \
+  test_falco_with_no_floor_set_loads_every_rule
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        rules = loaded_rules(rule_texts(falco, falcoctl, env), falco_floor(falco))\n',
+              '        rules = loaded_rules(rule_texts(falco, falcoctl, env), str(falco.get("priority", "")))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: count rules at a floor without Falco's default" test_falco_floor_alarm \
+  test_falco_with_no_floor_set_counts_every_rule
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return findings + unexported(cfg, name, endpoints, "Falco\'s records")\n',
+              '    return findings\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: leave the agent's records wherever they are exported" test_falco_floor_alarm \
+  test_records_sent_only_to_debug_never_reach_the_gateway \
+  test_an_exporter_to_another_endpoint_does_not_reach_the_gateway
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return targets, findings + unexported(cfg, name, endpoints, metric)\n',
+              '    return targets, findings\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: leave the scraped counter wherever it is exported" test_falco_floor_alarm \
+  test_a_counter_sent_only_to_debug_never_reaches_the_gateway
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            kind(e) in OTLP_EXPORTERS\n            and ',
+              '            True\n            and ', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take any exporter at the gateway's address as OTLP gRPC" test_falco_floor_alarm \
+  test_an_exporter_of_another_kind_at_the_gateways_address_does_not_reach_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('OTLP_EXPORTERS = frozenset({"otlp_grpc", "otlp"})\n',
+              'OTLP_EXPORTERS = frozenset({"otlp_grpc"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: refuse the OTLP exporter's deprecated name" test_falco_floor_alarm \
+  test_the_deprecated_exporter_name_reaches_the_gateway
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and str((exporters.get(e) or {}).get("endpoint", "")) in endpoints\n',
+              '            and True\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: accept an OTLP exporter at any endpoint" test_falco_floor_alarm \
+  test_an_exporter_to_another_endpoint_does_not_reach_the_gateway
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if receiver not in (pipeline.get("receivers") or []):\n            continue\n        names',
+              '        names', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: hold a pipeline that does not take the receiver" test_falco_floor_alarm \
+  test_a_pipeline_without_the_receiver_is_not_on_the_route
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                if selector.items() <= ((t.get("metadata") or {}).get("labels") or {}).items()\n',
+              '                if True\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take a Service selecting other pods as the gateway's" test_falco_floor_alarm \
+  test_a_service_selecting_other_pods_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if doc.get("kind") != "Service" or not selector:\n',
+              '        if doc.get("kind") != "Service":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take a Service without a selector as the gateway's" test_falco_floor_alarm \
+  test_a_service_without_a_selector_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet"})\n',
+              'WORKLOADS = frozenset({"StatefulSet", "DaemonSet"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read only Deployments' and StatefulSets' pods" test_falco_floor_alarm \
+  test_each_service_in_front_of_the_grpc_receiver_answers_by_every_qualified_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if port.get("name") == target:\n',
+              '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read a named targetPort as a number" test_falco_floor_alarm \
+  test_a_named_target_port_is_read_from_the_pod
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            target = container_port(template, port.get("targetPort", port.get("port")))\n',
+              '            target = container_port(template, port.get("targetPort"))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read a port without a target as landing nowhere" test_falco_floor_alarm \
+  test_a_port_without_a_target_lands_on_its_own_number
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if target in ports:\n',
+              '            if True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take a Service port as landing on the receiver wherever it points" test_falco_floor_alarm \
+  test_a_port_landing_elsewhere_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if kind(name) != "otlp" or "grpc" not in protocols:\n',
+              '        if "grpc" not in protocols:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take any receiver's gRPC port as OTLP's" test_falco_floor_alarm \
+  test_a_receiver_other_than_otlp_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not loopback(host):\n',
+              '        if True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: count a receiver bound to loopback" test_falco_floor_alarm \
+  test_a_receiver_bound_to_loopback_is_no_way_in \
+  test_a_grpc_receiver_naming_no_endpoint_binds_loopback
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('GRPC_DEFAULT = "localhost:4317"\n',
+              'GRPC_DEFAULT = "0.0.0.0:4317"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: take an unset gRPC bind as every address" test_falco_floor_alarm \
+  test_a_grpc_receiver_naming_no_endpoint_binds_loopback
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if host == "localhost":\n        return True\n',
+              '    if False:\n        return True\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read localhost as reachable" test_falco_floor_alarm \
+  test_a_receiver_bound_to_loopback_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        return ipaddress.ip_address(host.strip("[]")).is_loopback\n',
+              '        return host == "127.0.0.1"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read only 127.0.0.1 as loopback" test_falco_floor_alarm \
+  test_a_receiver_bound_to_loopback_is_no_way_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    except ValueError:\n        return False\n',
+              '    except ValueError:\n        return True\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: read a bind that is no address as loopback" test_falco_floor_alarm \
+  test_each_service_in_front_of_the_grpc_receiver_answers_by_every_qualified_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        hosts = SERVICE_HOSTS + ((SERVICE_HOST_LOCAL,) if where == client else ())\n',
+              '        hosts = SERVICE_HOSTS + (SERVICE_HOST_LOCAL,)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: let a pod resolve another namespace's Service by its bare name" test_falco_floor_alarm \
+  test_each_service_in_front_of_the_grpc_receiver_answers_by_every_qualified_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        hosts = SERVICE_HOSTS + ((SERVICE_HOST_LOCAL,) if where == client else ())\n',
+              '        hosts = SERVICE_HOSTS\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: deny a pod the bare name of its own namespace's Service" test_falco_floor_alarm \
+  test_a_pod_in_the_services_own_namespace_also_reaches_it_by_its_bare_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                at = target if headless else port.get("port")\n',
+              '                at = port.get("port")\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: reach a headless Service at its own port" test_falco_floor_alarm \
+  test_a_headless_service_is_reached_at_the_port_its_target_names
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                at = target if headless else port.get("port")\n',
+              '                at = target\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: reach every Service at the port its target names" test_falco_floor_alarm \
+  test_a_named_target_port_is_read_from_the_pod
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not endpoints:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: pass when no Service reaches the gateway" test_falco_floor_alarm \
+  test_a_gateway_with_no_way_in_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            gateway_cfg, gateway_docs, units[GATEWAY].namespace, units[AGENT].namespace\n',
+              '            gateway_cfg, gateway_docs, units[GATEWAY].namespace, units[GATEWAY].namespace\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor route: resolve the gateway's names from its own namespace" test_falco_floor_alarm \
+  test_an_agent_naming_the_gateway_by_its_bare_name_fails
+res $F
+
 
 
 # A chart repository that could not be read says nothing about the controller

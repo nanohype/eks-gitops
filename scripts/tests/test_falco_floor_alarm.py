@@ -47,6 +47,8 @@ PAGE = gate.PageContract(
     container_attribute="k8s.container.name",
     container="falco",
     json_output=True,
+    priorities=("Emergency", "Alert", "Critical"),
+    body_encoding="json-string",
 )
 FALCO_LOG = "/var/log/pods/falco_falco-abcde_00000000-0000-0000-0000-000000000000/falco/0.log"
 FALCO_CONFIG = {"priority": "info", "json_output": True, "stdout_output": {"enabled": True}}
@@ -95,6 +97,10 @@ def agent(**job_overrides) -> dict:
             "file_log": file_log(),
             "prometheus": {"config": {"scrape_configs": [{"job_name": "kubernetes-pods"}, job]}},
         },
+        "exporters": {
+            "debug": {},
+            "otlp_grpc": {"endpoint": GATEWAY_ENDPOINT, "tls": {"insecure": True}},
+        },
         "service": {
             "pipelines": {
                 "metrics": {
@@ -134,9 +140,57 @@ def emf(**overrides) -> dict:
     return spec
 
 
+GATEWAY_ENDPOINT = "otel-gateway.monitoring.svc.cluster.local:4317"
+POD_LABELS = {"app.kubernetes.io/name": "opentelemetry-collector", "component": "gateway"}
+
+
+def service(name: str, port: dict, selector: dict | None = None, **spec) -> dict:
+    return {
+        "kind": "Service",
+        "metadata": {"name": name, "namespace": "monitoring"},
+        "spec": {
+            "selector": POD_LABELS if selector is None else selector,
+            "ports": [port],
+            **spec,
+        },
+    }
+
+
+def gateway_docs(*services: dict) -> list[dict]:
+    """The floor gateway's render as far as its OTLP receiver's Services go."""
+    deployment = {
+        "kind": "Deployment",
+        "metadata": {"name": "otel-gateway"},
+        "spec": {
+            "template": {
+                "metadata": {"labels": {**POD_LABELS, "extra": "x"}},
+                "spec": {
+                    "containers": [
+                        {"name": "c", "ports": [{"name": "otlp", "containerPort": 4317}]}
+                    ]
+                },
+            }
+        },
+    }
+    if not services:
+        services = (
+            service("otel-gateway", {"name": "otlp", "port": 4317, "targetPort": 4317}),
+            service("telemetry", {"name": "otlp-http", "port": 4318, "targetPort": 4318}),
+        )
+    return [{"kind": "ConfigMap"}, deployment, *services]
+
+
 def gateway() -> dict:
     """The floor gateway's collector config, the two routes as this catalog writes them."""
     return {
+        "receivers": {
+            "otlp": {
+                "protocols": {
+                    "grpc": {"endpoint": "${env:MY_POD_IP}:4317"},
+                    "http": {"endpoint": "${env:MY_POD_IP}:4318"},
+                }
+            }
+        },
         "processors": {
             "memory_limiter": {},
             "batch": {},
@@ -192,6 +246,9 @@ def gateway() -> dict:
             }
         },
     }
+
+
+ENDPOINTS = gate.gateway_endpoints(gateway(), gateway_docs(), "monitoring", "otel-agent")
 
 
 class TheContract(unittest.TestCase):
@@ -266,6 +323,31 @@ class ThePageContract(unittest.TestCase):
                 )
 
 
+class ThePageContractsReadingOfFalco(unittest.TestCase):
+    def write(self, **changes) -> pathlib.Path:
+        raw = json.loads(gate.PAGE_CONTRACT.read_text())
+        raw.update(changes)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = pathlib.Path(tmp.name) / "page.json"
+        path.write_text(json.dumps(raw))
+        return path
+
+    def test_a_page_contract_with_a_string_for_a_list_is_a_finding(self):
+        page = gate.load_page_contract(self.write(priorities="Critical"))
+        self.assertIn("lacks or misshapes", page)
+
+    def test_a_page_contract_with_a_body_the_gate_does_not_hold_is_a_finding(self):
+        page = gate.load_page_contract(self.write(bodyEncoding="raw"))
+        self.assertIn("bodyEncoding 'raw' is not one this gate holds (json-string)", page)
+
+    def test_a_json_string_body_needs_json_output_and_no_raw_log(self):
+        for changes in ({"rawLog": True}, {"jsonOutput": False}):
+            with self.subTest(changes=changes):
+                page = gate.load_page_contract(self.write(**changes))
+                self.assertIn("a json-string body needs rawLog false and jsonOutput true", page)
+
+
 class TheCollectorConfig(unittest.TestCase):
     def manifest(self, *docs) -> str:
         return yaml.safe_dump_all(list(docs))
@@ -290,31 +372,33 @@ class TheCollectorConfig(unittest.TestCase):
 
 class TheAgentRoute(unittest.TestCase):
     def test_the_catalogs_falco_scrape_adds_three_labels(self):
-        targets, findings = gate.agent_route(agent(), METRIC)
+        targets, findings = gate.agent_route(agent(), METRIC, ENDPOINTS)
         self.assertEqual((targets, findings), ({"namespace", "pod", "node"}, []))
 
     def test_no_falco_scrape_cannot_be_followed(self):
         cfg = agent()
         cfg["receivers"]["prometheus"] = None
-        targets, findings = gate.agent_route(cfg, METRIC)
+        targets, findings = gate.agent_route(cfg, METRIC, ENDPOINTS)
         self.assertEqual(targets, set())
         self.assertIn("declares 0 scrape job(s) named 'falco'", findings[0])
 
     def test_two_falco_scrapes_cannot_be_followed(self):
         cfg = agent()
         cfg["receivers"]["prometheus/again"] = copy.deepcopy(cfg["receivers"]["prometheus"])
-        _, findings = gate.agent_route(cfg, METRIC)
+        _, findings = gate.agent_route(cfg, METRIC, ENDPOINTS)
         self.assertIn("declares 2 scrape job(s)", findings[0])
 
     def test_a_receiver_that_trims_suffixes_renames_the_counter(self):
         cfg = agent()
         cfg["receivers"]["prometheus"]["trim_metric_suffixes"] = True
-        _, findings = gate.agent_route(cfg, METRIC)
+        _, findings = gate.agent_route(cfg, METRIC, ENDPOINTS)
         self.assertEqual(len(findings), 1)
         self.assertIn("without the `_total`", findings[0])
 
     def test_a_metric_relabel_is_not_followed(self):
-        _, findings = gate.agent_route(agent(metric_relabel_configs=[{"action": "drop"}]), METRIC)
+        _, findings = gate.agent_route(
+            agent(metric_relabel_configs=[{"action": "drop"}]), METRIC, ENDPOINTS
+        )
         self.assertIn("metric_relabel_configs", findings[0])
 
     def test_a_relabel_other_than_replace_keep_or_drop_is_not_followed(self):
@@ -323,7 +407,7 @@ class TheAgentRoute(unittest.TestCase):
             {"action": "replace", "source_labels": ["a"]},
             {"action": "DROP", "source_labels": ["b"]},
         ]
-        targets, findings = gate.agent_route(agent(relabel_configs=relabels), METRIC)
+        targets, findings = gate.agent_route(agent(relabel_configs=relabels), METRIC, ENDPOINTS)
         self.assertEqual(targets, set())
         self.assertEqual(len(findings), 1)
         self.assertIn("action 'labelmap'", findings[0])
@@ -335,9 +419,43 @@ class TheAgentRoute(unittest.TestCase):
             "receivers": ["otlp"],
             "processors": ["filter/x"],
         }
-        _, findings = gate.agent_route(cfg, METRIC)
+        _, findings = gate.agent_route(cfg, METRIC, ENDPOINTS)
         self.assertEqual(len(findings), 1)
         self.assertIn("runs transform/rename", findings[0])
+
+
+class TheCountersWayOut(unittest.TestCase):
+    def test_a_counter_sent_only_to_debug_never_reaches_the_gateway(self):
+        cfg = agent()
+        cfg["service"]["pipelines"]["metrics"]["exporters"] = ["debug"]
+        _, findings = gate.agent_route(cfg, METRIC, ENDPOINTS)
+        self.assertEqual(
+            findings,
+            [
+                f"the agent's metrics pipeline sends {METRIC} to debug, none of them an OTLP gRPC "
+                f"exporter to the floor gateway"
+            ],
+        )
+
+    def test_an_exporter_of_another_kind_at_the_gateways_address_does_not_reach_it(self):
+        cfg = agent()
+        cfg["exporters"]["otlp_http"] = {"endpoint": GATEWAY_ENDPOINT}
+        cfg["service"]["pipelines"]["metrics"]["exporters"] = ["otlp_http"]
+        self.assertEqual(
+            gate.agent_route(cfg, METRIC, ENDPOINTS)[1],
+            [
+                f"the agent's metrics pipeline sends {METRIC} to otlp_http, none of them an OTLP "
+                f"gRPC exporter to the floor gateway"
+            ],
+        )
+
+    def test_the_deprecated_exporter_name_reaches_the_gateway(self):
+        cfg = agent()
+        cfg["exporters"]["otlp"] = cfg["exporters"].pop("otlp_grpc")
+        for pipeline in ("metrics", "logs"):
+            cfg["service"]["pipelines"][pipeline]["exporters"] = ["otlp"]
+        self.assertEqual(gate.agent_route(cfg, METRIC, ENDPOINTS)[1], [])
+        self.assertEqual(gate.agent_log_route(cfg, PAGE, [FALCO_LOG], ENDPOINTS), [])
 
 
 class AFilter(unittest.TestCase):
@@ -517,14 +635,108 @@ class FalcosOutput(unittest.TestCase):
         self.assertEqual(paths, [])
         self.assertEqual(len(findings), 1)
 
+    def test_a_floor_above_a_priority_the_page_reads_is_a_finding(self):
+        config = {**FALCO_CONFIG, "priority": "alert"}
+        _, findings = gate.falco_output(config, falco_docs(), PAGE, "falco")
+        self.assertEqual(
+            findings,
+            [
+                "Falco's priority floor is 'alert', so it writes no Critical event for the page to read"
+            ],
+        )
+
+    def test_falco_with_no_floor_set_loads_every_rule(self):
+        config = {k: v for k, v in FALCO_CONFIG.items() if k != "priority"}
+        self.assertEqual(gate.falco_output(config, falco_docs(), PAGE, "falco")[1], [])
+
+    def test_a_priority_falco_does_not_write_is_a_finding(self):
+        page = dataclasses.replace(PAGE, priorities=("Urgent",))
+        _, findings = gate.falco_output(FALCO_CONFIG, falco_docs(), page, "falco")
+        self.assertEqual(findings, ["the page reads priority 'Urgent', which Falco does not write"])
+
     def test_the_log_path_names_the_destination_namespace(self):
         paths, _ = gate.falco_output(FALCO_CONFIG, falco_docs(), PAGE, "security")
         self.assertEqual(paths, [FALCO_LOG.replace("/falco_", "/security_")])
 
 
+class TheGatewayEndpoints(unittest.TestCase):
+    def endpoints(
+        self, *services: dict, cfg: dict | None = None, client: str = "otel-agent"
+    ) -> set[str]:
+        return gate.gateway_endpoints(
+            cfg or gateway(), gateway_docs(*services), "monitoring", client
+        )
+
+    def test_each_service_in_front_of_the_grpc_receiver_answers_by_every_qualified_name(self):
+        self.assertEqual(
+            ENDPOINTS,
+            {
+                "otel-gateway.monitoring:4317",
+                "otel-gateway.monitoring.svc:4317",
+                "otel-gateway.monitoring.svc.cluster.local:4317",
+            },
+        )
+
+    def test_a_pod_in_the_services_own_namespace_also_reaches_it_by_its_bare_name(self):
+        self.assertEqual(self.endpoints(client="monitoring") - ENDPOINTS, {"otel-gateway:4317"})
+
+    def test_a_headless_service_is_reached_at_the_port_its_target_names(self):
+        headless = service("peers", {"port": 80, "targetPort": "otlp"}, clusterIP="None")
+        endpoints = self.endpoints(headless)
+        self.assertIn("peers.monitoring.svc:4317", endpoints)
+        self.assertNotIn("peers.monitoring.svc:80", endpoints)
+
+    def test_a_receiver_bound_to_loopback_is_no_way_in(self):
+        for bind in ("localhost:4317", "127.0.0.1:4317", "127.1.2.3:4317", "[::1]:4317"):
+            with self.subTest(bind=bind):
+                cfg = gateway()
+                cfg["receivers"]["otlp"]["protocols"]["grpc"]["endpoint"] = bind
+                self.assertEqual(self.endpoints(cfg=cfg), set())
+
+    def test_a_grpc_receiver_naming_no_endpoint_binds_loopback(self):
+        unset: tuple[dict | None, ...] = (None, {})
+        for grpc in unset:
+            with self.subTest(grpc=grpc):
+                cfg = gateway()
+                cfg["receivers"]["otlp"]["protocols"]["grpc"] = grpc
+                self.assertEqual(self.endpoints(cfg=cfg), set())
+
+    def test_a_receiver_bound_to_every_address_is_a_way_in(self):
+        cfg = gateway()
+        cfg["receivers"]["otlp"]["protocols"]["grpc"]["endpoint"] = "0.0.0.0:4317"
+        self.assertEqual(self.endpoints(cfg=cfg), ENDPOINTS)
+
+    def test_a_service_selecting_other_pods_is_no_way_in(self):
+        port = {"port": 4317, "targetPort": 4317}
+        self.assertEqual(self.endpoints(service("other", port, {"app": "other"})), set())
+
+    def test_a_service_without_a_selector_is_no_way_in(self):
+        self.assertEqual(self.endpoints(service("bare", {"port": 4317}, {})), set())
+
+    def test_a_named_target_port_is_read_from_the_pod(self):
+        endpoints = self.endpoints(service("named", {"port": 80, "targetPort": "otlp"}))
+        self.assertIn("named.monitoring.svc:80", endpoints)
+
+    def test_a_port_without_a_target_lands_on_its_own_number(self):
+        self.assertIn("plain.monitoring.svc:4317", self.endpoints(service("plain", {"port": 4317})))
+
+    def test_a_port_landing_elsewhere_is_no_way_in(self):
+        self.assertEqual(self.endpoints(service("x", {"port": 4317, "targetPort": 9999})), set())
+
+    def test_a_receiver_other_than_otlp_is_no_way_in(self):
+        cfg = gateway()
+        cfg["receivers"] = {"jaeger": {"protocols": {"grpc": {"endpoint": "0.0.0.0:4317"}}}}
+        self.assertEqual(self.endpoints(cfg=cfg), set())
+
+    def test_a_gateway_without_a_grpc_receiver_has_no_way_in(self):
+        cfg = gateway()
+        del cfg["receivers"]["otlp"]["protocols"]["grpc"]
+        self.assertEqual(self.endpoints(cfg=cfg), set())
+
+
 class TheAgentLogRoute(unittest.TestCase):
     def route(self, cfg: dict, page: Any = PAGE) -> list[str]:
-        return gate.agent_log_route(cfg, page, [FALCO_LOG])
+        return gate.agent_log_route(cfg, page, [FALCO_LOG], ENDPOINTS)
 
     def with_receiver(self, **overrides) -> dict:
         cfg = agent()
@@ -619,6 +831,30 @@ class TheAgentLogRoute(unittest.TestCase):
                 "does not follow"
             ],
         )
+
+
+class TheRecordsWayOut(unittest.TestCase):
+    def test_records_sent_only_to_debug_never_reach_the_gateway(self):
+        cfg = agent()
+        cfg["service"]["pipelines"]["logs"]["exporters"] = ["debug"]
+        self.assertEqual(
+            gate.agent_log_route(cfg, PAGE, [FALCO_LOG], ENDPOINTS),
+            [
+                "the agent's logs pipeline sends Falco's records to debug, none of them an OTLP "
+                "gRPC exporter to the floor gateway"
+            ],
+        )
+
+    def test_an_exporter_to_another_endpoint_does_not_reach_the_gateway(self):
+        cfg = agent()
+        cfg["exporters"]["otlp_grpc"]["endpoint"] = "otel-gateway.elsewhere:4317"
+        findings = gate.agent_log_route(cfg, PAGE, [FALCO_LOG], ENDPOINTS)
+        self.assertIn("sends Falco's records to otlp_grpc, none of them", findings[0])
+
+    def test_a_pipeline_without_the_receiver_is_not_on_the_route(self):
+        cfg = agent()
+        cfg["service"]["pipelines"]["logs/self"] = {"receivers": ["otlp"], "exporters": ["debug"]}
+        self.assertEqual(gate.agent_log_route(cfg, PAGE, [FALCO_LOG], ENDPOINTS), [])
 
 
 class TheGatewayLogRoute(unittest.TestCase):
@@ -730,14 +966,15 @@ class TheDimensionCount(unittest.TestCase):
         self.assertEqual(gate.dimensions(rule, ["namespace", "pod"], ["ClusterName", "pod"]), 9)
 
 
-class RenderConfig(unittest.TestCase):
+class RenderUnit(unittest.TestCase):
     UNIT = SimpleNamespace(path="addons/x")
 
-    def test_a_render_that_carries_a_config_returns_it(self):
+    def test_a_render_that_carries_a_config_returns_it_with_its_objects(self):
         cm = {"kind": "ConfigMap", "data": {"relay": "receivers: {}\n"}}
-        rendered = (True, "rendered", yaml.safe_dump(cm))
+        svc = {"kind": "Service", "metadata": {"name": "s"}}
+        rendered = (True, "rendered", yaml.safe_dump_all([cm, None, svc]))
         with mock.patch.object(gate.ra, "template", return_value=rendered):
-            self.assertEqual(gate.render_config(self.UNIT, "dev"), {"receivers": {}})
+            self.assertEqual(gate.render_unit(self.UNIT, "dev"), ({"receivers": {}}, [cm, svc]))
 
     def test_a_render_that_fails_cannot_run(self):
         with (
@@ -746,7 +983,7 @@ class RenderConfig(unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit) as caught,
         ):
-            gate.render_config(self.UNIT, "dev")
+            gate.render_unit(self.UNIT, "dev")
         self.assertEqual(caught.exception.code, 2)
 
     def test_a_render_without_a_config_cannot_run(self):
@@ -756,7 +993,7 @@ class RenderConfig(unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit) as caught,
         ):
-            gate.render_config(self.UNIT, "dev")
+            gate.render_unit(self.UNIT, "dev")
         self.assertEqual(caught.exception.code, 2)
 
 
@@ -777,8 +1014,8 @@ class TheGateRunWhole(unittest.TestCase):
         self.falco = copy.deepcopy(FALCO_CONFIG)
         self.falco_docs = falco_docs()
         units = [
-            SimpleNamespace(path=gate.AGENT, name="agent"),
-            SimpleNamespace(path=gate.GATEWAY, name="gateway"),
+            SimpleNamespace(path=gate.AGENT, name="agent", namespace="otel-agent"),
+            SimpleNamespace(path=gate.GATEWAY, name="gateway", namespace="monitoring"),
             SimpleNamespace(path=gate.FALCO, name="falco", namespace="falco"),
         ]
         self.units = units
@@ -795,7 +1032,8 @@ class TheGateRunWhole(unittest.TestCase):
         self.enterContext(mock.patch.object(gate.rulesets, "failures", self.failures))
         self.enterContext(mock.patch.object(gate.ra, "ENVIRONMENTS", ["dev", "prod"]))
         self.enterContext(mock.patch.object(gate.ra, "discover", side_effect=lambda: self.units))
-        self.enterContext(mock.patch.object(gate, "render_config", side_effect=self.render))
+        self.gateway_docs = gateway_docs()
+        self.enterContext(mock.patch.object(gate, "render_unit", side_effect=self.render))
         self.enterContext(
             mock.patch.object(gate.rulesets, "manifest", side_effect=self.render_falco)
         )
@@ -804,7 +1042,8 @@ class TheGateRunWhole(unittest.TestCase):
         )
 
     def render(self, unit, env):
-        return copy.deepcopy(self.configs[unit.name])
+        docs = self.gateway_docs if unit.name == "gateway" else []
+        return copy.deepcopy(self.configs[unit.name]), copy.deepcopy(docs)
 
     def render_falco(self, archive, env):
         configs = {"falco.yaml": yaml.safe_dump(self.falco), "falcoctl.yaml": "artifact: {}\n"}
@@ -860,6 +1099,34 @@ class TheGateRunWhole(unittest.TestCase):
         self.assertIn("FAIL  dev: Falco's json_output is False", out)
         self.assertIn("FAIL  prod: receiver file_log does not set include_file_path", out)
         self.assertIn("FAIL  prod: awscloudwatchlogs has raw_log True", out)
+
+    def test_a_gateway_with_no_way_in_fails(self):
+        self.gateway_docs = gateway_docs(service("x", {"port": 4317}, {"app": "other"}))
+        code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "FAIL  dev: the floor gateway renders no Service that reaches its OTLP gRPC receiver",
+            out,
+        )
+        self.assertIn(
+            "FAIL  prod: the agent's logs pipeline sends Falco's records to otlp_grpc", out
+        )
+
+    def test_falco_with_no_floor_set_counts_every_rule(self):
+        del self.falco["priority"]
+        code, out = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertIn("('Wide' in ", out)
+
+    def test_an_agent_naming_the_gateway_by_its_bare_name_fails(self):
+        self.configs["agent"]["exporters"]["otlp_grpc"]["endpoint"] = "otel-gateway:4317"
+        code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "FAIL  dev: the agent's logs pipeline sends Falco's records to otlp_grpc, none of "
+            "them an OTLP gRPC exporter to the floor gateway",
+            out,
+        )
 
     def test_falco_running_no_container_by_the_pages_name_fails(self):
         self.falco_docs = falco_docs(container="falco-driver")
