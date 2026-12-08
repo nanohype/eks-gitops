@@ -33,6 +33,7 @@ resources:
   - alerting/fleet-vend.yaml
   - alerting/ksm-health.yaml
   - alerting/agent-platform.yaml
+  - alerting/agent-budget-read.yaml
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - alerting/falco.yaml

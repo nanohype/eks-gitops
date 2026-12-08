@@ -1447,8 +1447,10 @@ jobs:
   # Secrets and asserts the subnetSelectorTerms shape for each. The same
   # package renders the other template strings an ApplicationSet carries: the
   # argo-workflows/loki/tempo bucket injection (with- and without-bucket
-  # fixtures) and the addons-ai-platform.yaml prune templatePatch (every
-  # element, plus a synthetic element on each autoPrune arm).
+  # fixtures), the addons-ai-platform.yaml prune templatePatch (every element,
+  # plus a synthetic element on each autoPrune arm), and the dashboards
+  # AgentBudgetSpendUnreadable severity, ticket on hub, development and staging
+  # and page on every other label, a missing, empty or unknown one included.
   appset-render:
     name: Appset render (ApplicationSet template strings)
     runs-on: ubuntu-latest
