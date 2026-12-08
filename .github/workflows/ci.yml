@@ -1102,6 +1102,13 @@ jobs:
       # two budgets cover cannot be evicted at all.
       - name: Every disruption budget leaves its node drainable
         run: ./scripts/check-disruption-budgets.py
+      # A node image moves only as a commit. Every EC2NodeClass the fleet
+      # renders must name a pinned Bottlerocket release, one per environment,
+      # and no environment's release may be newer than the release of the one
+      # before it: development, then staging, then production. The order holds
+      # at this commit; it is not a record of where a release has run.
+      - name: Every node image is a pinned release, in promotion order
+        run: ./scripts/check-node-images.py
       # Tag immutability is a fact about the commit under test, so it blocks
       # here. What the image CONTAINS is a separate question with a separate
       # job — image-vulnerabilities — because it has to pull every image and is
