@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Floor-alarm gate — Falco's rule-match counter reaches CloudWatch the way
-landing-zone's floor-tier alarm reads it.
+landing-zone's floor-tier counter alarm reads it.
 
 WHY
     A Falco detection at Critical or above pages on the full tier through a
     Grafana rule. A floor cluster evaluates no Grafana rules, so landing-zone
-    pages from CloudWatch instead, with an alarm that reads Falco's rule-match
-    counter where this catalog's floor gateway writes it
-    (contracts/falco-floor-alarm.json). Every way that alarm breaks here is
+    pages from Falco's event records in CloudWatch Logs instead, and backs the
+    page with a ticket from an alarm that reads Falco's rule-match counter where
+    this catalog's floor gateway writes it (contracts/falco-floor-alarm.json).
+    Every way that alarm breaks here is
     silent. A counter written under another name or into another namespace,
     without a dimension the alarm selects on, with more dimensions than
     CloudWatch extracts, or with a new series' first value dropped, is a counter

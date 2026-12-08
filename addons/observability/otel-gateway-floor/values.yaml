@@ -196,7 +196,7 @@ config:
       # counter's whole total as one difference after every restart and every
       # such gap.
       retain_initial_value_of_delta_metric: false
-    # Falco's rule-match counter, which landing-zone's floor-tier alarm reads
+    # Falco's rule-match counter, which landing-zone's floor-tier ticket alarm reads
     # (contracts/falco-floor-alarm.json). Falco writes a rule's counter only once
     # the rule has matched, so a series' first point IS its first detection, and
     # the shared exporter's baseline would drop the first match of each rule on
@@ -216,6 +216,10 @@ config:
       resource_to_telemetry_conversion:
         included: []
       retain_initial_value_of_delta_metric: true
+    # Every pod's records, Falco's among them. landing-zone's floor-tier Falco
+    # page is a metric filter on this group: it takes the container from each
+    # record's resource (k8s.container.name) and Falco's priority from its body,
+    # which this exporter writes as an escaped string with raw_log off.
     awscloudwatchlogs:
       region: ${env:AWS_REGION}
       log_group_name: /aws/otel/${env:CLUSTER_NAME}/logs
