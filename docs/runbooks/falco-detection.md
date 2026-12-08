@@ -69,7 +69,7 @@ A ticket with no page beside it is one of these. The event is the earlier one, a
 
 ## Falco reports nothing
 
-`FalcoMetricsAbsent` fires when no Falco pod's metrics have reached AMP for five minutes. It reads `falcosecurity_falco_version_info`, which Falco writes on every scrape. `FalcoCriticalDetection` reads the same scrape, so until the series is back a Critical match on this cluster pages nobody. Its page carries no `cluster` label, because `absent()` returns only the labels its selector fixes. Each cluster evaluates its rules in its own Amazon Managed Grafana workspace, and the incident's Grafana links go to the workspace that sent it, so they name the cluster.
+`FalcoMetricsAbsent` fires when no Falco pod's metrics have reached AMP for five minutes. It reads `falcosecurity_falco_version_info`, which Falco writes on every scrape. `FalcoCriticalDetection` reads the same scrape, so until the series is back a Critical match on this cluster pages nobody. Its page carries no `cluster` label, because `absent()` returns only the labels its selector fixes; the cluster's name heads the incident's summary, as it heads every page's, from the contact point.
 
 1. **Is Falco running?**
 

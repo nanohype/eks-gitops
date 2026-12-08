@@ -12,6 +12,11 @@
 # nothing is delivered — which is indistinguishable from a working destination
 # by every signal except an incident nobody answered. Required, the contact
 # point reports NotReady and says so.
+#
+# The cluster's name heads every page's PagerDuty summary and every ticket's
+# Slack title. applicationsets/dashboards.yaml adds it on each cluster from the
+# cluster Secret's cluster_name label, since a rule built on absent() carries no
+# `cluster` label to read it from. The title below is the shape it extends.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaContactPoint
 metadata:
