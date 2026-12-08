@@ -14,13 +14,18 @@
 # kube-state-metrics actually emits. Each expr below is copied from a dashboard
 # query that already renders that exact series (or, for passThreshold — which no
 # dashboard queries — from the KSM emission config's field-label name verbatim).
-# The `derived_from:` note on each rule cites the source.
+# The `derived_from:` note on each rule cites the source. Rule 7 is the one
+# exception: it reads the operator's own counter, as the otel-agent's operator
+# scrape delivers it, and cites the operator's source at the release pinned here.
 #
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
 # `customresource_kind`; see addons/observability/kube-state-metrics/values.yaml):
 #   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget
 #   EvalSuite:    field=lastScore | passThreshold | lastRunAt
+# and, for rule 7, the operator's counter (the BudgetPolicy's namespace arrives as
+# `exported_namespace`, because the scrape sets `namespace` as a target label):
+#   agents_budget_spend_unreadable_total{exported_namespace, budgetpolicy, platform}
 #
 # Severity vocabulary matches the rest of dashboards/base/alerting (page | ticket);
 # the "warn" tier is expressed as `ticket` (the non-paging severity this repo routes).
@@ -417,15 +422,14 @@ spec:
     #    land while the write does not — and a tenant that is supposed to be held
     #    and isn't keeps auto-syncing into a burning error budget.
     #
-    #    The operator chart ships the same alert as a PrometheusRule, which is
-    #    inert here: this stack runs no Prometheus ruler, so that rule only fires
-    #    on the local kx cluster. This is the production path.
+    #    Operator chart 0.7.6 ships no PrometheusRule: the operator repository
+    #    keeps its alert rules here, since this stack runs no Prometheus ruler to
+    #    evaluate one. This is the only definition of this alert.
     #
-    #    Reads the KSM projection of SLOPolicy.status, NOT the operator's own
-    #    agents_slo_* gauges. The operator chart gates its pod-scrape annotations
-    #    on metrics.secure being false and that defaults true, so nothing scrapes
-    #    the operator on this stack and an alert on its gauges would sit in
-    #    NoData — silently green, because noDataState is OK.
+    #    Reads the KSM projection of SLOPolicy.status. The operator's own
+    #    agents_slo_* gauges reach AMP too, through the otel-agent's
+    #    authenticated eks-agent-platform-operator scrape, and
+    #    agent-operator.yaml's OperatorMetricsAbsent pages when that scrape stops.
     #
     #    derived_from: addons/observability/kube-state-metrics/values.yaml —
     #      the SLOPolicy holdEngagedAt / holdObservedAt projections, both
@@ -542,6 +546,87 @@ spec:
             conditions:
               - type: query
                 evaluator: {type: gt, params: [1800]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 7. Spend unreadable — PAGE.
+    #    The budget reconciler counts each tick on which it could not read a
+    #    BudgetPolicy's spend, on agents_budget_spend_unreadable_total. There are
+    #    three such ticks: a reconcile that failed (BudgetReconciled=False,
+    #    reason ReconcileFailed), an operator with no cluster name, and a cost
+    #    pipeline that never published its outputs to SSM, where the CUR leg
+    #    reads zero. On each one the budget was not evaluated against its real
+    #    spend, so the kill switch cannot fire. None of them reaches
+    #    controller_runtime_reconcile_errors_total, and a policy that has never
+    #    once succeeded has no lastReconciled for a lag alert to read, so this
+    #    counter is the only signal there is.
+    #
+    #    The counter exists only once it has counted, so a series is born at 1,
+    #    a point increase() cannot see. The second half of the expression takes a
+    #    series newer than the window, so the first unread tick pages too. The
+    #    first half keeps only a positive increase: a zero there is still a
+    #    sample, and `or` keeps the left side's, so it would hide a new series.
+    #    The window is twice the longest tick, production's 1h, and the page
+    #    clears two hours after the last unread tick.
+    #
+    #    Where a cost pipeline has not published its outputs, the operator counts
+    #    every tick by design, since a failed pipeline looks the same from there.
+    #    This pages until the pipeline is applied.
+    #
+    #    If the operator scrape stops, this rule reads no data and stays OK;
+    #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
+    #
+    #    derived_from: eks-agent-platform at operator-v0.7.2, the operator the
+    #      pinned chart 0.7.6 runs: operators/internal/controller/metrics.go
+    #      (the counter and its namespace, budgetpolicy and platform labels), and
+    #      its increments in budget_controller.go and budget_reconcile.go.
+    - uid: agent-platform-budget-spend-unreadable
+      title: AgentBudgetSpendUnreadable
+      condition: B
+      for: 0m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: budget
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.exported_namespace }}/{{ $labels.budgetpolicy }}
+          could not read its spend, so its budget was not evaluated
+        description: >
+          In the last two hours the budget reconciler could not read the spend of
+          this BudgetPolicy (Platform {{ $labels.platform }}). Its budget was
+          not evaluated against real spend, so its kill switch cannot fire. Read
+          the BudgetPolicy's BudgetReconciled condition: ReconcileFailed names the
+          error. A policy reconciling without error while this fires has no CUR
+          leg: the cost pipeline has not published its outputs.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 7200, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "(sum by (cluster, exported_namespace, budgetpolicy, platform) (increase(agents_budget_spend_unreadable_total{namespace=\"eks-agent-platform\"}[2h])) > 0) or sum by (cluster, exported_namespace, budgetpolicy, platform) (agents_budget_spend_unreadable_total{namespace=\"eks-agent-platform\"} unless agents_budget_spend_unreadable_total{namespace=\"eks-agent-platform\"} offset 2h)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 7200, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}
