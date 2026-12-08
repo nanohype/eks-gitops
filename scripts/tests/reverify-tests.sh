@@ -624,22 +624,66 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        if unit.owner in placed:\n            one_placement(unit.owner, [placed[unit.owner], unit.cluster_labels])\n", "", 1)
+m = s.replace("            if _listed_again(twin, unit):\n                continue\n", "", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "placement: keep an element listed under two generators twice" test_render_addons \
+  test_an_element_listed_under_two_generators_that_select_alike_is_one_unit
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            twin.placement_refused = twin.placement_refused or refused\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: let the first listing of a split element pass" test_render_addons \
   test_an_element_listed_under_two_generators_that_select_apart_is_refused
 res $F
 
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("                    cluster_labels=one_placement(\n                        f\"{name} {path}\", [labels for labels, _ in placements]\n                    ),\n", "                    cluster_labels=placements[0][0] if placements else {},\n", 1)
+m = s.replace("    return moved == first\n", "    return True\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: place a literal chart by its first generator" test_render_addons \
+rejects "placement: fold two releases of one path into one unit" test_render_addons \
+  test_two_elements_naming_one_path_stay_two_units
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if (str(key), str(value)) != SECRET_TYPE:\n", "                if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: read the secret-type marker as narrowing" test_render_addons \
+  test_the_secret_type_marker_selects_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    refused = sorted({u.placement_refused for u in rendered if u.placement_refused})\n", "    refused: list[str] = []\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render-addons run: read ownership through a split placement" test_render_addons \
+  test_a_unit_whose_generators_select_apart_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                    placement_refused=placement.refused,\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: place a literal chart as if its generators agreed" test_render_addons \
   test_a_chart_deployed_through_generators_that_select_apart_is_refused
 res $F
 
@@ -5705,7 +5749,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("    out += [kustomize_source(path, labels) for path, labels in kustomize_sources().items()]\n", "", 1)
+m = s.replace("    out += [kustomize_source(path, *where) for path, where in kustomize_sources().items()]\n", "", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -5776,11 +5820,22 @@ rejects "disruption budgets: match across clusters that never meet" test_disrupt
   test_two_tiers_that_never_share_a_cluster
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    refused = sorted({r.placement_refused for r in work if r.placement_refused})\n", "    refused: list[str] = []\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: match through a placement no selector states" test_disruption_budgets \
+  test_a_placement_no_one_selector_states_cannot_run
+res $F
+
 F=scripts/check-render-determinism.py
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        unit.namespace,\n        unit.cluster_labels,\n    )\n", "        unit.namespace,\n    )\n", 1)
+m = s.replace("        unit.namespace,\n        unit.cluster_labels,\n        unit.placement_refused,\n    )\n", "        unit.namespace,\n    )\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -5792,7 +5847,18 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('f"kustomize build {path}", render, "", cluster_labels\n', 'f"kustomize build {path}", render\n', 1)
+m = s.replace("        unit.cluster_labels,\n        unit.placement_refused,\n", "        unit.cluster_labels,\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: lose a unit's split placement" test_render_determinism \
+  test_a_helm_unit_renders_through_render_addons
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        render,\n        "",\n        cluster_labels,\n        placement_refused,\n    )\n', '        render,\n    )\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY

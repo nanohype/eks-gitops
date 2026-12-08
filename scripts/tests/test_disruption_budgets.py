@@ -54,9 +54,10 @@ def rendering(
     ok: bool = True,
     message: str = "rendered",
     labels: dict[str, str] | None = None,
+    refused: str = "",
 ):
     return db.rd.Rendering(
-        source, env, f"x {source}", lambda: (ok, message, manifest), "dest", labels or {}
+        source, env, f"x {source}", lambda: (ok, message, manifest), "dest", labels or {}, refused
     )
 
 
@@ -402,6 +403,13 @@ spec: {replicas: 1, template: {metadata: {labels: {app: a}}}}
         code, out, _ = self.run_check(rendering("a", "development", "kind: ConfigMap\n"))
         self.assertEqual(code, db.gatelib.CANNOT_RUN)
         self.assertIn("held no PodDisruptionBudget", out)
+
+    def test_a_placement_no_one_selector_states_cannot_run(self):
+        """Matching reads placement, so a source placed nowhere certain stops the gate."""
+        split = "a is deployed through generators that select different clusters"
+        code, out, _ = self.run_check(rendering("a", "development", self.GOOD, refused=split))
+        self.assertEqual(code, db.gatelib.CANNOT_RUN)
+        self.assertIn(f"Cannot run: {split}", out)
 
     def test_a_budget_that_blocks_drains(self):
         blocking = self.GOOD.replace("maxUnavailable: 1", "minAvailable: 1")
