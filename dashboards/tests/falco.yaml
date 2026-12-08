@@ -1,0 +1,43 @@
+# Tests for dashboards/base/alerting/falco.yaml, run by
+# scripts/check-alert-rule-tests.py. Falco numbers a rule's priority on the
+# counter's `priority` label: 0 Emergency, 1 Alert, 2 Critical, 4 Warning. The
+# group evaluates every minute.
+tests:
+  - rule: falco-critical-detection
+    name: a Critical rule's first match pages the evaluation it is counted on
+    step: 1m
+    series:
+      - 'falcosecurity_falco_rules_matches_total{namespace="falco",cluster="alpha",node="ip-10-0-0-1",priority="2",rule_name="Terminal shell in container"} 0 0 1 1 1'
+    alerts:
+      - at: 1m
+        firing: []
+      - at: 2m
+        firing:
+          - cluster: alpha
+            node: ip-10-0-0-1
+            priority: "2"
+            rule_name: Terminal shell in container
+
+  - rule: falco-critical-detection
+    name: a counter first seen at one pages, and is quiet once it has stood still for 10m
+    step: 1m
+    series:
+      - 'falcosecurity_falco_rules_matches_total{namespace="falco",cluster="alpha",node="ip-10-0-0-1",priority="0",rule_name="Write below binary dir"} 1x15'
+    alerts:
+      - at: 0s
+        firing:
+          - cluster: alpha
+            node: ip-10-0-0-1
+            priority: "0"
+            rule_name: Write below binary dir
+      - at: 15m
+        firing: []
+
+  - rule: falco-critical-detection
+    name: a Warning rule's matches do not page
+    step: 1m
+    series:
+      - 'falcosecurity_falco_rules_matches_total{namespace="falco",cluster="alpha",node="ip-10-0-0-1",priority="4",rule_name="Read sensitive file untrusted"} 0+1x10'
+    alerts:
+      - at: 10m
+        firing: []
