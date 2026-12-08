@@ -357,6 +357,39 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   cross-region or cross-cluster failover in the catalog. Regional resilience is a
   substrate/landing-zone concern.
 
+## 9. Runtime detection  (`addons/security/falco/`, `addons/security/trivy-operator/`, `dashboards/base/alerting/falco.yaml`)
+
+- **Elevation of privilege / tampering** — a workload that admission let
+  through doing at runtime what admission cannot see: escaping its container,
+  dropping a binary and running it, executing from memory. Detected, not
+  prevented, by Falco on every spoke node, evaluating the stable, incubating and
+  sandbox rule sets at priority `info` and above (`scripts/check-falco-rule-floor.py`
+  holds that floor). A match at priority Critical or above pages through
+  `FalcoCriticalDetection`, from Falco's per-rule match counters
+  (`falcosecurity_falco_rules_matches_total`, scraped by the node agent's `falco`
+  job). The event itself is the JSON line Falco writes to Loki;
+  `docs/runbooks/falco-detection.md` is the response.
+- **Known-vulnerable or weakened workloads** — an image running with a HIGH or
+  CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
+  admission let through and that weakens the cluster, a secret left in an image.
+  Reported, not prevented, by trivy-operator on every spoke cluster. It scans the
+  images of every running workload outside `kube-system`, `kube-public` and
+  `kube-node-lease` for HIGH and CRITICAL vulnerabilities with a fix (CRITICAL only
+  in development), and a vulnerability report expires after 24 hours, so each
+  workload is scanned again daily. Its config-audit, RBAC-assessment,
+  infra-assessment, exposed-secret and cluster-compliance scanners run as well,
+  all on at the chart's defaults. Which images the catalog pins is decided at
+  merge, by CI's `image-vulnerabilities` job; trivy-operator reports on what is
+  running.
+- **Residual** — detection without prevention: Falco reports the action after it
+  happens and blocks nothing. Matches below Critical are logged and page nobody.
+  A floor-tier cluster carries no Grafana rules, so its detections page nobody
+  either. A Falco pod that is down, or a kernel ring buffer that drops events,
+  produces no matches and so no page. trivy-operator's findings stay in the
+  cluster as report resources (VulnerabilityReport, ConfigAuditReport and their
+  siblings): nothing scrapes its metrics endpoint, so its dashboard shows nothing
+  and no finding pages anyone.
+
 ## What this model excludes
 
 - **The running cluster and its substrate** — EKS control plane, node security,
