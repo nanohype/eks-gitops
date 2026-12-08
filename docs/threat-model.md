@@ -411,11 +411,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   ticket from the same counter, which the gateway writes to CloudWatch.
   `contracts/falco-floor-page.json` records the log group, the form of a record,
   the container name and the priorities the page reads, and
-  `contracts/falco-floor-alarm.json` the namespace, name and dimensions the
-  ticket alarm reads.
+  `contracts/falco-floor-alarm.json` the namespace, name, dimensions and
+  priorities the ticket alarm reads.
   `scripts/check-falco-floor-alarm.py` holds the node agent, the floor gateway
-  and Falco to both, and the gateway to keeping a series' first value, which for
-  this counter is the rule's first match on that node.
+  and Falco to both, the ticket's priorities to the page's, and the gateway to
+  keeping a series' first value, which for this counter is the rule's first
+  match on that node.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.

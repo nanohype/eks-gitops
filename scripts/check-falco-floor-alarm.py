@@ -76,6 +76,14 @@ WHAT IS FOLLOWED
       targets, what the transforms set, and OTelLib, which awsemf adds for the
       receiver's instrumentation scope.
 
+    The two contracts read the same detections. The page reads a priority by
+    its name in Falco's event, and the ticket by the counter's `priority`
+    label, which Falco writes as the priority's number
+    (userspace/falco/falco_metrics.cpp; the numbering is
+    userspace/engine/falco_common.h's at 0.45.2, Emergency 0 to Debug 7). A
+    ticket that backs the page reads the same priorities, no fewer and no
+    more, so the gate holds the ticket's numbers to the page's names.
+
     An agent's exporter reaches the floor gateway when its endpoint names a
     Service the gateway's render creates, by a name a pod in the agent's
     namespace resolves, at a port that lands on an OTLP gRPC receiver the
@@ -224,8 +232,8 @@ def load_contract(path: pathlib.Path = CONTRACT) -> Contract | str:
         contract = Contract(
             namespace=str(raw["namespace"]),
             metric=str(raw["metric"]),
-            dimensions=tuple(str(d) for d in raw["dimensions"]),
-            priorities=tuple(str(p) for p in raw["priorities"]),
+            dimensions=tuple(str(d) for d in listed(raw["dimensions"])),
+            priorities=tuple(str(p) for p in listed(raw["priorities"])),
             first_value_retained=raw["firstValueRetained"],
             max_dimensions=raw["maxDimensions"],
         )
@@ -284,6 +292,33 @@ def listed(value: Any) -> list:
     if not isinstance(value, list):
         raise TypeError(f"{value!r} is not a list")
     return value
+
+
+def ticket_backs_page(contract: Contract, page: PageContract) -> list[str]:
+    """Findings where the ticket does not read the page's priorities, as Falco numbers them."""
+    written = {str(number): name for number, name in enumerate(rulesets.SEVERITY)}
+    findings = [
+        f"the ticket reads priority {p!r} on the counter, which Falco never writes: the label "
+        f"is a priority's number, 0 ({written['0']}) to {len(written) - 1} "
+        f"({written[str(len(written) - 1)]})"
+        for p in contract.priorities
+        if p not in written
+    ]
+    # A name Falco does not write is falco_output's finding, not this one's.
+    paged = {str(rulesets.rank(p)): p for p in page.priorities if rulesets.rank(p) >= 0}
+    findings += [
+        f"the page reads {name} events and the ticket does not read priority {number}, Falco's "
+        f"number for {name}, so no ticket backs those pages"
+        for number, name in sorted(paged.items())
+        if number not in contract.priorities
+    ]
+    findings += [
+        f"the ticket reads priority {p} ({written[p]}), which the page does not read, so it "
+        f"tickets detections no page raised"
+        for p in contract.priorities
+        if p in written and p not in paged
+    ]
+    return findings
 
 
 def collector_config(manifest: str) -> dict | None:
@@ -850,7 +885,7 @@ def main() -> int:
         print("FAIL  Falco renders for no environment the floor gateway does, so nothing was read")
         return 1
 
-    findings: list[str] = []
+    findings = ticket_backs_page(contract, page)
     widest: tuple[int, str, str] = (0, "", "")
     exporter = logs_exporter = ""
     for env in envs:
