@@ -63,6 +63,38 @@ resources:
     cpu: "1"
     memory: 1Gi
 
+# Where the replicas land. Staging and production run two (their values files);
+# development and the hub run one, which meets both constraints alone. The
+# hostname constraint is what makes the second replica worth running: two on one
+# node are one lost node from no gateway, and the PodDisruptionBudget beside the
+# replica count covers a drain, not a node that goes away. Zone is a preference,
+# so a node pool confined to one zone still schedules both. pod-template-hash
+# scopes each count to one ReplicaSet, so a rolling update's surge pod is not
+# kept off a node by the pod it is about to replace.
+#
+# The chart renders this list as written and adds no selector, so the selector
+# is the chart's own pod selector spelled out: the chart name, and the release
+# name the ApplicationSet fixes.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        app.kubernetes.io/instance: otel-gateway
+    matchLabelKeys:
+      - pod-template-hash
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        app.kubernetes.io/instance: otel-gateway
+    matchLabelKeys:
+      - pod-template-hash
+
 # OTLP (4317/4318) stays on the chart Service for agent + tenant ingest; drop the
 # legacy jaeger/zipkin ingest ports.
 ports:
@@ -153,6 +185,16 @@ extraManifests:
         app.kubernetes.io/component: otel-gateway-alias
     spec:
       type: ClusterIP
+      # One client pod, one gateway replica. A replica holds state the next
+      # point of a series depends on: remote-write takes a series' samples in
+      # timestamp order, and the floor tier's awsemf turns a cumulative counter
+      # into deltas against the last value it saw. A series whose points reach
+      # two replicas can arrive out of order on the full tier and is counted by
+      # both on the floor. A gRPC client holds one connection and so one replica
+      # already; an OTLP/HTTP client spreads requests across a connection pool.
+      # ClientIP holds every connection from a pod to the replica it first
+      # reached, until that replica goes away.
+      sessionAffinity: ClientIP
       selector:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: '{{ .Release.Name }}'

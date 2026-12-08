@@ -113,6 +113,9 @@ NONDETERMINISTIC: dict[str, Known] = {}
 
 Rendered = tuple[bool, str, str]  # (ok, message, manifest), as render-addons.template returns
 
+# The env of a source with no per-environment overlay: every cluster gets it.
+EVERY_ENVIRONMENT = "-"
+
 
 @dataclass(frozen=True)
 class Rendering:
@@ -122,10 +125,24 @@ class Rendering:
     env: str
     what: str  # how a reader names it: the chart and version, or the path built
     render: Callable[[], Rendered]
+    # Where an object the render names no namespace for lands: a Helm unit's
+    # destination namespace. Empty where the source's destination is not read.
+    namespace: str = ""
+    # Which clusters the source lands on: the matchLabels of a Helm unit's
+    # ApplicationSet clusters generators. Empty where they are not read, which
+    # reads as able to land beside anything (render-addons.can_share_a_cluster).
+    cluster_labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 def helm_unit(unit: Any, env: str) -> Rendering:
-    return Rendering(unit.path, env, f"{unit.chart} {unit.version}", lambda: ra.template(unit, env))
+    return Rendering(
+        unit.path,
+        env,
+        f"{unit.chart} {unit.version}",
+        lambda: ra.template(unit, env),
+        unit.namespace,
+        unit.cluster_labels,
+    )
 
 
 def kustomize_source(path: str) -> Rendering:
@@ -142,7 +159,7 @@ def kustomize_source(path: str) -> Rendering:
             return (False, proc.stderr.strip() or proc.stdout.strip(), "")
         return (True, "rendered", proc.stdout)
 
-    return Rendering(source, env or "-", f"kustomize build {path}", render)
+    return Rendering(source, env or EVERY_ENVIRONMENT, f"kustomize build {path}", render)
 
 
 def catalog_chart(chart: catalog.CatalogChart, env: str) -> Rendering:
