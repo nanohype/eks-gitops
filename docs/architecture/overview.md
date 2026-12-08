@@ -98,7 +98,7 @@ graph LR
 | 30 | CRDs | Gateway API |
 | 40-44 | Operations | Velero (40), VPA (41), Goldilocks + Goldilocks Resources (42), Karpenter Resources (42), Descheduler (43), KEDA (44) |
 | 50-52 | Argo Platform | Argo Rollouts (50), Argo Events (51), Argo Workflows (52), Argo Rollouts Resources (51), Argo Workflows Resources (52) |
-| 50-60 | Apps | Dashboards (60) |
+| 60 | Dashboards | Grafana dashboards, alert rules and datasources, on full-tier clusters |
 | 100 | Tenants | portal-tenants (the tenant boundary manifests the portal commits) |
 
 ## Helm Values Pattern
