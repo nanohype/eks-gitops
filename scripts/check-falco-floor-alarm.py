@@ -1,28 +1,55 @@
 #!/usr/bin/env python3
-"""Floor-alarm gate — Falco's rule-match counter reaches CloudWatch the way
-landing-zone's floor-tier counter alarm reads it.
+"""Floor-alarm gate — Falco's detections reach CloudWatch the way landing-zone's
+floor-tier page and ticket read them.
 
 WHY
     A Falco detection at Critical or above pages on the full tier through a
     Grafana rule. A floor cluster evaluates no Grafana rules, so landing-zone
-    pages from Falco's event records in CloudWatch Logs instead, and backs the
-    page with a ticket from an alarm that reads Falco's rule-match counter where
-    this catalog's floor gateway writes it (contracts/falco-floor-alarm.json).
-    Every way that alarm breaks here is silent. A counter written under another
-    name or into another namespace, without a dimension the alarm selects on,
-    with more dimensions than CloudWatch extracts, or with a new series' first
-    value dropped, is a counter the alarm never sees, and an alarm that sees
-    nothing never fires.
+    pages from Falco's event records in CloudWatch Logs instead
+    (contracts/falco-floor-page.json), and backs the page with a ticket from an
+    alarm that reads Falco's rule-match counter where this catalog's floor
+    gateway writes it (contracts/falco-floor-alarm.json). Every way either one
+    breaks here is silent.
 
-    The last of those is awsemf's default. It writes a counter as the
+    The page's metric filter finds Falco's records by the container name on
+    each record's resource, and finds the priority in the record's body. A
+    record written to another group, written raw, or without the container
+    name, and an event Falco writes as anything but a JSON line on its stdout,
+    is one the filter never matches.
+
+    The ticket's alarm never sees a counter written under another name or into
+    another namespace, without a dimension the alarm selects on, with more
+    dimensions than CloudWatch extracts, or with a new series' first value
+    dropped. The last of those is awsemf's default. It writes a counter as the
     difference from the last value it saw for the series, so a series' first
     point is only a baseline and is not written. Falco writes a rule's counter
     only once the rule has matched (userspace/falco/falco_metrics.cpp at
     0.45.2), so for this counter the first point is the first detection.
 
 WHAT IS FOLLOWED
-    The counter's route, in every environment both the floor gateway and Falco
-    render for:
+    Both routes, in every environment both the floor gateway and Falco render
+    for. The records the page reads:
+
+    * Falco: json_output and stdout_output on, each off unless set
+      (userspace/falco/configuration.cpp at 0.45.2), and a DaemonSet container
+      under the name the page selects on;
+    * the node agent's one file log receiver: that it reads the path the
+      kubelet writes that container's log at, puts the path on each record,
+      and parses the record with one container operator, which sets
+      k8s.container.name on the resource from the path
+      (pkg/stanza/operator/parser/container/parser.go at collector-contrib
+      v0.166.0); then, on the record's way out, no processor but
+      memory_limiter, batch and k8s_attributes, which writes back the name a
+      record already carries (addContainerAttributes in
+      processor/k8sattributesprocessor/processor.go);
+    * the floor gateway's logs pipelines that receive OTLP, under the same
+      three processors, and the one awscloudwatchlogs exporter they reach: the
+      contract's group, with <cluster> written as CLUSTER_NAME, and raw_log as
+      the contract says. With raw_log off the exporter writes each record as
+      JSON, its body and its resource under their own keys (logToCWLog in
+      exporter/awscloudwatchlogsexporter/exporter.go).
+
+    The counter the ticket reads:
 
     * the node agent's Falco scrape: the labels its relabel rules add to each
       series, that no metric relabel rewrites one, that the processors on its
@@ -44,16 +71,18 @@ WHAT IS FOLLOWED
       receiver's instrumentation scope.
 
 WHAT IT DOES NOT READ
-    A filter condition other than `name == "<metric>"` or `name != "<metric>"`,
-    a transform statement other than `set(attributes["<key>"], ...)` at
-    datapoint context, any other processor on the counter's way, and any
-    relabel other than a replace, keep or drop are each reported rather than
-    guessed at. CloudWatch and the alarm itself are the contract's other half,
-    held in landing-zone.
+    A file log operator other than the container parser, a glob with
+    alternation, and a processor on a record's way other than those three are
+    each reported rather than guessed at. So are a filter condition other than
+    `name == "<metric>"` or `name != "<metric>"`, a transform statement other
+    than `set(attributes["<key>"], ...)` at datapoint context, any other
+    processor on the counter's way, and any relabel other than a replace, keep
+    or drop. CloudWatch, the filter and the alarms themselves are the
+    contracts' other half, held in landing-zone.
 
 EXIT STATUS
-    0 the route holds; 1 a finding; 2 a chart, a render or a rule-set read did
-    not complete.
+    0 both routes hold; 1 a finding; 2 a chart, a render or a rule-set read
+    did not complete.
 """
 
 from __future__ import annotations
@@ -73,8 +102,10 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contracts" / "falco-floor-alarm.json"
+PAGE_CONTRACT = ROOT / "contracts" / "falco-floor-page.json"
 AGENT = "addons/observability/otel-agent"
 GATEWAY = "addons/observability/otel-gateway-floor"
+FALCO = "addons/security/falco"
 FALCO_JOB = "falco"
 
 # What Falco 0.45.2 writes on every series of the counter, besides one
@@ -96,6 +127,28 @@ INERT = frozenset(
 FILTER_CONDITION = re.compile(r'^name\s*(==|!=)\s*"([^"]*)"$')
 SET_ATTRIBUTE = re.compile(r'^set\(\s*attributes\["([^"]+)"\]\s*,')
 RELABEL_KEEPS_LABELS = frozenset({"keep", "drop"})
+
+# How the page's contract writes the cluster's name in the log group, and how the
+# floor gateway writes it: CLUSTER_NAME, which its ApplicationSet sets per cluster.
+CLUSTER = "<cluster>"
+CLUSTER_ENV = "${env:CLUSTER_NAME}"
+# The file log receiver as collector-contrib v0.166.0 registers it, and its
+# deprecated name (receiver/filelogreceiver/metadata.yaml).
+LOG_RECEIVERS = frozenset({"file_log", "filelog"})
+# The one operator the file log receiver may run, and the resource attribute it
+# sets to the container's name, from the log's path (parseLogPathInto in
+# pkg/stanza/operator/parser/container/parser.go).
+CONTAINER_OPERATOR = "container"
+CONTAINER_ATTRIBUTE = "k8s.container.name"
+# The processors that leave a log record's body and its container name alone.
+# k8s_attributes looks a record's container up by the name it carries and
+# writes that same name back.
+LOG_INERT = frozenset({"memory_limiter", "batch", "k8s_attributes", "k8sattributes"})
+# Where the kubelet writes the log of a DaemonSet pod's container: the pod is
+# the DaemonSet's name and a five-character suffix, and the file its restart
+# count. The suffix and the uid stand in for any.
+POD_LOG = "/var/log/pods/{namespace}_{daemonset}-abcde_{uid}/{container}/0.log"
+POD_UID = "00000000-0000-0000-0000-000000000000"
 
 
 def _load(name: str, file: str) -> ModuleType:
@@ -143,6 +196,36 @@ def load_contract(path: pathlib.Path = CONTRACT) -> Contract | str:
     ):
         return f"{path.name}: firstValueRetained must be a boolean and maxDimensions a number"
     return contract
+
+
+@dataclass(frozen=True)
+class PageContract:
+    log_group: str
+    raw_log: bool
+    container_attribute: str
+    container: str
+    json_output: bool
+
+
+def load_page_contract(path: pathlib.Path = PAGE_CONTRACT) -> PageContract | str:
+    """The page's contract, or why it cannot be read as one."""
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        return f"{path.name} cannot be read: {type(exc).__name__}: {exc}"
+    try:
+        page = PageContract(
+            log_group=str(raw["logGroup"]),
+            raw_log=raw["rawLog"],
+            container_attribute=str(raw["containerAttribute"]),
+            container=str(raw["container"]),
+            json_output=raw["jsonOutput"],
+        )
+    except (KeyError, TypeError) as exc:
+        return f"{path.name} lacks or misshapes a field the gate reads: {exc}"
+    if not isinstance(page.raw_log, bool) or not isinstance(page.json_output, bool):
+        return f"{path.name}: rawLog and jsonOutput must be booleans"
+    return page
 
 
 def collector_config(manifest: str) -> dict | None:
@@ -210,6 +293,169 @@ def agent_route(cfg: dict, metric: str) -> tuple[set[str], list[str]]:
                     f"counter, which this gate does not follow"
                 )
     return targets, findings
+
+
+def falco_logs(docs: Iterable[Mapping[str, Any]], namespace: str, container: str) -> list[str]:
+    """Where the kubelet writes `container`'s log, for each DaemonSet in Falco's render running it."""
+    paths = []
+    for doc in docs:
+        if doc.get("kind") != "DaemonSet":
+            continue
+        pod = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+        names = [c.get("name") for c in pod.get("containers") or [] if isinstance(c, dict)]
+        if container in names:
+            daemonset = (doc.get("metadata") or {}).get("name")
+            paths.append(
+                POD_LOG.format(
+                    namespace=namespace, daemonset=daemonset, uid=POD_UID, container=container
+                )
+            )
+    return paths
+
+
+def falco_output(
+    falco: Mapping[str, Any], docs: Iterable[Mapping[str, Any]], page: PageContract, namespace: str
+) -> tuple[list[str], list[str]]:
+    """(where Falco's container logs are written, findings on how Falco writes its events)."""
+    findings = []
+    if (falco.get("json_output") is True) != page.json_output:
+        findings.append(
+            f"Falco's json_output is {falco.get('json_output')!r}, and the contract says "
+            f"{page.json_output}: the page finds the priority in the JSON line Falco writes"
+        )
+    stdout = falco.get("stdout_output")
+    if not isinstance(stdout, dict) or stdout.get("enabled") is not True:
+        findings.append(
+            "Falco's stdout_output is not enabled, so no event reaches the container log the "
+            "node agent reads"
+        )
+    paths = falco_logs(docs, namespace, page.container)
+    if not paths:
+        findings.append(
+            f"Falco's render runs no DaemonSet container named {page.container!r}, the name the "
+            f"page selects on"
+        )
+    return paths, findings
+
+
+def unread(receiver: Mapping[str, Any], path: str) -> str | None:
+    """Why the file log receiver does not read the log at `path`, or None when it does."""
+    include = [str(g) for g in receiver.get("include") or []]
+    exclude = [str(g) for g in receiver.get("exclude") or []]
+    braced = [g for g in include + exclude if "{" in g]
+    if braced:
+        return f"matches with {braced[0]!r}, whose alternation this gate does not evaluate"
+    log = pathlib.PurePosixPath(path)
+    if not any(log.full_match(g) for g in include):
+        return f"includes no glob matching {path}, so it never reads Falco's log"
+    excluded = [g for g in exclude if log.full_match(g)]
+    if excluded:
+        return f"excludes {path}, Falco's log, by {excluded[0]!r}"
+    return None
+
+
+def agent_log_route(cfg: dict, page: PageContract, paths: Iterable[str]) -> list[str]:
+    """Findings on how Falco's records leave the node, in the agent's config."""
+    receivers = cfg.get("receivers") or {}
+    found = [(n, r or {}) for n, r in receivers.items() if kind(n) in LOG_RECEIVERS]
+    if len(found) != 1:
+        return [
+            f"the node agent declares {len(found)} file log receiver(s), so how Falco's records "
+            f"leave the node cannot be followed — it must be exactly one"
+        ]
+    name, receiver = found[0]
+    findings = []
+    for path in paths:
+        why = unread(receiver, path)
+        if why:
+            findings.append(f"receiver {name} {why}")
+    if receiver.get("include_file_path") is not True:
+        findings.append(
+            f"receiver {name} does not set include_file_path, so the container operator has no "
+            f"path to read {CONTAINER_ATTRIBUTE} from"
+        )
+    operators = list(receiver.get("operators") or [])
+    parsers = [o for o in operators if isinstance(o, dict) and o.get("type") == CONTAINER_OPERATOR]
+    others = [o.get("type") if isinstance(o, dict) else o for o in operators if o not in parsers]
+    if others:
+        findings.append(
+            f"receiver {name} runs {', '.join(map(repr, others))}, which this gate does not "
+            f"follow: an operator can reshape a record's body or resource"
+        )
+    if len(parsers) != 1:
+        findings.append(
+            f"receiver {name} runs {len(parsers)} container operator(s), and one sets "
+            f"{CONTAINER_ATTRIBUTE}"
+        )
+    elif parsers[0].get("add_metadata_from_filepath") is False:
+        findings.append(
+            f"receiver {name}'s container operator has add_metadata_from_filepath off, so it "
+            f"sets no {CONTAINER_ATTRIBUTE}"
+        )
+    if page.container_attribute != CONTAINER_ATTRIBUTE:
+        findings.append(
+            f"the page selects on {page.container_attribute}, and the container operator writes "
+            f"the container's name as {CONTAINER_ATTRIBUTE}"
+        )
+    pipelines = [
+        (pipeline_name, pipeline)
+        for pipeline_name, pipeline in ((cfg.get("service") or {}).get("pipelines") or {}).items()
+        if kind(pipeline_name) == "logs" and name in (pipeline.get("receivers") or [])
+    ]
+    if not pipelines:
+        findings.append(f"no logs pipeline takes receiver {name}, so no record leaves the node")
+    for pipeline_name, pipeline in pipelines:
+        for processor in pipeline.get("processors") or []:
+            if kind(processor) not in LOG_INERT:
+                findings.append(
+                    f"the agent's {pipeline_name} pipeline runs {processor} on Falco's records, "
+                    f"which this gate does not follow"
+                )
+    return findings
+
+
+def gateway_log_route(cfg: dict, page: PageContract) -> tuple[str, list[str]]:
+    """The one CloudWatch Logs exporter Falco's records reach, and every finding on their way."""
+    findings: list[str] = []
+    carried: list[tuple[str, str]] = []
+    for pipeline_name, pipeline in ((cfg.get("service") or {}).get("pipelines") or {}).items():
+        receivers = [kind(r) for r in pipeline.get("receivers") or []]
+        if kind(pipeline_name) != "logs" or "otlp" not in receivers:
+            continue
+        for processor in pipeline.get("processors") or []:
+            if kind(processor) not in LOG_INERT:
+                findings.append(
+                    f"pipeline {pipeline_name}: {processor} is a processor this gate does not "
+                    f"follow on a record"
+                )
+        carried += [
+            (pipeline_name, e)
+            for e in pipeline.get("exporters") or []
+            if kind(e) == "awscloudwatchlogs"
+        ]
+    if len(carried) != 1:
+        where = ", ".join(f"{e} (pipeline {p})" for p, e in carried) or "none"
+        findings.append(
+            f"Falco's records reach {len(carried)} CloudWatch Logs exporter(s): {where}. They "
+            f"must reach one — none and the page reads nothing, two and each event is written "
+            f"twice"
+        )
+        return "", findings
+    _, exporter = carried[0]
+    spec = (cfg.get("exporters") or {}).get(exporter) or {}
+    group = page.log_group.replace(CLUSTER, CLUSTER_ENV)
+    if spec.get("log_group_name") != group:
+        findings.append(
+            f"{exporter} writes to the log group {spec.get('log_group_name')!r}, and the page "
+            f"reads {page.log_group!r}, which the gateway writes as {group!r}"
+        )
+    if (spec.get("raw_log") is True) != page.raw_log:
+        findings.append(
+            f"{exporter} has raw_log {spec.get('raw_log')!r}, and the contract says "
+            f"{page.raw_log}: a raw record is the body alone, with no resource to carry "
+            f"{page.container_attribute}"
+        )
+    return exporter, findings
 
 
 def filter_drops(name: str, spec: Mapping[str, Any], metric: str) -> bool | str:
@@ -372,21 +618,20 @@ def loaded_rules(texts: Iterable[str], floor: str) -> dict[str, Rule]:
     }
 
 
-def rule_texts(archive: pathlib.Path, env: str) -> tuple[list[str], str]:
-    """The rule files Falco reads in `env`, and its priority floor.
+def rule_texts(falco: Mapping[str, Any], falcoctl: Mapping[str, Any], env: str) -> list[str]:
+    """The rule files Falco reads in `env`, given its falco and falcoctl configs.
 
     Read the way check-falco-rule-floor.py reads them, and through its code; a
     ref that does not resolve is that gate's finding and adds no text here.
     """
-    falco, falcoctl = rulesets.render(archive, env)
-    files, dirs = rulesets.read_paths(falco, env)
+    files, dirs = rulesets.read_paths(dict(falco), env)
     refs = ((falcoctl.get("artifact") or {}).get("install") or {}).get("refs") or []
     texts: list[str] = []
     for ref in refs:
         for fname, text in (rulesets.rulesfile(ref) or {}).items():
             if rulesets.reachable(f"{rulesets.FALCO_DIR}/{fname}", files, dirs):
                 texts.append(text)
-    return texts, str(falco.get("priority", ""))
+    return texts
 
 
 def dimensions(rule: Rule, targets: Iterable[str], sets: Iterable[str]) -> int:
@@ -416,14 +661,20 @@ def render_config(unit: Any, env: str) -> dict:
 
 def main() -> int:
     contract = load_contract()
-    if isinstance(contract, str):
-        print(f"FAIL  {contract}")
+    page = load_page_contract()
+    if isinstance(contract, str) or isinstance(page, str):
+        for unreadable in (contract, page):
+            if isinstance(unreadable, str):
+                print(f"FAIL  {unreadable}")
         return 1
     gatelib.require("helm")
     units = {u.path: u for u in ra.discover()}
-    missing = [p for p in (AGENT, GATEWAY) if p not in units]
+    missing = [p for p in (AGENT, GATEWAY, FALCO) if p not in units]
     if missing:
-        print(f"FAIL  no ApplicationSet renders {', '.join(missing)}, so the counter has no route")
+        print(
+            f"FAIL  no ApplicationSet renders {', '.join(missing)}, so Falco's detections have "
+            f"no route"
+        )
         return 1
     archive = gatelib.chart_archive_or_exit(*rulesets.chart_pin())
     envs = sorted(set(rulesets.environments()) & set(ra.ENVIRONMENTS))
@@ -433,17 +684,25 @@ def main() -> int:
 
     findings: list[str] = []
     widest: tuple[int, str, str] = (0, "", "")
-    exporter = ""
+    exporter = logs_exporter = ""
     for env in envs:
-        targets, found = agent_route(render_config(units[AGENT], env), contract.metric)
+        agent_cfg = render_config(units[AGENT], env)
+        gateway_cfg = render_config(units[GATEWAY], env)
+        docs = rulesets.manifest(archive, env)
+        falco, falcoctl = rulesets.configs(docs, env)
+        paths, found = falco_output(falco, docs, page, units[FALCO].namespace)
         findings += [f"{env}: {f}" for f in found]
-        route, found = gateway_route(render_config(units[GATEWAY], env), contract)
+        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths)]
+        logs_exporter, found = gateway_log_route(gateway_cfg, page)
+        findings += [f"{env}: {f}" for f in found]
+        targets, found = agent_route(agent_cfg, contract.metric)
+        findings += [f"{env}: {f}" for f in found]
+        route, found = gateway_route(gateway_cfg, contract)
         findings += [f"{env}: {f}" for f in found]
         if route is None:
             continue
         exporter = route.exporter
-        texts, floor = rule_texts(archive, env)
-        rules = loaded_rules(texts, floor)
+        rules = loaded_rules(rule_texts(falco, falcoctl, env), str(falco.get("priority", "")))
         if not rules:
             findings.append(f"{env}: Falco loads no rule, so there is no series to count")
         for name, rule in sorted(rules.items()):
@@ -462,9 +721,11 @@ def main() -> int:
         return 1
     count, env, name = widest
     print(
-        f"falco floor alarm OK: in {', '.join(envs)} {contract.metric} reaches {exporter} in "
-        f"{contract.namespace} with {', '.join(contract.dimensions)}, its first value kept, and "
-        f"at most {count} of {contract.max_dimensions} dimensions ({name!r} in {env})."
+        f"falco floor alarm OK: in {', '.join(envs)} Falco's JSON events reach {logs_exporter} "
+        f"in {page.log_group}, each carrying {page.container_attribute}={page.container}, and "
+        f"{contract.metric} reaches {exporter} in {contract.namespace} with "
+        f"{', '.join(contract.dimensions)}, its first value kept, and at most {count} of "
+        f"{contract.max_dimensions} dimensions ({name!r} in {env})."
     )
     return 0
 

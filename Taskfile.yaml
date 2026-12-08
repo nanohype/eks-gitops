@@ -224,7 +224,7 @@ tasks:
       - ./scripts/check-falco-rule-floor.py
 
   validate:falco-floor-alarm:
-    desc: "Floor-alarm gate — Falco's rule-match counter reaches CloudWatch the way landing-zone's floor alarm reads it"
+    desc: "Floor-alarm gate — Falco's event records and rule-match counter reach CloudWatch the way landing-zone's floor-tier page and ticket read them"
     cmds:
       - ./scripts/check-falco-floor-alarm.py
 

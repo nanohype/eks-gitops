@@ -129,7 +129,7 @@ task validate:fork-safety          # No hardcoded catalog repoURL in applied App
 task validate:workflow-id-masking  # Every AWS account id / role ARN a workflow reads is a secret, masked first by the vendored mask-aws-ids.sh
 task validate:log-volume-budget    # Loki declares the fraction at which it stops ingesting, and the alert leads it
 task validate:falco-rule-floor     # Every Falco rule set installed on a node is one Falco actually loads
-task validate:falco-floor-alarm    # Falco's rule-match counter reaches CloudWatch the way landing-zone's floor counter alarm reads it (contracts/falco-floor-alarm.json)
+task validate:falco-floor-alarm    # Falco's event records and rule-match counter reach CloudWatch the way landing-zone's floor page and ticket read them (contracts/falco-floor-page.json, contracts/falco-floor-alarm.json)
 task validate:empty-corpus         # No gate reports success over a corpus that is not there
 task validate:image-vulnerabilities # Every fixed CRITICAL in a rendered image is acknowledged (not in `task validate` — see below)
 ```

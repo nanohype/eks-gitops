@@ -220,10 +220,11 @@ config:
     # page alarms on a metric filter over this group: it takes the container
     # from each record's resource (k8s.container.name) and Falco's priority from
     # its body, which this exporter writes as an escaped string with raw_log
-    # off. Where that page is on, landing-zone also creates the group before
-    # the gateway first writes, with otel_log_retention_days. log_retention
-    # applies only to a group this exporter creates itself, so keep the two
-    # equal.
+    # off. contracts/falco-floor-page.json records what the filter reads, and
+    # scripts/check-falco-floor-alarm.py holds this route to it. Where that page
+    # is on, landing-zone also creates the group before the gateway first
+    # writes, with otel_log_retention_days. log_retention applies only to a
+    # group this exporter creates itself, so keep the two equal.
     awscloudwatchlogs:
       region: ${env:AWS_REGION}
       log_group_name: /aws/otel/${env:CLUSTER_NAME}/logs

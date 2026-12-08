@@ -1,18 +1,21 @@
 """Unit tests for the floor-alarm gate.
 
-The gate answers "does Falco's rule-match counter reach CloudWatch the way
-landing-zone's floor alarm reads it?". Its own failure mode is a false negative:
-passing a route on which the counter arrives under another name, without a
-dimension the alarm selects on, past CloudWatch's dimension limit, or with a
-rule's first match dropped, each of which leaves the alarm silent. These hold
-every decision that could produce one, against collector configs built here, and
-main() whole against stand-ins for the renders and the rule sets.
+The gate answers "do Falco's detections reach CloudWatch the way landing-zone's
+floor-tier page and ticket read them?". Its own failure mode is a false
+negative: passing a route on which Falco's records land in another group, raw,
+or without their container's name, or on which the counter arrives under
+another name, without a dimension the alarm selects on, past CloudWatch's
+dimension limit, or with a rule's first match dropped, each of which leaves a
+page or a ticket silent. These hold every decision that could produce one,
+against collector configs and Falco renders built here, and main() whole
+against stand-ins for the renders and the rule sets.
 """
 
 from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import io
 import json
 import pathlib
@@ -38,6 +41,42 @@ CONTRACT = gate.Contract(
 )
 
 
+PAGE = gate.PageContract(
+    log_group="/aws/otel/<cluster>/logs",
+    raw_log=False,
+    container_attribute="k8s.container.name",
+    container="falco",
+    json_output=True,
+)
+FALCO_LOG = "/var/log/pods/falco_falco-abcde_00000000-0000-0000-0000-000000000000/falco/0.log"
+FALCO_CONFIG = {"priority": "info", "json_output": True, "stdout_output": {"enabled": True}}
+
+
+def file_log(**overrides) -> dict:
+    """The node agent's file log receiver as the chart's logsCollection preset writes it."""
+    spec = {
+        "exclude": ["/var/log/pods/otel-agent_otel-agent*_*/opentelemetry-collector/*.log"],
+        "include": ["/var/log/pods/*/*/*.log"],
+        "include_file_path": True,
+        "operators": [{"id": "container-parser", "type": "container"}],
+    }
+    spec.update(overrides)
+    return spec
+
+
+def falco_docs(container: str = "falco", kind: str = "DaemonSet") -> list[dict]:
+    """Falco's render as far as the page's route reads it: the workload running its container."""
+    containers = [{"name": container}, {"name": "falcoctl-artifact-follow"}]
+    return [
+        {"kind": "ServiceAccount", "metadata": {"name": "falco"}},
+        {
+            "kind": kind,
+            "metadata": {"name": "falco"},
+            "spec": {"template": {"spec": {"containers": containers}}},
+        },
+    ]
+
+
 def agent(**job_overrides) -> dict:
     """The node agent's collector config, with the Falco job as this catalog writes it."""
     job = {
@@ -53,12 +92,18 @@ def agent(**job_overrides) -> dict:
     return {
         "receivers": {
             "otlp": {},
+            "file_log": file_log(),
             "prometheus": {"config": {"scrape_configs": [{"job_name": "kubernetes-pods"}, job]}},
         },
         "service": {
             "pipelines": {
                 "metrics": {
                     "receivers": ["prometheus"],
+                    "processors": ["memory_limiter", "k8s_attributes", "batch"],
+                    "exporters": ["otlp_grpc"],
+                },
+                "logs": {
+                    "receivers": ["file_log"],
                     "processors": ["memory_limiter", "k8s_attributes", "batch"],
                     "exporters": ["otlp_grpc"],
                 },
@@ -109,7 +154,10 @@ def gateway() -> dict:
         "exporters": {
             "awsemf": emf(),
             "awsemf/falco-rule-matches": emf(retain_initial_value_of_delta_metric=True),
-            "awscloudwatchlogs": {},
+            "awscloudwatchlogs": {
+                "log_group_name": "/aws/otel/${env:CLUSTER_NAME}/logs",
+                "log_retention": 30,
+            },
         },
         "service": {
             "pipelines": {
@@ -136,7 +184,11 @@ def gateway() -> dict:
                     "exporters": ["awsemf/falco-rule-matches", "debug"],
                 },
                 "metrics/self": {"receivers": ["prometheus"], "exporters": ["awsemf"]},
-                "logs": {"receivers": ["otlp"], "exporters": ["awscloudwatchlogs"]},
+                "logs": {
+                    "receivers": ["otlp"],
+                    "processors": ["memory_limiter", "k8s_attributes", "batch"],
+                    "exporters": ["awscloudwatchlogs"],
+                },
             }
         },
     }
@@ -177,6 +229,41 @@ class TheContract(unittest.TestCase):
                 raw = json.loads(gate.CONTRACT.read_text())
                 raw[key] = value
                 self.assertIn("must be a boolean", gate.load_contract(self.write(json.dumps(raw))))
+
+
+class ThePageContract(unittest.TestCase):
+    def write(self, text: str) -> pathlib.Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = pathlib.Path(tmp.name) / "page.json"
+        path.write_text(text)
+        return path
+
+    def test_the_shipped_page_contract_reads(self):
+        self.assertEqual(gate.load_page_contract(), PAGE)
+
+    def test_a_page_contract_that_is_not_json_is_a_finding(self):
+        self.assertIn("cannot be read", gate.load_page_contract(self.write("{")))
+
+    def test_a_missing_page_contract_is_a_finding(self):
+        self.assertIn("cannot be read", gate.load_page_contract(pathlib.Path("/nonexistent.json")))
+
+    def test_a_page_contract_missing_a_field_is_a_finding(self):
+        self.assertIn(
+            "lacks or misshapes", gate.load_page_contract(self.write('{"rawLog": false}'))
+        )
+
+    def test_a_page_contract_that_is_not_an_object_is_a_finding(self):
+        self.assertIn("lacks or misshapes", gate.load_page_contract(self.write("[1]")))
+
+    def test_a_page_contract_with_a_string_for_a_flag_is_a_finding(self):
+        for key in ("rawLog", "jsonOutput"):
+            with self.subTest(key=key):
+                raw = json.loads(gate.PAGE_CONTRACT.read_text())
+                raw[key] = "false"
+                self.assertIn(
+                    "must be booleans", gate.load_page_contract(self.write(json.dumps(raw)))
+                )
 
 
 class TheCollectorConfig(unittest.TestCase):
@@ -394,6 +481,205 @@ class TheGatewayRoute(unittest.TestCase):
         self.assertIn("without ClusterName", findings[0])
 
 
+class FalcosOutput(unittest.TestCase):
+    def test_the_catalogs_falco_writes_json_to_stdout_from_its_container(self):
+        self.assertEqual(
+            gate.falco_output(FALCO_CONFIG, falco_docs(), PAGE, "falco"), ([FALCO_LOG], [])
+        )
+
+    def test_json_output_off_or_unset_is_a_finding(self):
+        for value in (False, None):
+            with self.subTest(value=value):
+                config = {**FALCO_CONFIG, "json_output": value}
+                _, findings = gate.falco_output(config, falco_docs(), PAGE, "falco")
+                self.assertEqual(len(findings), 1)
+                self.assertIn(f"Falco's json_output is {value!r}", findings[0])
+
+    def test_stdout_output_off_unset_or_misshapen_is_a_finding(self):
+        for value in ({"enabled": False}, {}, None, True):
+            with self.subTest(value=value):
+                config = {**FALCO_CONFIG, "stdout_output": value}
+                _, findings = gate.falco_output(config, falco_docs(), PAGE, "falco")
+                self.assertEqual(len(findings), 1)
+                self.assertIn("stdout_output is not enabled", findings[0])
+
+    def test_no_daemonset_container_by_that_name_is_a_finding(self):
+        paths, findings = gate.falco_output(
+            FALCO_CONFIG, falco_docs(container="falco-driver"), PAGE, "falco"
+        )
+        self.assertEqual(paths, [])
+        self.assertIn("runs no DaemonSet container named 'falco'", findings[0])
+
+    def test_a_deployment_running_the_container_is_not_read(self):
+        paths, findings = gate.falco_output(
+            FALCO_CONFIG, falco_docs(kind="Deployment"), PAGE, "falco"
+        )
+        self.assertEqual(paths, [])
+        self.assertEqual(len(findings), 1)
+
+    def test_the_log_path_names_the_destination_namespace(self):
+        paths, _ = gate.falco_output(FALCO_CONFIG, falco_docs(), PAGE, "security")
+        self.assertEqual(paths, [FALCO_LOG.replace("/falco_", "/security_")])
+
+
+class TheAgentLogRoute(unittest.TestCase):
+    def route(self, cfg: dict, page: Any = PAGE) -> list[str]:
+        return gate.agent_log_route(cfg, page, [FALCO_LOG])
+
+    def with_receiver(self, **overrides) -> dict:
+        cfg = agent()
+        cfg["receivers"]["file_log"] = file_log(**overrides)
+        return cfg
+
+    def test_the_catalogs_file_log_reads_falcos_log_with_its_container_name(self):
+        self.assertEqual(self.route(agent()), [])
+
+    def test_the_receivers_deprecated_name_is_followed(self):
+        cfg = agent()
+        cfg["receivers"]["filelog"] = cfg["receivers"].pop("file_log")
+        cfg["service"]["pipelines"]["logs"]["receivers"] = ["filelog"]
+        self.assertEqual(self.route(cfg), [])
+
+    def test_no_file_log_receiver_cannot_be_followed(self):
+        cfg = agent()
+        del cfg["receivers"]["file_log"]
+        self.assertIn("declares 0 file log receiver(s)", self.route(cfg)[0])
+
+    def test_two_file_log_receivers_cannot_be_followed(self):
+        cfg = agent()
+        cfg["receivers"]["file_log/other"] = file_log()
+        self.assertIn("declares 2 file log receiver(s)", self.route(cfg)[0])
+
+    def test_an_include_that_misses_falcos_log_is_a_finding(self):
+        cfg = self.with_receiver(include=["/var/log/pods/kube-system_*/*/*.log"])
+        self.assertEqual(
+            self.route(cfg),
+            [
+                f"receiver file_log includes no glob matching {FALCO_LOG}, so it never reads Falco's log"
+            ],
+        )
+
+    def test_an_exclude_that_takes_falcos_log_is_a_finding(self):
+        cfg = self.with_receiver(exclude=["/var/log/pods/falco_*/*/*.log"])
+        self.assertIn("excludes", self.route(cfg)[0])
+        self.assertIn("'/var/log/pods/falco_*/*/*.log'", self.route(cfg)[0])
+
+    def test_a_glob_across_directories_is_matched_as_the_receiver_does(self):
+        self.assertEqual(self.route(self.with_receiver(include=["/var/log/pods/**/*.log"])), [])
+
+    def test_a_glob_with_alternation_is_not_evaluated(self):
+        cfg = self.with_receiver(include=["/var/log/pods/{falco,kube-system}_*/*/*.log"])
+        self.assertIn("alternation this gate does not evaluate", self.route(cfg)[0])
+
+    def test_a_record_without_its_path_is_a_finding(self):
+        cfg = self.with_receiver(include_file_path=False)
+        self.assertIn("does not set include_file_path", self.route(cfg)[0])
+
+    def test_an_operator_besides_the_container_parser_is_not_followed(self):
+        operators = [{"type": "container"}, {"type": "json_parser"}, "move"]
+        findings = self.route(self.with_receiver(operators=operators))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("runs 'json_parser', 'move', which this gate does not follow", findings[0])
+
+    def test_no_container_operator_is_a_finding(self):
+        findings = self.route(self.with_receiver(operators=[]))
+        self.assertEqual(
+            findings,
+            ["receiver file_log runs 0 container operator(s), and one sets k8s.container.name"],
+        )
+
+    def test_two_container_operators_are_a_finding(self):
+        findings = self.route(self.with_receiver(operators=[{"type": "container"}] * 2))
+        self.assertIn("runs 2 container operator(s)", findings[0])
+
+    def test_a_container_operator_without_path_metadata_is_a_finding(self):
+        operators = [{"type": "container", "add_metadata_from_filepath": False}]
+        findings = self.route(self.with_receiver(operators=operators))
+        self.assertIn("add_metadata_from_filepath off", findings[0])
+
+    def test_a_page_selecting_on_another_attribute_is_a_finding(self):
+        page = dataclasses.replace(PAGE, container_attribute="container.name")
+        self.assertIn("the page selects on container.name", self.route(agent(), page)[0])
+
+    def test_a_receiver_in_no_logs_pipeline_is_a_finding(self):
+        cfg = agent()
+        del cfg["service"]["pipelines"]["logs"]
+        self.assertEqual(
+            self.route(cfg),
+            ["no logs pipeline takes receiver file_log, so no record leaves the node"],
+        )
+
+    def test_a_processor_on_the_records_is_not_followed(self):
+        cfg = agent()
+        cfg["service"]["pipelines"]["logs"]["processors"] = ["k8sattributes", "transform/x"]
+        self.assertEqual(
+            self.route(cfg),
+            [
+                "the agent's logs pipeline runs transform/x on Falco's records, which this gate "
+                "does not follow"
+            ],
+        )
+
+
+class TheGatewayLogRoute(unittest.TestCase):
+    def test_the_catalogs_logs_pipeline_writes_records_where_the_page_reads(self):
+        self.assertEqual(gate.gateway_log_route(gateway(), PAGE), ("awscloudwatchlogs", []))
+
+    def test_another_group_is_a_finding(self):
+        cfg = gateway()
+        cfg["exporters"]["awscloudwatchlogs"]["log_group_name"] = "/aws/otel/x/logs"
+        _, findings = gate.gateway_log_route(cfg, PAGE)
+        self.assertEqual(
+            findings,
+            [
+                "awscloudwatchlogs writes to the log group '/aws/otel/x/logs', and the page reads "
+                "'/aws/otel/<cluster>/logs', which the gateway writes as "
+                "'/aws/otel/${env:CLUSTER_NAME}/logs'"
+            ],
+        )
+
+    def test_raw_records_are_a_finding(self):
+        cfg = gateway()
+        cfg["exporters"]["awscloudwatchlogs"]["raw_log"] = True
+        _, findings = gate.gateway_log_route(cfg, PAGE)
+        self.assertIn("has raw_log True, and the contract says False", findings[0])
+
+    def test_records_reaching_no_exporter_are_a_finding(self):
+        cfg = gateway()
+        cfg["service"]["pipelines"]["logs"]["exporters"] = ["debug"]
+        exporter, findings = gate.gateway_log_route(cfg, PAGE)
+        self.assertEqual(exporter, "")
+        self.assertIn("reach 0 CloudWatch Logs exporter(s): none", findings[0])
+
+    def test_records_reaching_two_exporters_are_a_finding(self):
+        cfg = gateway()
+        cfg["service"]["pipelines"]["logs/copy"] = {
+            "receivers": ["otlp"],
+            "exporters": ["awscloudwatchlogs/copy"],
+        }
+        exporter, findings = gate.gateway_log_route(cfg, PAGE)
+        self.assertEqual(exporter, "")
+        self.assertIn("reach 2 CloudWatch Logs exporter(s)", findings[0])
+
+    def test_a_logs_pipeline_without_otlp_is_not_on_the_route(self):
+        cfg = gateway()
+        cfg["service"]["pipelines"]["logs/self"] = {
+            "receivers": ["file_log"],
+            "processors": ["transform/x"],
+            "exporters": ["awscloudwatchlogs/self"],
+        }
+        self.assertEqual(gate.gateway_log_route(cfg, PAGE), ("awscloudwatchlogs", []))
+
+    def test_a_processor_on_a_record_is_not_followed(self):
+        cfg = gateway()
+        cfg["service"]["pipelines"]["logs"]["processors"].insert(1, "filter/x")
+        _, findings = gate.gateway_log_route(cfg, PAGE)
+        self.assertEqual(
+            findings,
+            ["pipeline logs: filter/x is a processor this gate does not follow on a record"],
+        )
+
+
 class LoadedRules(unittest.TestCase):
     TEXT = yaml.safe_dump(
         [
@@ -430,18 +716,11 @@ class RuleTexts(unittest.TestCase):
         falco = {"priority": "notice", "rules_files": ["/etc/falco/a.yaml"]}
         falcoctl = {"artifact": {"install": {"refs": ["rules:4", "plugin:1"]}}}
         contents = {"rules:4": {"a.yaml": "A", "b.yaml": "B"}, "plugin:1": None}
-        with (
-            mock.patch.object(gate.rulesets, "render", return_value=(falco, falcoctl)),
-            mock.patch.object(gate.rulesets, "rulesfile", side_effect=contents.get),
-        ):
-            texts, floor = gate.rule_texts(pathlib.Path("chart.tgz"), "production")
-        self.assertEqual((texts, floor), (["A"], "notice"))
+        with mock.patch.object(gate.rulesets, "rulesfile", side_effect=contents.get):
+            self.assertEqual(gate.rule_texts(falco, falcoctl, "production"), ["A"])
 
     def test_a_render_with_no_refs_reads_nothing(self):
-        with mock.patch.object(
-            gate.rulesets, "render", return_value=({"rules_files": ["/etc/falco"]}, {})
-        ):
-            self.assertEqual(gate.rule_texts(pathlib.Path("c"), "dev"), ([], ""))
+        self.assertEqual(gate.rule_texts({"rules_files": ["/etc/falco"]}, {}, "dev"), [])
 
 
 class TheDimensionCount(unittest.TestCase):
@@ -495,9 +774,12 @@ class TheGateRunWhole(unittest.TestCase):
         self.failures: list[str] = []
         self.configs = {"agent": agent(), "gateway": gateway()}
         self.texts = [self.RULES]
+        self.falco = copy.deepcopy(FALCO_CONFIG)
+        self.falco_docs = falco_docs()
         units = [
             SimpleNamespace(path=gate.AGENT, name="agent"),
             SimpleNamespace(path=gate.GATEWAY, name="gateway"),
+            SimpleNamespace(path=gate.FALCO, name="falco", namespace="falco"),
         ]
         self.units = units
         self.enterContext(mock.patch.object(gate.gatelib, "require"))
@@ -515,11 +797,18 @@ class TheGateRunWhole(unittest.TestCase):
         self.enterContext(mock.patch.object(gate.ra, "discover", side_effect=lambda: self.units))
         self.enterContext(mock.patch.object(gate, "render_config", side_effect=self.render))
         self.enterContext(
-            mock.patch.object(gate, "rule_texts", side_effect=lambda a, e: (self.texts, "info"))
+            mock.patch.object(gate.rulesets, "manifest", side_effect=self.render_falco)
+        )
+        self.enterContext(
+            mock.patch.object(gate, "rule_texts", side_effect=lambda falco, ctl, env: self.texts)
         )
 
     def render(self, unit, env):
         return copy.deepcopy(self.configs[unit.name])
+
+    def render_falco(self, archive, env):
+        configs = {"falco.yaml": yaml.safe_dump(self.falco), "falcoctl.yaml": "artifact: {}\n"}
+        return [{"kind": "ConfigMap", "data": configs}, *copy.deepcopy(self.falco_docs)]
 
     def run_gate(self) -> tuple[int, str]:
         out = io.StringIO()
@@ -530,7 +819,12 @@ class TheGateRunWhole(unittest.TestCase):
     def test_a_clean_route_passes_and_names_the_widest_series(self):
         code, out = self.run_gate()
         self.assertEqual(code, 0, out)
-        self.assertIn("in dev, prod falcosecurity_falco_rules_matches_total reaches", out)
+        self.assertIn(
+            "in dev, prod Falco's JSON events reach awscloudwatchlogs in /aws/otel/<cluster>/logs, "
+            "each carrying k8s.container.name=falco, and falcosecurity_falco_rules_matches_total "
+            "reaches",
+            out,
+        )
         # Wide: rule_name, priority, source, three tags, namespace, pod, node,
         # the four attributes the transform sets, OTelLib.
         self.assertIn("at most 14 of 30 dimensions ('Wide' in prod)", out)
@@ -540,11 +834,38 @@ class TheGateRunWhole(unittest.TestCase):
             code, out = self.run_gate()
         self.assertEqual((code, out), (1, "FAIL  contract.json is broken\n"))
 
+    def test_an_unreadable_page_contract_fails(self):
+        with mock.patch.object(gate, "load_page_contract", return_value="page.json is broken"):
+            code, out = self.run_gate()
+        self.assertEqual((code, out), (1, "FAIL  page.json is broken\n"))
+
     def test_a_catalog_without_the_floor_gateway_fails(self):
         self.units = self.units[:1]
         code, out = self.run_gate()
         self.assertEqual(code, 1)
         self.assertIn(f"renders {gate.GATEWAY}", out)
+
+    def test_a_catalog_without_falco_fails(self):
+        self.units = self.units[:2]
+        code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn(f"renders {gate.FALCO}, so Falco's detections have no route", out)
+
+    def test_findings_on_the_page_route_fail_with_their_environment(self):
+        self.falco["json_output"] = False
+        self.configs["agent"]["receivers"]["file_log"]["include_file_path"] = False
+        self.configs["gateway"]["exporters"]["awscloudwatchlogs"]["raw_log"] = True
+        code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  dev: Falco's json_output is False", out)
+        self.assertIn("FAIL  prod: receiver file_log does not set include_file_path", out)
+        self.assertIn("FAIL  prod: awscloudwatchlogs has raw_log True", out)
+
+    def test_falco_running_no_container_by_the_pages_name_fails(self):
+        self.falco_docs = falco_docs(container="falco-driver")
+        code, out = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  dev: Falco's render runs no DaemonSet container named 'falco'", out)
 
     def test_no_shared_environment_fails(self):
         with mock.patch.object(gate.rulesets, "environments", return_value=["other"]):

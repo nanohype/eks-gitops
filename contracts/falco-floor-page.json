@@ -1,0 +1,10 @@
+{
+  "_purpose": "landing-zone's floor-tier Falco page alarms on a metric filter over the CloudWatch Logs group this catalog's floor gateway writes every pod's records to. The filter finds Falco's records by the container name on each record's resource, and finds the priority in the record's body, so it matches a record only in the form the exporter writes with raw_log off, with Falco's JSON line as the body. This file records what the filter reads, so that each repository asserts its own half: this one that the floor gateway delivers Falco's records that way, landing-zone that the filter reads nothing else.",
+  "_readBy": "<cluster>-falco-critical-events, the metric filter landing-zone's observability component defines for floor-tier clusters, on which the <cluster>-falco-critical-event alarm pages. <cluster> is the cluster's name, which the floor gateway reads as CLUSTER_NAME.",
+  "_heldBy": "scripts/check-falco-floor-alarm.py renders the node agent, the floor gateway and Falco in every environment, follows a Falco container's log from the agent's file_log receiver to the one awscloudwatchlogs exporter it reaches, and fails when a record would land in another group, as a raw line, or without the container name the filter selects on, or when Falco would write its events in a form other than JSON on the container's stdout.",
+  "logGroup": "/aws/otel/<cluster>/logs",
+  "rawLog": false,
+  "containerAttribute": "k8s.container.name",
+  "container": "falco",
+  "jsonOutput": true
+}

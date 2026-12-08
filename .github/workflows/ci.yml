@@ -736,7 +736,7 @@ jobs:
         run: ./scripts/check-falco-rule-floor.py
 
   falco-floor-alarm:
-    name: Falco rule matches reach the floor alarm as it reads them
+    name: Falco detections reach the floor page and ticket as they read them
     runs-on: ubuntu-latest
     needs: charts
     timeout-minutes: 20
@@ -747,18 +747,22 @@ jobs:
           persist-credentials: false
       - *restore-charts
       - *charts-missed
-      # landing-zone pages on a floor cluster's Falco detections from CloudWatch,
-      # with an alarm that reads Falco's rule-match counter where the floor
-      # gateway writes it (contracts/falco-floor-alarm.json). Each way that
-      # breaks is silent: another name, another namespace, a dimension the alarm
-      # selects on gone, more dimensions than CloudWatch extracts, or a rule's
-      # first match dropped as a baseline. The gate follows the counter from the
-      # agent's scrape to the exporter it reaches, for every rule Falco loads.
+      # landing-zone pages on a floor cluster's Falco detections from Falco's
+      # event records in CloudWatch Logs (contracts/falco-floor-page.json), and
+      # opens a ticket from Falco's rule-match counter where the floor gateway
+      # writes it (contracts/falco-floor-alarm.json). Each way either breaks is
+      # silent. A record lands in another group, raw, or without its container's
+      # name; Falco writes its events as text or not to stdout; the counter
+      # arrives under another name or namespace, without a dimension the alarm
+      # selects on, past CloudWatch's dimension limit, or with a rule's first
+      # match dropped as a baseline. The gate follows Falco's log from the
+      # agent's file receiver, and the counter from its scrape, to the exporter
+      # each reaches, for every rule Falco loads.
       #
       # It reads Falco's rule sets from ghcr.io through the rule-floor gate's
       # code, so it needs the network and is exempted in scripts/tests/controls.py;
       # an unreachable registry exits 2.
-      - name: Falco's rule-match counter reaches CloudWatch the way the alarm reads it
+      - name: Falco's records and counter reach CloudWatch the way the page and ticket read them
         run: ./scripts/check-falco-floor-alarm.py
 
   log-volume-budget:
@@ -1704,7 +1708,7 @@ jobs:
               'Renovate manager coverage': '${{ needs.renovate-coverage.result }}',
               'Loki volume warns before cutoff': '${{ needs.log-volume-budget.result }}',
               'Falco loads every rule set it installs': '${{ needs.falco-rule-floor.result }}',
-              'Falco rule matches reach the floor alarm': '${{ needs.falco-floor-alarm.result }}',
+              'Falco detections reach the floor page and ticket': '${{ needs.falco-floor-alarm.result }}',
               'Gate scripts pass lint, typecheck and shellcheck': '${{ needs.python-lint.result }}',
               'Policy validity (kustomize + kyverno)': '${{ needs.policy-validity.result }}',
               'The gates themselves are tested': '${{ needs.gate-tests.result }}',

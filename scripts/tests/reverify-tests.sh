@@ -2695,8 +2695,8 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('    if len(carried) != 1:\n',
-              '    if not carried:\n', 1)
+m = s.replace('    if len(carried) != 1:\n        where = ", ".join(f"{e} (pipeline {p})" for p, e, _ in carried)',
+              '    if not carried:\n        where = ", ".join(f"{e} (pipeline {p})" for p, e, _ in carried)', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -2810,6 +2810,347 @@ p.write_text(m)
 PY
 rejects "floor alarm: pass when the rule-floor gate could not read a rule set" test_falco_floor_alarm \
   test_a_rule_set_the_other_gate_could_not_read_fails
+res $F
+
+# The floor page's route, reverted at each decision on how Falco writes its
+# events and how its records reach the group the page's metric filter reads.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(page.raw_log, bool) or not isinstance(page.json_output, bool):\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: accept a string for a contract flag" test_falco_floor_alarm \
+  test_a_page_contract_with_a_string_for_a_flag_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if (falco.get("json_output") is True) != page.json_output:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: accept Falco writing its events as text" test_falco_floor_alarm \
+  test_json_output_off_or_unset_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(stdout, dict) or stdout.get("enabled") is not True:\n',
+              '    if isinstance(stdout, dict) and stdout.get("enabled") is False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: take stdout_output as on unless it is set off" test_falco_floor_alarm \
+  test_stdout_output_off_unset_or_misshapen_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if doc.get("kind") != "DaemonSet":\n',
+              '        if doc.get("kind") not in ("DaemonSet", "Deployment"):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: read a Deployment's container as Falco's" test_falco_floor_alarm \
+  test_a_deployment_running_the_container_is_not_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if container in names:\n',
+              '        if names:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: take any DaemonSet as running Falco's container" test_falco_floor_alarm \
+  test_no_daemonset_container_by_that_name_is_a_finding \
+  test_falco_running_no_container_by_the_pages_name_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                    namespace=namespace, daemonset=daemonset, uid=POD_UID, container=container\n',
+              '                    namespace="falco", daemonset=daemonset, uid=POD_UID, container=container\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: write the log path under a namespace of its own" test_falco_floor_alarm \
+  test_the_log_path_names_the_destination_namespace
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if braced:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: read a glob's alternation as literal text" test_falco_floor_alarm \
+  test_a_glob_with_alternation_is_not_evaluated
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not any(log.full_match(g) for g in include):\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a receiver that reads no log of Falco's" test_falco_floor_alarm \
+  test_an_include_that_misses_falcos_log_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    excluded = [g for g in exclude if log.full_match(g)]\n',
+              '    excluded: list[str] = []\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: ignore an exclude that takes Falco's log" test_falco_floor_alarm \
+  test_an_exclude_that_takes_falcos_log_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(found) != 1:\n',
+              '    if not found:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: follow the first of two file log receivers" test_falco_floor_alarm \
+  test_two_file_log_receivers_cannot_be_followed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if receiver.get("include_file_path") is not True:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a record without its path" test_falco_floor_alarm \
+  test_a_record_without_its_path_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if others:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: follow an operator besides the container parser" test_falco_floor_alarm \
+  test_an_operator_besides_the_container_parser_is_not_followed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(parsers) != 1:\n',
+              '    if len(parsers) > 1:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a receiver with no container operator" test_falco_floor_alarm \
+  test_no_container_operator_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    elif parsers[0].get("add_metadata_from_filepath") is False:\n',
+              '    elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a container operator without path metadata" test_falco_floor_alarm \
+  test_a_container_operator_without_path_metadata_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if page.container_attribute != CONTAINER_ATTRIBUTE:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a page that selects on another attribute" test_falco_floor_alarm \
+  test_a_page_selecting_on_another_attribute_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not pipelines:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: pass a receiver no logs pipeline takes" test_falco_floor_alarm \
+  test_a_receiver_in_no_logs_pipeline_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if kind(processor) not in LOG_INERT:\n                findings.append(\n                    f"the agent\'s {pipeline_name} pipeline runs {processor} on Falco\'s records, "',
+              '            if False:\n                findings.append(\n                    f"the agent\'s {pipeline_name} pipeline runs {processor} on Falco\'s records, "', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: let a processor run on the agent's records" test_falco_floor_alarm \
+  test_a_processor_on_the_records_is_not_followed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if kind(processor) not in LOG_INERT:\n                findings.append(\n                    f"pipeline {pipeline_name}: {processor} is a processor this gate does not "',
+              '            if False:\n                findings.append(\n                    f"pipeline {pipeline_name}: {processor} is a processor this gate does not "', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: let a processor run on the gateway's records" test_falco_floor_alarm \
+  test_a_processor_on_a_record_is_not_followed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if kind(pipeline_name) != "logs" or "otlp" not in receivers:\n',
+              '        if kind(pipeline_name) != "logs":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: take a logs pipeline without OTLP as on the route" test_falco_floor_alarm \
+  test_a_logs_pipeline_without_otlp_is_not_on_the_route
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(carried) != 1:\n        where = ", ".join(f"{e} (pipeline {p})" for p, e in carried)',
+              '    if not carried:\n        where = ", ".join(f"{e} (pipeline {p})" for p, e in carried)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: take records that reach two exporters" test_falco_floor_alarm \
+  test_records_reaching_two_exporters_are_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if spec.get("log_group_name") != group:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: accept any log group" test_falco_floor_alarm \
+  test_another_group_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    group = page.log_group.replace(CLUSTER, CLUSTER_ENV)\n',
+              '    group = page.log_group\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: compare the group without the gateway's cluster name" test_falco_floor_alarm \
+  test_the_catalogs_logs_pipeline_writes_records_where_the_page_reads
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if (spec.get("raw_log") is True) != page.raw_log:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: accept raw records" test_falco_floor_alarm \
+  test_raw_records_are_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if isinstance(contract, str) or isinstance(page, str):\n',
+              '    if isinstance(contract, str):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: run without the page's contract" test_falco_floor_alarm \
+  test_an_unreadable_page_contract_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    missing = [p for p in (AGENT, GATEWAY, FALCO) if p not in units]\n',
+              '    missing = [p for p in (AGENT, GATEWAY) if p not in units]\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: run without Falco's unit" test_falco_floor_alarm \
+  test_a_catalog_without_falco_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        paths, found = falco_output(falco, docs, page, units[FALCO].namespace)\n        findings += [f"{env}: {f}" for f in found]\n',
+              '        paths, found = falco_output(falco, docs, page, units[FALCO].namespace)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: drop Falco's findings" test_falco_floor_alarm \
+  test_findings_on_the_page_route_fail_with_their_environment \
+  test_falco_running_no_container_by_the_pages_name_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths)]\n',
+              '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: drop the agent's findings on the records" test_falco_floor_alarm \
+  test_findings_on_the_page_route_fail_with_their_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        logs_exporter, found = gateway_log_route(gateway_cfg, page)\n        findings += [f"{env}: {f}" for f in found]\n',
+              '        logs_exporter, found = gateway_log_route(gateway_cfg, page)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor page: drop the gateway's findings on the records" test_falco_floor_alarm \
+  test_findings_on_the_page_route_fail_with_their_environment
 res $F
 
 
