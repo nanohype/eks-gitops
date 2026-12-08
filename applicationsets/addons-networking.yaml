@@ -77,8 +77,16 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
+          # This Application renders a kind whose CRD another Application
+          # installs (CRD_PRECEDENCE in scripts/check-sync-waves.py). On a new
+          # cluster it can sync before that CRD exists, and a dry run of the
+          # missing kind would fail the whole sync, so the dry run is skipped.
+          - SkipDryRunOnMissingResource=true
+        # Ten retries, 5s doubling to a 3m cap: about 17 minutes for the
+        # provider to install that CRD. Automated sync does not retry a revision
+        # whose last sync failed, so a budget that runs out waits for a commit.
         retry:
-          limit: 5
+          limit: 10
           backoff:
             duration: 5s
             factor: 2
