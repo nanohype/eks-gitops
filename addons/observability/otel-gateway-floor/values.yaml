@@ -217,9 +217,13 @@ config:
         included: []
       retain_initial_value_of_delta_metric: true
     # Every pod's records, Falco's among them. landing-zone's floor-tier Falco
-    # page is a metric filter on this group: it takes the container from each
-    # record's resource (k8s.container.name) and Falco's priority from its body,
-    # which this exporter writes as an escaped string with raw_log off.
+    # page alarms on a metric filter over this group: it takes the container
+    # from each record's resource (k8s.container.name) and Falco's priority from
+    # its body, which this exporter writes as an escaped string with raw_log
+    # off. Where that page is on, landing-zone also creates the group before
+    # the gateway first writes, with otel_log_retention_days. log_retention
+    # applies only to a group this exporter creates itself, so keep the two
+    # equal.
     awscloudwatchlogs:
       region: ${env:AWS_REGION}
       log_group_name: /aws/otel/${env:CLUSTER_NAME}/logs

@@ -425,17 +425,18 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 - **Residual** — detection without prevention: Falco reports the action after it
   happens and blocks nothing. Matches below Critical are logged and page nobody.
   A floor-tier cluster pages only through landing-zone's alarms, which this
-  catalog feeds and does not define. The page reads Falco's event records, once
-  per detection, along a route no gate here holds: the log group the floor
-  gateway writes, the form it writes a record in, and the container name on it.
-  The counter's ticket can open again for a detection already raised. The
-  gateway writes each Falco series as the difference from the last value it
-  holds for it; a replica holds none after it restarts, and every five minutes
-  it drops the value of any series it has gone five minutes without. So a
-  gateway restart, a node agent reconnecting to the other replica, or a gap of
-  five minutes or more between the two can write matches again, up to a series'
-  whole count since Falco started. A Falco pod that is down, or a kernel ring
-  buffer that drops events, produces no matches and so no page. trivy-operator's
+  catalog feeds and does not define, and has none where landing-zone's
+  `enable_cluster_alarms` is off. The page reads Falco's event records, once per
+  detection, along a route no gate here holds: the log group the floor gateway
+  writes, the form a record takes there, and the container name on it. The
+  counter's ticket can open again for a detection already raised. The gateway
+  writes each Falco series as the difference from the last value it holds for
+  it; a replica holds none after it restarts, and every five minutes it drops
+  the value of any series it has gone five minutes without. So a gateway
+  restart, a node agent reconnecting to the other replica, or a gap of five
+  minutes or more between the two can write matches again, up to a series' whole
+  count since Falco started. A Falco pod that is down, or a kernel ring buffer
+  that drops events, produces no matches and so no page. trivy-operator's
   findings stay in the cluster as report resources (VulnerabilityReport,
   ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
   so its dashboard shows nothing and no finding pages anyone.

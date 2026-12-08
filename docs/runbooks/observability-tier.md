@@ -8,10 +8,12 @@ Every cluster declares one of two observability substrates, as an always-set lab
 
 | | `floor` | `full` |
 | --- | --- | --- |
-| metrics | CloudWatch — Container Insights (infrastructure) + EMF (application) | that, plus Amazon Managed Prometheus |
-| logs | CloudWatch Logs | that, plus Loki |
+| metrics | CloudWatch — Container Insights (infrastructure) + EMF (application) | Container Insights in CloudWatch (infrastructure) + Amazon Managed Prometheus (application) |
+| logs | CloudWatch Logs | Loki |
 | traces | AWS X-Ray | Tempo |
 | dashboards | the CloudWatch dashboard landing-zone builds | that, plus Amazon Managed Grafana |
+
+Container Insights runs at both tiers, for infrastructure metrics alone: landing-zone turns its `containerLogs` off, so a pod's logs leave only through the gateway, to CloudWatch Logs on floor and to Loki on full.
 
 **Both tiers run the same node agent and the same gateway, on the same `telemetry.monitoring.svc:4317/4318` endpoint.** Only the gateway's exporters differ. A tenant chart is byte-identical across tiers — if you find yourself changing an application to move a cluster between tiers, something is wrong and this runbook is the wrong tool.
 
@@ -97,7 +99,9 @@ If the count is larger than you expected, the lever is `metric_declarations` in 
 Procedure:
 
 1. **Full → floor only**: confirm nothing depends on the trace or log query paths you are about to remove. Loki and Tempo are pruned; anything stored in them is gone with their buckets' retention.
-2. Change `observability_tier` in the cluster's `cluster-bootstrap` leaf (or `spec.observabilityTier` on the `Cluster` CR for a vended one) and apply. The label moves.
+2. Change `observability_tier` in the environment's `env.hcl` (or `spec.observabilityTier` on the `Cluster` CR for a vended one). Two landing-zone components read it. `cluster-bootstrap` moves the label. `observability`, where its cluster alarms are on, keeps the floor tier's log group, `/aws/otel/<cluster>/logs`, and the Falco page and ticket that read it. Which to apply first depends on the direction:
+   - **Full → floor**: apply `observability`, then `cluster-bootstrap`, so the group exists before the floor gateway first writes.
+   - **Floor → full**: apply `cluster-bootstrap` alone. `observability` waits for step 4.
 3. Watch the gateway swap. Both ApplicationSets template the same Application name, so this is an **ownership handoff between two independently-reconciling controllers**, not a create-then-delete: the incoming ApplicationSet cannot adopt an Application the outgoing one still controller-owns (it gets `AlreadyOwnedError` and retries), so it waits for the outgoing appset to finish deleting. Nothing supervises that ordering — if the outgoing delete stalls, the cluster runs with no gateway and the appset just logs and retries.
 
    For a short window the `telemetry` Service has no endpoints. **Tenant OTLP exports fail during that window.** SDKs retry, so a short gap is absorbed; do it outside a deploy, and watch it rather than assuming:
@@ -107,7 +111,8 @@ Procedure:
    kubectl get application -n argocd otel-gateway -w
    ```
 
-4. Confirm the new gateway is exporting, using the checks in step 3 and 4 above.
+4. **Floor → full only**: once ArgoCD has removed the floor gateway, apply `observability`. It deletes the log group, with every pod's logs it still holds (up to `otel_log_retention_days` of them), and the Falco page and ticket. Applied while a floor gateway still runs, the gateway creates the group again, outside terraform, and the next flip to floor fails at `observability` until that group is imported ([landing-zone's operations guide](https://github.com/nanohype/landing-zone/blob/main/docs/operations.md#falco-detections)).
+5. Confirm the new gateway is exporting, using steps 3 and 4 of [Bringing up the first floor cluster](#bringing-up-the-first-floor-cluster).
 
 The gap has not been measured on a production-sized cluster. If you need a zero-gap flip, the shape that gives it is a rename of one side's `fullnameOverride` so the two can coexist for one sync — that is a real change to this repo, not something to improvise during a flip.
 
