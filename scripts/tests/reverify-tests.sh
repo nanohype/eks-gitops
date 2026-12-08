@@ -81,7 +81,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
-  test_alert_rule_tests)
+  test_alert_rule_tests test_values_keys)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -8398,6 +8398,340 @@ PY
 rejects "alert rule tests: report a finding and pass the run" test_alert_rule_tests \
   test_a_finding_fails_the_run_and_marks_its_rule \
   test_a_rule_that_fires_otherwise_fails_the_run
+res $F
+
+# The values-key gate: what a chart declares, through its values, its schema and
+# its subcharts; which probe reads a key; and how each key unread, and each entry
+# in UNREAD, reaches the verdict.
+F=scripts/check-values-keys.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if not isinstance(values, dict) or part not in values:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if not isinstance(values, dict) or part not in values:\n',
+              '        if not isinstance(values, dict) or values.get(part) is None:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: treat a key set to null as one the chart's values do not hold" test_values_keys \
+  test_has_counts_a_null_value_as_set
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if isinstance(value, dict) and value:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if isinstance(value, dict) and value:\n',
+              '        if isinstance(value, dict):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: drop a key whose value is an empty map" test_values_keys \
+  test_an_empty_map_is_a_leaf_and_null_is_one_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        token = token.replace("~1", "/").replace("~0", "~")\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        token = token.replace("~1", "/").replace("~0", "~")\n',
+              '        pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: read a schema pointer without its escapes" test_values_keys \
+  test_resolve_follows_a_local_pointer_and_its_escapes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not ref.startswith("#"):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not ref.startswith("#"):\n',
+              '    if not ref:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: follow a pointer into another document as if into this one" test_values_keys \
+  test_resolve_follows_no_pointer_into_another_document
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            pending.append(resolve(schema, ref))\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            pending.append(resolve(schema, ref))\n',
+              '            pending.append(None)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: stop at a schema reference" test_values_keys \
+  test_properties_at_every_step
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        for combinator in ("allOf", "anyOf", "oneOf"):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        for combinator in ("allOf", "anyOf", "oneOf"):\n',
+              '        for combinator in ("allOf",):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: read allOf and not anyOf or oneOf" test_values_keys \
+  test_every_combinator_branch_and_both_arms_of_a_condition
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('for branch in ("if", "then", "else")') == 1, "the mutant's anchor is not unique"
+m = s.replace('for branch in ("if", "then", "else")',
+              'for branch in ("if",)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: read a condition and not its arms" test_values_keys \
+  test_every_combinator_branch_and_both_arms_of_a_condition
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if head == "global":\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if head == "global":\n',
+              '        if head == "globals":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: credit no global to a subchart" test_values_keys \
+  test_a_global_any_subchart_declares_is_declared
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        return sub is not None and (not rest or sub.declares(rest))\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        return sub is not None and (not rest or sub.declares(rest))\n',
+              '        return sub is not None\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: count every key under a subchart as declared" test_values_keys \
+  test_a_subchart_declares_under_the_key_its_values_are_passed_under
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            subcharts[dependency.get("alias") or dependency["name"]] = found[dependency["name"]]\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            subcharts[dependency.get("alias") or dependency["name"]] = found[dependency["name"]]\n',
+              '            subcharts[dependency["name"]] = found[dependency["name"]]\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: pass a subchart its values under its name when it has an alias" test_values_keys \
+  test_a_chart_with_its_schema_and_subcharts_by_alias_by_name_and_unlisted
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if name.startswith("charts/") and name.count("/") == 1 and name.endswith(".tgz"):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if name.startswith("charts/") and name.count("/") == 1 and name.endswith(".tgz"):\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: leave out a subchart packed as an archive" test_values_keys \
+  test_a_chart_with_its_schema_and_subcharts_by_alias_by_name_and_unlisted \
+  test_a_chart_with_no_name_no_values_and_no_schema
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not ok:\n        return True\n    if plain == again:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not ok:\n        return True\n    if plain == again:\n',
+              '    if not ok:\n        return False\n    if plain == again:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: read a probe the chart refuses as unread" test_values_keys \
+  test_a_render_the_chart_refuses_was_read \
+  test_a_key_the_chart_refuses_a_probe_of_is_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if plain == again:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if plain == again:\n',
+              '    if True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: compare a chart that generates a value each render whole" test_values_keys \
+  test_what_a_chart_generates_each_render_is_left_out
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('if first.get(path) != second.get(path)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('if first.get(path) != second.get(path)\n',
+              'if path\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: leave out every path a chart renders, not only what it generates" test_values_keys \
+  test_what_a_chart_generates_each_render_is_left_out
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            for value in (None, SENTINEL):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            for value in (None, SENTINEL):\n',
+              '            for value in (None,):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: probe with null alone" test_values_keys \
+  test_a_false_key_tested_is_read_by_the_sentinel
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if ok and message == "no env delta":\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if ok and message == "no env delta":\n',
+              '        if ok and message == "no env delta" and False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: render an environment the addon has no values for" test_values_keys \
+  test_an_environment_with_no_values_is_not_rendered
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            if key not in probed.read:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            if key not in probed.read:\n',
+              '            if True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: probe again a key already read" test_values_keys \
+  test_a_key_read_in_one_environment_is_not_probed_again
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('                probed.declared.add(key)\n                continue\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('                probed.declared.add(key)\n                continue\n',
+              '                probed.declared.add(key)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: probe a key the chart declares" test_values_keys \
+  test_an_environment_with_no_values_is_not_rendered
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            raise CannotJudge(f"{unit.path} ({env}) rendered once and then did not: {message}")\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            raise CannotJudge(f"{unit.path} ({env}) rendered once and then did not: {message}")\n',
+              '            pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: compare probes to a render of the values that did not complete" test_values_keys \
+  test_a_render_that_completes_once_and_not_again_cannot_be_judged
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            if all(key in unread for key in keys):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            if all(key in unread for key in keys):\n',
+              '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: report every key under an undeclared path one by one" test_values_keys \
+  test_keys_under_one_undeclared_path_are_reported_as_it_when_none_is_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('                listed.append((source, name))\n                continue\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('                listed.append((source, name))\n                continue\n',
+              '                listed.append((source, name))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: fail a key UNREAD lists" test_values_keys \
+  test_a_listed_key_that_is_still_unread_is_listed_and_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        for name in sorted(set(entries) - set(named)):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        for name in sorted(set(entries) - set(named)):\n',
+              '        for name in sorted(set(entries) - set(entries)):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: keep an entry whose key is read, declared or gone" test_values_keys \
+  test_an_entry_whose_key_the_chart_reads_now \
+  test_an_entry_whose_key_the_chart_declares_now \
+  test_an_entry_no_values_file_sets
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    for source in sorted(set(record) - set(probed)):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    for source in sorted(set(record) - set(probed)):\n',
+              '    for source in sorted(set(record) - set(record)):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: keep an entry for an addon nothing renders" test_values_keys \
+  test_an_entry_for_an_addon_nothing_renders
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if problems:\n        return 1\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if problems:\n        return 1\n',
+              '    if problems:\n        return 0\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: report a finding and pass the run" test_values_keys \
+  test_a_finding_fails_and_names_the_key
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('                failures.append(f"{unit.chart} {unit.version}: its archive cannot be read: {exc}")\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('                failures.append(f"{unit.chart} {unit.version}: its archive cannot be read: {exc}")\n',
+              '                pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "values keys: pass over a chart whose archive cannot be read" test_values_keys \
+  test_a_chart_archive_that_cannot_be_read
 res $F
 
 echo
