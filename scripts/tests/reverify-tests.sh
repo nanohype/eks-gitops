@@ -70,6 +70,7 @@ pass=0; fail=0
 ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_render_addons test_image_pins test_log_volume_budget test_controls
   test_corpus_floors test_registry test_chart_deprecation test_falco_rule_floor
+  test_falco_floor_alarm
   test_image_vulnerabilities test_renovate_coverage test_lb_scheme_inputs
   test_kubeconform_scan test_image_extraction test_image_verification
   test_policy_validity test_verdicts test_kyverno_test test_digest_rewrite
@@ -2575,6 +2576,143 @@ p.write_text(m)
 PY
 rejects "falco run: count a rule set read wherever it is written" test_falco_rule_floor \
   test_a_rule_set_installed_where_falco_does_not_read_fails
+res $F
+
+# The floor-alarm gate, reverted at each decision on the counter's route to
+# CloudWatch: which filters pass it, which exporter it reaches, what that
+# exporter keeps, which dimensions it carries and how many.
+F=scripts/check-falco-floor-alarm.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        drops = drops or ((value == metric) == (operator == "=="))\n',
+              '        drops = drops or ((value == metric) != (operator == "=="))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: read a filter's == as passing the counter" test_falco_floor_alarm \
+  test_each_condition_shape_decides_the_counter
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if len(carried) != 1:\n',
+              '    if not carried:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: take a counter that reaches two exporters" test_falco_floor_alarm \
+  test_a_counter_both_routes_pass_is_written_twice
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if spec.get("namespace") != contract.namespace:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: accept any namespace" test_falco_floor_alarm \
+  test_the_wrong_namespace_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if retained != contract.first_value_retained:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: accept a first value dropped" test_falco_floor_alarm \
+  test_a_first_value_dropped_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and (other_spec or {}).get("retain_initial_value_of_delta_metric") is True\n',
+              '            and False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: let another exporter keep first values" test_falco_floor_alarm \
+  test_another_exporter_keeping_first_values_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    missing = [d for d in contract.dimensions if d not in FALCO_LABELS | route_sets]\n',
+              '    missing: list[str] = []\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: pass a dimension nothing writes" test_falco_floor_alarm \
+  test_a_dimension_nothing_writes_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        | {OTEL_LIB}\n',
+              '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: count without the scope awsemf adds" test_falco_floor_alarm \
+  test_each_distinct_key_counts_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if 0 <= rank <= rulesets.rank(floor) and enabled.get(name, True)\n',
+              '        if 0 <= rank <= rulesets.rank(floor)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: count a rule disabled last" test_falco_floor_alarm \
+  test_a_rule_disabled_last_does_not_load
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if (receivers[name] or {}).get("trim_metric_suffixes"):\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: follow a receiver that trims suffixes" test_falco_floor_alarm \
+  test_a_receiver_that_trims_suffixes_renames_the_counter
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif action not in RELABEL_KEEPS_LABELS:\n',
+              '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: follow a relabel it does not read" test_falco_floor_alarm \
+  test_a_relabel_other_than_replace_keep_or_drop_is_not_followed
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if findings or rulesets.failures:\n',
+              '    if findings:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: pass when the rule-floor gate could not read a rule set" test_falco_floor_alarm \
+  test_a_rule_set_the_other_gate_could_not_read_fails
 res $F
 
 

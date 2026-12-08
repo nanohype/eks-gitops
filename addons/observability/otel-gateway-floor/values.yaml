@@ -144,6 +144,20 @@ config:
       check_interval: 5s
       limit_percentage: 80
       spike_limit_percentage: 25
+    # Falco's rule-match counter takes a route of its own to CloudWatch, through
+    # awsemf/falco-rule-matches below, and every other metric takes the shared
+    # awsemf. The filter processor drops a metric any condition matches, so each
+    # of these passes what the other drops.
+    filter/falco-rule-matches:
+      error_mode: ignore
+      metrics:
+        metric:
+          - name != "falcosecurity_falco_rules_matches_total"
+    filter/except-falco-rule-matches:
+      error_mode: ignore
+      metrics:
+        metric:
+          - name == "falcosecurity_falco_rules_matches_total"
   exporters:
     # Metrics as embedded metric format: CloudWatch extracts metrics from
     # structured log records, so this is a CloudWatch Logs write, which is why
@@ -174,6 +188,31 @@ config:
       dimension_rollup_option: NoDimensionRollup
       resource_to_telemetry_conversion:
         included: []
+      # A counter reaches CloudWatch as the difference from the last value this
+      # exporter saw for the series, so a series' first point is only that
+      # baseline, the default spelled out here. A restarted replica has seen
+      # nothing, and keeping first points would write each counter's whole
+      # total as one difference after every restart.
+      retain_initial_value_of_delta_metric: false
+    # Falco's rule-match counter, which landing-zone's floor-tier alarm reads
+    # (contracts/falco-floor-alarm.json). Falco writes a rule's counter only once
+    # the rule has matched, so a series' first point IS its first detection, and
+    # the shared exporter's baseline would drop the first match of each rule on
+    # each node. This exporter keeps it. The cost, confined to this counter: a
+    # replica that restarts, or an agent that reconnects to the other replica,
+    # writes each of the agent's Falco series once at its count since Falco
+    # started, so an earlier detection is counted a second time.
+    # scripts/check-falco-floor-alarm.py holds this route to the contract.
+    awsemf/falco-rule-matches:
+      region: ${env:AWS_REGION}
+      log_group_name: /aws/otel/${env:CLUSTER_NAME}/metrics
+      log_stream_name: otel-gateway-falco
+      namespace: Platform/OTel
+      log_retention: 90
+      dimension_rollup_option: NoDimensionRollup
+      resource_to_telemetry_conversion:
+        included: []
+      retain_initial_value_of_delta_metric: true
     awscloudwatchlogs:
       region: ${env:AWS_REGION}
       log_group_name: /aws/otel/${env:CLUSTER_NAME}/logs
@@ -191,8 +230,22 @@ config:
     pipelines:
       metrics:
         receivers: [otlp]
-        processors: [memory_limiter, k8s_attributes, transform/emf-dimensions, batch]
+        processors:
+          - memory_limiter
+          - k8s_attributes
+          - filter/except-falco-rule-matches
+          - transform/emf-dimensions
+          - batch
         exporters: [awsemf]
+      metrics/falco-rule-matches:
+        receivers: [otlp]
+        processors:
+          - memory_limiter
+          - k8s_attributes
+          - filter/falco-rule-matches
+          - transform/emf-dimensions
+          - batch
+        exporters: [awsemf/falco-rule-matches]
       logs:
         receivers: [otlp]
         processors: [memory_limiter, k8s_attributes, batch]

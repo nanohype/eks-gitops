@@ -59,10 +59,12 @@ kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>
 
 A restart or a gap in either explains the page. The alert resolves by itself ten minutes later.
 
+On a floor-tier cluster, landing-zone's alarm can also page with no new event behind it. The floor gateway keeps a new series' first value, so that a rule's first match reaches CloudWatch, and a gateway replica that restarts, or a node agent that reconnects to the other replica, therefore writes each Falco series once at its count since Falco started. The event is the earlier one, already in the log group.
+
 ## What this alert does not cover
 
 - **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
-- **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules.
+- **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone's floor-tier alarm pages on the same counter in CloudWatch instead, read where `contracts/falco-floor-alarm.json` says the floor gateway writes it; `scripts/check-falco-floor-alarm.py` holds the gateway to that. Answer its page with the steps above, reading the event from the cluster's CloudWatch Logs group `/aws/otel/<cluster>/logs` rather than from Loki.
 - **A Falco that is not running or not keeping up.** The alert reads matches. A node whose Falco pod is down, or whose kernel ring buffer drops events, produces no matches and no page.
 
 ## Related

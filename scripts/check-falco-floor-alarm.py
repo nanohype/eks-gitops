@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""Floor-alarm gate — Falco's rule-match counter reaches CloudWatch the way
+landing-zone's floor-tier alarm reads it.
+
+WHY
+    A Falco detection at Critical or above pages on the full tier through a
+    Grafana rule. A floor cluster evaluates no Grafana rules, so landing-zone
+    pages from CloudWatch instead, with an alarm that reads Falco's rule-match
+    counter where this catalog's floor gateway writes it
+    (contracts/falco-floor-alarm.json). Every way that alarm breaks here is
+    silent. A counter written under another name or into another namespace,
+    without a dimension the alarm selects on, with more dimensions than
+    CloudWatch extracts, or with a new series' first value dropped, is a counter
+    the alarm never sees, and an alarm that sees nothing never fires.
+
+    The last of those is awsemf's default. It writes a counter as the
+    difference from the last value it saw for the series, so a series' first
+    point is only a baseline and is not written. Falco writes a rule's counter
+    only once the rule has matched (userspace/falco/falco_metrics.cpp at
+    0.45.2), so for this counter the first point is the first detection.
+
+WHAT IS FOLLOWED
+    The counter's route, in every environment both the floor gateway and Falco
+    render for:
+
+    * the node agent's Falco scrape: the labels its relabel rules add to each
+      series, that no metric relabel rewrites one, that the processors on its
+      way out leave datapoint attributes alone, and that the receiver keeps the
+      `_total` suffix the contract's name carries;
+    * the floor gateway's metrics pipelines that receive OTLP: which ones pass
+      the counter, judged by their filter processors, and the awsemf exporter
+      it reaches, exactly one;
+    * that exporter: the contract's namespace, no metric_declarations, and the
+      first value kept as the contract says. Every other awsemf exporter keeps
+      the default, because there a first value kept writes a counter's whole
+      total as one difference after each gateway restart;
+    * the dimensions: each one the contract selects on is a label Falco writes
+      on the counter or one a transform in the counter's pipeline sets, and the
+      series of every rule Falco loads carries no more than the contract's
+      maximum: Falco's labels, one per tag of the rule, the scrape's relabel
+      targets, what the transforms set, and OTelLib, which awsemf adds for the
+      receiver's instrumentation scope.
+
+WHAT IT DOES NOT READ
+    A filter condition other than `name == "<metric>"` or `name != "<metric>"`,
+    a transform statement other than `set(attributes["<key>"], ...)` at
+    datapoint context, any other processor on the counter's way, and any
+    relabel other than a replace, keep or drop are each reported rather than
+    guessed at. CloudWatch and the alarm itself are the contract's other half,
+    held in landing-zone.
+
+EXIT STATUS
+    0 the route holds; 1 a finding; 2 a chart, a render or a rule-set read did
+    not complete.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import re
+import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Any
+
+import gatelib
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CONTRACT = ROOT / "contracts" / "falco-floor-alarm.json"
+AGENT = "addons/observability/otel-agent"
+GATEWAY = "addons/observability/otel-gateway-floor"
+FALCO_JOB = "falco"
+
+# What Falco 0.45.2 writes on every series of the counter, besides one
+# tag_<tag>="true" for each tag of the rule: the const_labels map built only
+# `if(count > 0)` in userspace/falco/falco_metrics.cpp.
+FALCO_LABELS = frozenset({"rule_name", "priority", "source"})
+TAG_LABEL = "tag_{}"
+# awsemf adds the instrumentation scope's name as a dimension under this key
+# (createLabels in exporter/awsemfexporter/datapoint.go), and the Prometheus
+# receiver names its scope, so every scraped series carries it.
+OTEL_LIB = "OTelLib"
+
+# Processors that touch neither a metric's name nor its datapoint attributes.
+# k8s_attributes and resource work on resource attributes, which the
+# exporters here leave out of the dimensions.
+INERT = frozenset(
+    {"memory_limiter", "batch", "k8s_attributes", "k8sattributes", "resource", "resourcedetection"}
+)
+FILTER_CONDITION = re.compile(r'^name\s*(==|!=)\s*"([^"]*)"$')
+SET_ATTRIBUTE = re.compile(r'^set\(\s*attributes\["([^"]+)"\]\s*,')
+RELABEL_KEEPS_LABELS = frozenset({"keep", "drop"})
+
+
+def _load(name: str, file: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).with_name(file))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ra = _load("render_addons", "render-addons.py")
+rulesets = _load("check_falco_rule_floor", "check-falco-rule-floor.py")
+
+
+@dataclass(frozen=True)
+class Contract:
+    namespace: str
+    metric: str
+    dimensions: tuple[str, ...]
+    priorities: tuple[str, ...]
+    first_value_retained: bool
+    max_dimensions: int
+
+
+def load_contract(path: pathlib.Path = CONTRACT) -> Contract | str:
+    """The contract, or why it cannot be read as one."""
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        return f"{path.name} cannot be read: {type(exc).__name__}: {exc}"
+    try:
+        contract = Contract(
+            namespace=str(raw["namespace"]),
+            metric=str(raw["metric"]),
+            dimensions=tuple(str(d) for d in raw["dimensions"]),
+            priorities=tuple(str(p) for p in raw["priorities"]),
+            first_value_retained=raw["firstValueRetained"],
+            max_dimensions=raw["maxDimensions"],
+        )
+    except (KeyError, TypeError) as exc:
+        return f"{path.name} lacks or misshapes a field the gate reads: {exc}"
+    if not isinstance(contract.first_value_retained, bool) or not isinstance(
+        contract.max_dimensions, int
+    ):
+        return f"{path.name}: firstValueRetained must be a boolean and maxDimensions a number"
+    return contract
+
+
+def collector_config(manifest: str) -> dict | None:
+    """The collector config a chart render carries, from its `relay` ConfigMap key."""
+    for doc in yaml.load_all(manifest, Loader=ra._ManifestLoader):
+        if isinstance(doc, dict) and doc.get("kind") == "ConfigMap":
+            relay = (doc.get("data") or {}).get("relay")
+            if isinstance(relay, str):
+                found = yaml.safe_load(relay)
+                return found if isinstance(found, dict) else None
+    return None
+
+
+def kind(component: str) -> str:
+    """A component's type: `awsemf/falco-rule-matches` is an awsemf."""
+    return component.split("/", 1)[0]
+
+
+def agent_route(cfg: dict, metric: str) -> tuple[set[str], list[str]]:
+    """(labels the Falco scrape adds to each series, findings) in the agent's config."""
+    findings: list[str] = []
+    receivers = cfg.get("receivers") or {}
+    jobs = [
+        (name, job)
+        for name, receiver in receivers.items()
+        if kind(name) == "prometheus"
+        for job in (((receiver or {}).get("config") or {}).get("scrape_configs") or [])
+        if isinstance(job, dict) and job.get("job_name") == FALCO_JOB
+    ]
+    if len(jobs) != 1:
+        return set(), [
+            f"the node agent declares {len(jobs)} scrape job(s) named {FALCO_JOB!r}, so where "
+            f"{metric} leaves the node cannot be followed — it must be exactly one"
+        ]
+    name, job = jobs[0]
+    if (receivers[name] or {}).get("trim_metric_suffixes"):
+        findings.append(
+            f"receiver {name} trims metric suffixes, so the counter leaves the node without the "
+            f"`_total` that {metric} carries, under a name the alarm does not read"
+        )
+    if job.get("metric_relabel_configs"):
+        findings.append(
+            f"the {FALCO_JOB} scrape carries metric_relabel_configs, which this gate does not "
+            f"follow: a label the alarm selects on could be rewritten after the scrape"
+        )
+    targets: set[str] = set()
+    for rule in job.get("relabel_configs") or []:
+        action = str(rule.get("action", "replace")).lower()
+        if action == "replace":
+            # Prometheus refuses a replace without a target, so one adds nothing.
+            if rule.get("target_label"):
+                targets.add(str(rule["target_label"]))
+        elif action not in RELABEL_KEEPS_LABELS:
+            findings.append(
+                f"the {FALCO_JOB} scrape relabels with action {action!r}, which this gate does "
+                f"not follow: it can add or remove labels the dimension count below omits"
+            )
+    for pipeline_name, pipeline in ((cfg.get("service") or {}).get("pipelines") or {}).items():
+        if kind(pipeline_name) != "metrics" or name not in (pipeline.get("receivers") or []):
+            continue
+        for processor in pipeline.get("processors") or []:
+            if kind(processor) not in INERT:
+                findings.append(
+                    f"the agent's {pipeline_name} pipeline runs {processor} on the scraped "
+                    f"counter, which this gate does not follow"
+                )
+    return targets, findings
+
+
+def filter_drops(name: str, spec: Mapping[str, Any], metric: str) -> bool | str:
+    """Whether filter processor `name` drops `metric`, or why that cannot be read."""
+    keys = set(spec) - {"error_mode"}
+    conditions = (spec.get("metrics") or {}) if keys == {"metrics"} else None
+    if conditions is None or set(conditions) != {"metric"}:
+        return f"{name} is configured some way other than metrics.metric conditions"
+    drops = False
+    for condition in conditions.get("metric") or []:
+        m = FILTER_CONDITION.match(str(condition).strip())
+        if m is None:
+            return f"{name} has the condition {condition!r}, which this gate does not evaluate"
+        operator, value = m.groups()
+        drops = drops or ((value == metric) == (operator == "=="))
+    return drops
+
+
+def transform_sets(name: str, spec: Mapping[str, Any]) -> set[str] | str:
+    """The datapoint attributes transform processor `name` sets, or why that cannot be read."""
+    out: set[str] = set()
+    for group in spec.get("metric_statements") or []:
+        if not isinstance(group, dict) or group.get("context") != "datapoint":
+            return f"{name} has statements outside datapoint context, which this gate does not read"
+        for statement in group.get("statements") or []:
+            m = SET_ATTRIBUTE.match(str(statement).strip())
+            if m is None:
+                return f"{name} has the statement {statement!r}, which this gate does not follow"
+            out.add(m.group(1))
+    if set(spec) - {"error_mode", "metric_statements"}:
+        return f"{name} transforms something other than metrics, which this gate does not read"
+    return out
+
+
+@dataclass(frozen=True)
+class Route:
+    """Where the counter lands in the floor gateway, and what is set on it on the way."""
+
+    exporter: str
+    sets: frozenset[str]
+
+
+def gateway_route(cfg: dict, contract: Contract) -> tuple[Route | None, list[str]]:
+    """The one awsemf exporter the counter reaches, and every finding on its way."""
+    findings: list[str] = []
+    processors = cfg.get("processors") or {}
+    exporters = cfg.get("exporters") or {}
+    carried: list[tuple[str, str, frozenset[str]]] = []
+    for pipeline_name, pipeline in ((cfg.get("service") or {}).get("pipelines") or {}).items():
+        receivers = [kind(r) for r in pipeline.get("receivers") or []]
+        if kind(pipeline_name) != "metrics" or "otlp" not in receivers:
+            continue
+        passes = True
+        sets: set[str] = set()
+        for processor in pipeline.get("processors") or []:
+            spec = processors.get(processor) or {}
+            verdict: bool | set[str] | str
+            if kind(processor) == "filter":
+                verdict = filter_drops(processor, spec, contract.metric)
+            elif kind(processor) == "transform":
+                verdict = transform_sets(processor, spec)
+            elif kind(processor) in INERT:
+                continue
+            else:
+                verdict = f"{processor} is a processor this gate does not follow"
+            if isinstance(verdict, str):
+                findings.append(f"pipeline {pipeline_name}: {verdict}")
+            elif isinstance(verdict, bool):
+                passes = passes and not verdict
+            else:
+                sets |= verdict
+        if passes:
+            carried += [
+                (pipeline_name, e, frozenset(sets))
+                for e in pipeline.get("exporters") or []
+                if kind(e) == "awsemf"
+            ]
+    if len(carried) != 1:
+        where = ", ".join(f"{e} (pipeline {p})" for p, e, _ in carried) or "none"
+        findings.append(
+            f"{contract.metric} reaches {len(carried)} awsemf exporter(s): {where}. It must "
+            f"reach one — none and the alarm reads nothing, two and it counts each match twice"
+        )
+        return None, findings
+    _, exporter, route_sets = carried[0]
+    spec = exporters.get(exporter) or {}
+    if spec.get("namespace") != contract.namespace:
+        findings.append(
+            f"{exporter} writes to namespace {spec.get('namespace')!r}, and the alarm reads "
+            f"{contract.namespace!r}"
+        )
+    if spec.get("metric_declarations"):
+        findings.append(
+            f"{exporter} has metric_declarations, which choose the dimensions CloudWatch keeps; "
+            f"this gate does not evaluate them, so it cannot say the alarm's survive"
+        )
+    retained = spec.get("retain_initial_value_of_delta_metric") is True
+    if retained != contract.first_value_retained:
+        findings.append(
+            f"{exporter} has retain_initial_value_of_delta_metric "
+            f"{spec.get('retain_initial_value_of_delta_metric')!r}, and the contract says "
+            f"{contract.first_value_retained}: a series' first point is the rule's first match"
+        )
+    for other, other_spec in exporters.items():
+        if (
+            kind(other) == "awsemf"
+            and other != exporter
+            and (other_spec or {}).get("retain_initial_value_of_delta_metric") is True
+        ):
+            findings.append(
+                f"{other} keeps first values too, and carries other counters: after each gateway "
+                f"restart it writes every one of them at its whole total as a single difference"
+            )
+    overwritten = sorted(route_sets & FALCO_LABELS)
+    if overwritten:
+        findings.append(
+            f"a transform on the counter's way sets {', '.join(overwritten)}, overwriting the "
+            f"label Falco writes"
+        )
+    missing = [d for d in contract.dimensions if d not in FALCO_LABELS | route_sets]
+    if missing:
+        findings.append(
+            f"{contract.metric} reaches {exporter} without {', '.join(missing)}: neither Falco "
+            f"writes it nor a transform on the way sets it, and the alarm selects on it"
+        )
+    return Route(exporter, route_sets), findings
+
+
+@dataclass(frozen=True)
+class Rule:
+    priority: int
+    tags: frozenset[str]
+
+
+def loaded_rules(texts: Iterable[str], floor: str) -> dict[str, Rule]:
+    """Every rule the given rule files leave enabled at or above `floor`, tags merged by name.
+
+    An appended or overridden definition adds its tags to the rule's, since
+    Falco writes one label per tag the loaded rule ends with, and the last
+    definition that says `enabled` decides whether it loads at all.
+    """
+    priorities: dict[str, int] = {}
+    tags: dict[str, set[str]] = {}
+    enabled: dict[str, bool] = {}
+    for text in texts:
+        for item in yaml.safe_load(text) or []:
+            if not isinstance(item, dict) or "rule" not in item:
+                continue
+            name = str(item["rule"])
+            if "priority" in item:
+                priorities[name] = rulesets.rank(str(item["priority"]))
+            if "enabled" in item:
+                enabled[name] = item["enabled"] is not False
+            tags.setdefault(name, set()).update(str(t) for t in item.get("tags") or [])
+    return {
+        name: Rule(rank, frozenset(tags[name]))
+        for name, rank in priorities.items()
+        if 0 <= rank <= rulesets.rank(floor) and enabled.get(name, True)
+    }
+
+
+def rule_texts(archive: pathlib.Path, env: str) -> tuple[list[str], str]:
+    """The rule files Falco reads in `env`, and its priority floor.
+
+    Read the way check-falco-rule-floor.py reads them, and through its code; a
+    ref that does not resolve is that gate's finding and adds no text here.
+    """
+    falco, falcoctl = rulesets.render(archive, env)
+    files, dirs = rulesets.read_paths(falco, env)
+    refs = ((falcoctl.get("artifact") or {}).get("install") or {}).get("refs") or []
+    texts: list[str] = []
+    for ref in refs:
+        for fname, text in (rulesets.rulesfile(ref) or {}).items():
+            if rulesets.reachable(f"{rulesets.FALCO_DIR}/{fname}", files, dirs):
+                texts.append(text)
+    return texts, str(falco.get("priority", ""))
+
+
+def dimensions(rule: Rule, targets: Iterable[str], sets: Iterable[str]) -> int:
+    """How many dimensions a series of `rule` carries into CloudWatch."""
+    return len(
+        FALCO_LABELS
+        | {TAG_LABEL.format(t) for t in rule.tags}
+        | set(targets)
+        | set(sets)
+        | {OTEL_LIB}
+    )
+
+
+def render_config(unit: Any, env: str) -> dict:
+    ok, message, manifest = ra.template(unit, env)
+    if not ok:
+        sys.exit(gatelib.cannot_read(f"the {env} render of {unit.path}", [message]))
+    cfg = collector_config(manifest)
+    if cfg is None:
+        sys.exit(
+            gatelib.cannot_read(
+                f"the {env} render of {unit.path}", ["no ConfigMap carries a `relay` config"]
+            )
+        )
+    return cfg
+
+
+def main() -> int:
+    contract = load_contract()
+    if isinstance(contract, str):
+        print(f"FAIL  {contract}")
+        return 1
+    gatelib.require("helm")
+    units = {u.path: u for u in ra.discover()}
+    missing = [p for p in (AGENT, GATEWAY) if p not in units]
+    if missing:
+        print(f"FAIL  no ApplicationSet renders {', '.join(missing)}, so the counter has no route")
+        return 1
+    archive = gatelib.chart_archive_or_exit(*rulesets.chart_pin())
+    envs = sorted(set(rulesets.environments()) & set(ra.ENVIRONMENTS))
+    if not envs:
+        print("FAIL  Falco renders for no environment the floor gateway does, so nothing was read")
+        return 1
+
+    findings: list[str] = []
+    widest: tuple[int, str, str] = (0, "", "")
+    exporter = ""
+    for env in envs:
+        targets, found = agent_route(render_config(units[AGENT], env), contract.metric)
+        findings += [f"{env}: {f}" for f in found]
+        route, found = gateway_route(render_config(units[GATEWAY], env), contract)
+        findings += [f"{env}: {f}" for f in found]
+        if route is None:
+            continue
+        exporter = route.exporter
+        texts, floor = rule_texts(archive, env)
+        rules = loaded_rules(texts, floor)
+        if not rules:
+            findings.append(f"{env}: Falco loads no rule, so there is no series to count")
+        for name, rule in sorted(rules.items()):
+            count = dimensions(rule, targets, route.sets)
+            widest = max(widest, (count, env, name))
+            if count > contract.max_dimensions:
+                findings.append(
+                    f"{env}: a series of rule {name!r} carries {count} dimensions, more than the "
+                    f"{contract.max_dimensions} CloudWatch extracts, so the record is written and "
+                    f"its metric never is"
+                )
+
+    if findings or rulesets.failures:
+        for f in [*findings, *(f"rule sets: {f}" for f in rulesets.failures)]:
+            print(f"FAIL  {f}")
+        return 1
+    count, env, name = widest
+    print(
+        f"falco floor alarm OK: in {', '.join(envs)} {contract.metric} reaches {exporter} in "
+        f"{contract.namespace} with {', '.join(contract.dimensions)}, its first value kept, and "
+        f"at most {count} of {contract.max_dimensions} dimensions ({name!r} in {env})."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

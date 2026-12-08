@@ -735,6 +735,32 @@ jobs:
       - name: Every installed rule set is read, at a priority that loads it
         run: ./scripts/check-falco-rule-floor.py
 
+  falco-floor-alarm:
+    name: Falco rule matches reach the floor alarm as it reads them
+    runs-on: ubuntu-latest
+    needs: charts
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - *restore-charts
+      - *charts-missed
+      # landing-zone pages on a floor cluster's Falco detections from CloudWatch,
+      # with an alarm that reads Falco's rule-match counter where the floor
+      # gateway writes it (contracts/falco-floor-alarm.json). Each way that
+      # breaks is silent: another name, another namespace, a dimension the alarm
+      # selects on gone, more dimensions than CloudWatch extracts, or a rule's
+      # first match dropped as a baseline. The gate follows the counter from the
+      # agent's scrape to the exporter it reaches, for every rule Falco loads.
+      #
+      # It reads Falco's rule sets from ghcr.io through the rule-floor gate's
+      # code, so it needs the network and is exempted in scripts/tests/controls.py;
+      # an unreachable registry exits 2.
+      - name: Falco's rule-match counter reaches CloudWatch the way the alarm reads it
+        run: ./scripts/check-falco-floor-alarm.py
+
   log-volume-budget:
     name: the Loki volume warns before it stops accepting writes
     runs-on: ubuntu-latest
@@ -1640,6 +1666,7 @@ jobs:
         renovate-coverage,
         log-volume-budget,
         falco-rule-floor,
+        falco-floor-alarm,
         python-lint,
         policy-validity,
         gate-tests,
@@ -1677,6 +1704,7 @@ jobs:
               'Renovate manager coverage': '${{ needs.renovate-coverage.result }}',
               'Loki volume warns before cutoff': '${{ needs.log-volume-budget.result }}',
               'Falco loads every rule set it installs': '${{ needs.falco-rule-floor.result }}',
+              'Falco rule matches reach the floor alarm': '${{ needs.falco-floor-alarm.result }}',
               'Gate scripts pass lint, typecheck and shellcheck': '${{ needs.python-lint.result }}',
               'Policy validity (kustomize + kyverno)': '${{ needs.policy-validity.result }}',
               'The gates themselves are tested': '${{ needs.gate-tests.result }}',
@@ -1716,6 +1744,7 @@ jobs:
         renovate-coverage,
         log-volume-budget,
         falco-rule-floor,
+        falco-floor-alarm,
         python-lint,
         policy-validity,
         gate-tests,
