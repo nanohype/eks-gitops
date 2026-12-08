@@ -1,4 +1,4 @@
-# eks-agent-platform — model gateway
+# eks-agent-platform — model gateway (availability and first-token SLOs, RED, Bedrock)
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
@@ -15,7 +15,8 @@ spec:
       "tags": [
         "eks-agent-platform",
         "model-gateway",
-        "bedrock"
+        "bedrock",
+        "slo"
       ],
       "timezone": "browser",
       "schemaVersion": 39,
@@ -37,6 +38,358 @@ spec:
         ]
       },
       "panels": [
+        {
+          "type": "row",
+          "title": "Availability SLO & error budget (99.5% of requests complete with a 2xx / 30d)",
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Requests completed with a 2xx (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "decimals": 4,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.995
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "1 - (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30d])), 0.001))"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 0,
+            "y": 1
+          }
+        },
+        {
+          "type": "gauge",
+          "title": "Availability error budget remaining (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.25
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.5
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "clamp_min(1 - ((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30d])), 0.001)) / 0.005), 0)"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 6,
+            "y": 1
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Availability fast burn (1h)",
+          "datasource": "managed-prometheus",
+          "description": "Availability-budget burn over 1h. Pages at 14.4x (2% of budget in 1h).",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 14.4
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[1h])), 0.001)) / 0.005"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 12,
+            "y": 1
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Availability slow burn (6h)",
+          "datasource": "managed-prometheus",
+          "description": "Availability-budget burn over 6h. Pages at 6x (5% of budget in 6h).",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 6
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[6h])), 0.001)) / 0.005"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 18,
+            "y": 1
+          }
+        },
+        {
+          "type": "row",
+          "title": "First-token SLO & error budget (95% of streams reach the first token within 2.5s / 30d)",
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 6
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Streams with a first token within 2.5s (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "decimals": 4,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.95
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "1 - ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])), 0.001))"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 0,
+            "y": 7
+          }
+        },
+        {
+          "type": "gauge",
+          "title": "First-token error budget remaining (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.25
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.5
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "clamp_min(1 - (((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])), 0.001)) / 0.05), 0)"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 6,
+            "y": 7
+          }
+        },
+        {
+          "type": "stat",
+          "title": "First-token fast burn (1h)",
+          "datasource": "managed-prometheus",
+          "description": "First-token-budget burn over 1h. Pages at 14.4x (2% of budget in 1h).",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 14.4
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])), 0.001)) / 0.05"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 12,
+            "y": 7
+          }
+        },
+        {
+          "type": "stat",
+          "title": "First-token slow burn (6h)",
+          "datasource": "managed-prometheus",
+          "description": "First-token-budget burn over 6h. Pages at 6x (5% of budget in 6h).",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 6
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])), 0.001)) / 0.05"
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 18,
+            "y": 7
+          }
+        },
+        {
+          "type": "row",
+          "title": "Requests, models and Bedrock",
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 12
+          }
+        },
         {
           "type": "timeseries",
           "title": "Bedrock InvokeModel latency p50 / p95 / p99",
@@ -64,7 +417,7 @@ spec:
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 0
+            "y": 13
           }
         },
         {
@@ -81,7 +434,7 @@ spec:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 10
+            "y": 23
           }
         },
         {
@@ -98,7 +451,7 @@ spec:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 10
+            "y": 23
           }
         },
         {
@@ -120,7 +473,7 @@ spec:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 18
+            "y": 31
           }
         },
         {
@@ -147,7 +500,7 @@ spec:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 18
+            "y": 31
           }
         }
       ]
