@@ -239,7 +239,11 @@ tasks:
       - ./scripts/check-renovate-coverage.py
 
   validate:sync-waves:
-    desc: "Sync-wave gate — the documented creation order, every CRD consumer able to wait for its CRDs, the consumer record held to the fleet's renders, and every rendered kind built in or installed"
+    desc: >-
+      Sync-wave gate — the documented creation order, every CRD consumer able to
+      wait for its CRDs, the consumer record held to the fleet's renders, every
+      rendered kind built in or installed, and every PriorityClass a pod names
+      created before it
     cmds:
       - ./scripts/check-sync-waves.py
       - cd scripts/builtinkinds && go test ./...

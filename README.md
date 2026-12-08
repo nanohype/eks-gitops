@@ -137,10 +137,10 @@ eks-gitops/
 
 | Wave | Components | Rationale |
 |------|------------|-----------|
-| -1 | App-of-Apps | Root application |
+| -1 | App-of-Apps root; Bootstrap Kustomize (storage-classes, priority-classes, portal-reader) | The root holds everything below; every PriorityClass exists before the first pod that names one |
 | 0 | Bootstrap Helm (cert-manager, external-secrets, prometheus-operator-crds) | Foundational CRDs |
 | 1 | Networking (Cilium, ALB Controller, External DNS); Secret Stores (ClusterSecretStores) | CNI/ingress + secret backends |
-| 2 | Bootstrap continued (metrics-server, reloader, storage-classes, priority-classes, portal-reader) | Cluster essentials |
+| 2 | Bootstrap continued (metrics-server, reloader) | Cluster essentials |
 | 5 | Karpenter | Nodes must be ready before workloads |
 | 10-12 | Security (Kyverno 10, Trivy Operator 11, Falco 12) | Policy engine before policies |
 | 13 | Argo Workflows CRDs | Ahead of the agent operator chart, which renders a WorkflowTemplate |
@@ -164,7 +164,10 @@ recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
 `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and ten retries (5s
 doubling to a 3m cap, about 17 minutes) for the provider to install them. The gate holds
 both, holds the record to what the fleet renders, and fails a rendered kind that is
-neither built into Kubernetes nor defined by a CRD some Application installs.
+neither built into Kubernetes nor defined by a CRD some Application installs. It also
+fails a PriorityClass a rendered pod names unless the API server creates it or an
+ApplicationSet does at a lower wave than the pod's own: the API server refuses to create a
+pod whose class it does not have, which is why the PriorityClasses come first, at -1.
 
 ## Environment Differences
 

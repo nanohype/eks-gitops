@@ -47,7 +47,7 @@ For each Helm addon (directories with `values.yaml` at the top level), verify th
 ### 7. Sync Wave Ordering
 Verify sync waves follow the documented category ranges (the authoritative bands
 live in `scripts/check-sync-waves.py`; keep this list in sync with it):
-- bootstrap: 0-2
+- bootstrap: -1 to 2
 - networking: 1
 - security: 10-12
 - policies: 20-23
