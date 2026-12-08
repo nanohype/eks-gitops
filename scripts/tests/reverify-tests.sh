@@ -77,7 +77,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
-  test_druid_runtime test_sync_waves test_render_determinism)
+  test_druid_runtime test_sync_waves test_render_determinism test_named_things)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -5417,6 +5417,152 @@ res $F
 # one proves only the digest. Each rule's planted-defect proof is the gate's own
 # self-test, kept in landing-zone, which test_workflow_id_masking runs here over
 # this repository's workflows and policy.
+
+F=scripts/check-named-things.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return " ".join(text.split())\n', '    return text\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: compare a quote without folding whitespace" test_named_things \
+  test_a_quote_that_wraps_where_the_file_does_not_resolves
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if found == 1:\n        return None\n', '    if found >= 1:\n        return None\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: accept a quote the file holds twice" test_named_things \
+  test_a_quote_the_file_holds_twice_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if found == 1:\n        return None\n', '    if found in (0, 1):\n        return None\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: accept a quote the file no longer holds" test_named_things \
+  test_a_quote_the_file_no_longer_holds_fails test_a_stale_citation_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('for base in (doc.parent, root) if (base / path).is_file()',
+              'for base in (root,) if (base / path).is_file()', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: resolve a quote against the root alone" test_named_things \
+  test_a_quote_resolves_against_the_document_directory_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not from_link and QUOTE_CITATION.match(ref.strip()):\n            continue\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a quoted citation as a path too" test_named_things \
+  test_a_quote_without_spaces_is_not_also_read_as_a_path
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            prose = prose.replace(span.group(0), _blank(span), 1)\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: scan quoted text for line numbers" test_named_things \
+  test_a_line_number_inside_a_quote_is_part_of_the_quote
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        for m in citation.finditer(prose):\n', '        for m in citation.finditer(""):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: let a line-number citation through" test_named_things \
+  test_a_line_citation_fails test_a_range_citation_fails test_a_line_citation_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('BARE_LINE.finditer(CODE_SPAN.sub(_blank, prose))', 'BARE_LINE.finditer("")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: let a continued line number through" test_named_things \
+  test_a_line_number_continuing_a_citation_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('BARE_LINE.finditer(CODE_SPAN.sub(_blank, prose))', 'BARE_LINE.finditer(prose)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a continued line number inside code" test_named_things \
+  test_a_port_written_as_code_is_not_a_continuation
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'(?<![\w.:/\]\)>-])', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a port or an address as a continuation" test_named_things \
+  test_a_port_or_an_address_is_not_a_continuation
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('citation_pattern({p.suffix[1:] for p in tracked if p.suffix})',
+              'citation_pattern(("yaml", "yml", "py", "sh", "go", "json", "md"))', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: cite by a fixed extension list" test_named_things \
+  test_a_template_cited_by_line_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('(?:{alternatives})', '[A-Za-z0-9]+', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read any extension, a host's included" test_named_things \
+  test_a_host_and_port_is_not_a_citation
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if quotes < MIN_QUOTES:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass with no quoted citations read" test_named_things \
+  test_too_few_quoted_citations_cannot_pass
+res $F
 
 echo
 echo "── Restored tree must be green again ──"

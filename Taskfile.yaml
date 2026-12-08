@@ -164,7 +164,7 @@ tasks:
       - ./scripts/check-ai-config.py
 
   validate:named-things:
-    desc: "Prose gate — every repo path, task target and file:line citation in markdown resolves"
+    desc: "Prose gate — every repo path and task target in markdown resolves, every quoted citation's file holds its text once, and none cites a line number"
     cmds:
       - ./scripts/check-named-things.py
 
@@ -214,7 +214,7 @@ tasks:
       - mypy
 
   docs:
-    desc: "Docs gate — every repo path, task target and file:line citation the markdown names resolves"
+    desc: "Docs gate — every repo path and task target the markdown names resolves, every quoted citation's file holds its text once, and none cites a line number"
     cmds:
       - task: validate:named-things
 

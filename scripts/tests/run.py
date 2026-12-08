@@ -252,7 +252,10 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # The fork-safety gate blocks in CI, and its unit tests reach every line and
     # branch of it: the pattern, the floor, and the blocking and report-only modes.
     "scripts/check-hardcoded-org.py": (100, 100),
-    "scripts/check-named-things.py": (42, 34),
+    # The docs gate's tests reach every line and branch: each verdict a quoted
+    # citation earns, the line-number shapes it refuses, the path and target
+    # halves, and main()'s floors and exits over a tree git tracks.
+    "scripts/check-named-things.py": (100, 100),
     "scripts/check-renovate-coverage.py": (90, 84),
     "scripts/check-label-values.py": (59, 58),
     # Its tests reach every line and branch: the four assertions, the retry

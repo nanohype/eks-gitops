@@ -608,8 +608,10 @@ jobs:
       # cost is one test module per probe — no render, no registry, no cluster.
       - name: Reverted gate behaviour is named by the test that holds it
         run: ./scripts/tests/reverify-tests.sh
-      # Prose that names a path, a task target or a file:line is a claim about
-      # the tree, and nothing else keeps those claims true as the tree moves.
+      # Prose that names a path, a task target or a quoted citation is a claim
+      # about the tree, and nothing else keeps those claims true as the tree
+      # moves. A citation by line number fails: nothing keeps a line number
+      # naming the content it named when it was written.
       - name: Named things in prose resolve
         run: ./scripts/check-named-things.py
       # The AI control plane's CRs reference each other, and nothing else reads
