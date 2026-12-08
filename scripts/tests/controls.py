@@ -177,6 +177,9 @@ NEEDS_NETWORK_PY = {
     "check-node-images.py": "r.render",
     # Builds scripts/promrules, which reads Prometheus's modules from the Go proxy.
     "check-alert-rule-tests.py": "build_program",
+    # Reads each pinned chart from its registry, and renders every Helm unit
+    # through render-addons.py, which does too.
+    "check-values-keys.py": "gatelib.chart_archive_or_exit",
     # trivy pulls every image it scans.
     "check-image-vulnerabilities.py": "subprocess.run",
 }

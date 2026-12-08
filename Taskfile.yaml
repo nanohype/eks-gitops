@@ -268,6 +268,11 @@ tasks:
     cmds:
       - ./scripts/check-render-determinism.py
 
+  validate:values-keys:
+    desc: "Values-key gate — every key an addon's values files set is one its pinned chart declares or reads"
+    cmds:
+      - ./scripts/check-values-keys.py
+
   validate:disruption-budgets:
     desc: "Disruption-budget gate — every PodDisruptionBudget the fleet renders allows an eviction, covers a pod, and shares none"
     cmds:
@@ -334,9 +339,9 @@ tasks:
   validate:
     desc: >-
       Run every gate this repo runs locally — lint, build, helm-render, schema,
-      sync waves, render determinism, disruption budgets, node images, label values,
-      appset render, policy admission, pod security, the Druid runtime, the alert
-      rule tests, and the reference/derivation gates. Not all of it is offline: validate:dashboards reads
+      sync waves, render determinism, values keys, disruption budgets, node images,
+      label values, appset render, policy admission, pod security, the Druid runtime,
+      the alert rule tests, and the reference/derivation gates. Not all of it is offline: validate:dashboards reads
       grafana.com on every run, and every gate that renders a pinned chart reads its
       registry until the chart cache holds it
     deps:
@@ -349,6 +354,7 @@ tasks:
       - validate:appset-schema
       - validate:sync-waves
       - validate:render-determinism
+      - validate:values-keys
       - validate:disruption-budgets
       - validate:node-images
       - validate:label-values

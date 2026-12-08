@@ -80,8 +80,11 @@ Helm chart to inflate, so the multi-source model does not apply to them.
 
 - Values files are not rendered locally by `kustomize build` alone. The
   `validate:helm-render` gate templates every addon against its pinned chart
-  with base plus each environment's values so an unknown key fails pre-merge
-  rather than fleet-wide at sync.
+  with base plus each environment's values, so a key the chart's schema
+  rejects fails pre-merge rather than fleet-wide at sync. Most charts ship no
+  schema, or one that leaves an object open, and a key such a chart never reads
+  renders clean and configures nothing; `validate:values-keys` probes every key
+  the values set and fails one the pinned chart neither declares nor reads.
 - The catalog runs two layering models side by side (multi-source Helm for
   charts, `base/overlays` Kustomize for the rest); contributors pick the right
   one per addon type.

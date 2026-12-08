@@ -1086,9 +1086,11 @@ jobs:
   # upstream charts ship a values.schema.json that rejects unknown keys — renders
   # clean through kustomize and kubeconform and only fails at sync, fleet-wide,
   # after merge. This job templates every addon against its appset-pinned chart
-  # version with the committed base + each env's values, so a bad key, a
-  # malformed override, or a chart bump that drops a value fails the build
-  # instead of the fleet. Chart coordinates are DERIVED from the ApplicationSets —
+  # version with the committed base + each env's values, so a key a chart's
+  # schema rejects, or an override it cannot render, fails the build instead of
+  # the fleet. A key the chart accepts and never reads renders clean, so the job
+  # also holds every key to one the chart declares or reads (check-values-keys.py).
+  # Chart coordinates are DERIVED from the ApplicationSets —
   # the single source of truth — by scripts/render-addons.py. The charts are
   # read from the archive cache the charts job fills.
   helm-render:
@@ -1153,6 +1155,13 @@ jobs:
       # object; what differs must be listed, with what removes it.
       - name: Every render of the same tree is the same render
         run: ./scripts/check-render-determinism.py
+      # A chart reads what it wants from its values, and helm refuses a key only
+      # where the chart's schema forbids one, so a key written where the chart
+      # does not look renders clean and configures nothing. Every key the values
+      # files set is probed: one the chart neither declares nor renders
+      # differently for must move, go, or be listed with what removes it.
+      - name: Every key the values set is one its chart declares or reads
+        run: ./scripts/check-values-keys.py
       # A node drain, Karpenter's consolidation and a node upgrade evict through
       # the eviction API, which refuses what a PodDisruptionBudget does not allow.
       # A budget that allows nothing at the fewest pods it covers stalls every
