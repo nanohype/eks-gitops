@@ -28,13 +28,16 @@ gate = load("check-named-things")
 # The prefixes are derived from the tree under test, not from module state, so
 # a caller must supply them. Pinning the real repo's here keeps these unit
 # tests asserting the classification rule rather than the tree's shape.
-ROOTED = gate.rooted_prefixes(pathlib.Path(__file__).resolve().parent.parent.parent)
+REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+ROOTED = gate.rooted_prefixes(REPO, gate.tracked_files(REPO))
 
 
 class ClassifyReference(unittest.TestCase):
     def test_rooted_backtick_is_a_claim(self):
         self.assertTrue(gate.is_repo_path("scripts/check-sync-waves.py", False, ROOTED))
         self.assertTrue(gate.is_repo_path("docs/runbooks/rollback.md", False, ROOTED))
+        # A prefix rule that left `.git` out took `.github/` with it.
+        self.assertTrue(gate.is_repo_path(".github/workflows/ci.yml", False, ROOTED))
 
     def test_bare_convention_name_is_not_a_claim(self):
         # `values.yaml` in this repo's prose means "the addon's values.yaml": a
@@ -138,7 +141,8 @@ class TaskfileTargets(unittest.TestCase):
 
 
 # What main() derives from a tree's tracked files; the unit tests pin a set.
-CITATION = gate.citation_pattern(("yaml", "yml", "py", "sh", "md", "tpl"))
+SHAPE = gate.shapes(("yaml", "yml", "py", "sh", "md", "tpl"))
+CITATION = SHAPE.citation
 
 
 class LineNumberShapes(unittest.TestCase):
@@ -174,6 +178,14 @@ class LineNumberShapes(unittest.TestCase):
         # No tracked file ends in .com, so the derived pattern cannot read one.
         self.assertIsNone(CITATION.search("the API answers at api.example.com:443"))
 
+    def test_a_file_named_alone_is_read(self):
+        # The file a later `(:41)` continues, written with no line of its own.
+        m = SHAPE.filename.search("sessions cap at 1h in platform.yaml (:41)")
+        self.assertIsNotNone(m)
+        assert m is not None
+        self.assertEqual(m.group(0), "platform.yaml")
+        self.assertIsNone(SHAPE.filename.search("the API answers at api.example.com"))
+
     def test_a_line_number_continuing_a_citation_is_read(self):
         for text in ("(:167)", "sessions cap at 1h (:41).", "(:108,165)", "an env var, :86-111)."):
             with self.subTest(text=text):
@@ -206,10 +218,17 @@ class CheckDoc(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def verdict(self, text: str) -> tuple[int, int, list[str]]:
+    def verdict(self, text: str, untracked: str = "") -> tuple[int, int, list[str]]:
+        """check_doc over a document holding `text`, every file but `untracked/` tracked."""
         doc = self.root / "docs" / "model.md"
         doc.write_text(text + "\n")
-        return gate.check_doc(self.root, doc, gate.rooted_prefixes(self.root), {"docs"}, CITATION)
+        tracked = [
+            f
+            for f in self.root.rglob("*")
+            if f.is_file() and not (untracked and f.relative_to(self.root).parts[0] == untracked)
+        ]
+        rooted = gate.rooted_prefixes(self.root, tracked)
+        return gate.check_doc(self.root, doc, rooted, {"docs"}, SHAPE)
 
     def test_a_quote_the_file_holds_once_resolves(self):
         checked, quotes, failures = self.verdict('the bands (`scripts/gate.py:"BANDS = {"`)')
@@ -272,13 +291,92 @@ class CheckDoc(unittest.TestCase):
         self.assertTrue(any("cites by line number" in f for f in failures), failures)
 
     def test_a_line_number_continuing_a_citation_fails(self):
-        _, _, failures = self.verdict("sessions cap at 1h (:41), budgets (:108,165)")
+        _, _, failures = self.verdict(
+            'the role (`scripts/gate.py:"BANDS = {"`) caps sessions at 1h (:41), budgets (:108,165)'
+        )
         self.assertEqual(len(failures), 2)
-        self.assertIn("`:41` cites a line of the file named before it", failures[0])
+        self.assertIn("`:41` reads as a line of scripts/gate.py, named before it", failures[0])
+
+    def test_a_line_number_continues_the_last_file_named_before_it(self):
+        _, _, failures = self.verdict("`README.md` and then `scripts/gate.py` (:2)")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("`:2` reads as a line of scripts/gate.py", failures[0])
+
+    def test_a_line_number_continues_a_file_named_on_an_earlier_line(self):
+        # A hard-wrapped paragraph: the file on one line, its line on the next.
+        _, _, failures = self.verdict(
+            "the bands are in platform.yaml, and\nsessions cap at 1h (:41)"
+        )
+        self.assertEqual(
+            failures,
+            [
+                "docs/model.md:2: `:41` reads as a line of platform.yaml, named before it — "
+                'quote the text instead: `path:"text"`, or write a port as code'
+            ],
+        )
+
+    def test_a_port_with_no_file_named_before_it_is_not_a_line(self):
+        checked, quotes, failures = self.verdict("the agent scrapes Falco on :8765 (:9443)")
+        self.assertEqual((checked, quotes, failures), (0, 0, []))
+
+    def test_a_blank_line_ends_the_paragraph_that_named_a_file(self):
+        _, _, failures = self.verdict("see `scripts/gate.py`\n\nthe agent scrapes Falco (:8765)")
+        self.assertEqual(failures, [])
+
+    def test_a_heading_ends_the_paragraph_that_named_a_file(self):
+        _, _, failures = self.verdict("see `scripts/gate.py`\n## Ports\nthe agent scrapes (:8765)")
+        self.assertEqual(failures, [])
 
     def test_a_port_written_as_code_is_not_a_continuation(self):
-        _, _, failures = self.verdict("the probes use the webserver (`:8765`)")
+        _, _, failures = self.verdict("see `scripts/gate.py`; the webserver listens on (`:8765`)")
         self.assertEqual(failures, [])
+
+    def test_code_that_is_not_a_path_and_a_quote_is_not_a_quoted_citation(self):
+        # A struct tag, a key and its value, a dotted values key: none names a file.
+        checked, quotes, failures = self.verdict(
+            '`json:"name,omitempty"`, `name:"foo"` and `controller.image:"x"`'
+        )
+        self.assertEqual((checked, quotes, failures), (0, 0, []))
+
+    def test_a_rooted_path_with_no_extension_is_still_a_quoted_citation(self):
+        _, quotes, failures = self.verdict('`scripts/gate:"BANDS = {"`')
+        self.assertEqual(quotes, 1)
+        self.assertEqual(
+            failures, ["docs/model.md:1: `scripts/gate` in a quoted citation names no file"]
+        )
+
+    def test_a_line_anchor_on_a_path_into_the_tree_fails(self):
+        _, _, failures = self.verdict(
+            "[the bands](../scripts/gate.py#L1) and `scripts/gate.py#L1-L3`"
+        )
+        self.assertEqual(len(failures), 2)
+        for failure in failures:
+            self.assertIn("cites by line number", failure)
+
+    def test_a_heading_anchor_is_not_a_line(self):
+        checked, _, failures = self.verdict("[ports](model.md#l10n-and-ports)")
+        self.assertEqual((checked, failures), (1, []))
+
+    def test_a_url_with_a_line_anchor_is_not_read(self):
+        checked, _, failures = self.verdict(
+            "[x](https://github.com/nanohype/eks-gitops/blob/main/scripts/gate.py#L1)"
+        )
+        self.assertEqual((checked, failures), (0, []))
+
+    def test_a_workflow_path_is_checked(self):
+        (self.root / ".github" / "workflows").mkdir(parents=True)
+        (self.root / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+        _, _, failures = self.verdict("`.github/workflows/ci.yml` and `.github/workflows/gone.yml`")
+        self.assertEqual(
+            failures, ["docs/model.md:1: `.github/workflows/gone.yml` names no file or directory"]
+        )
+
+    def test_an_untracked_top_level_directory_is_not_a_root(self):
+        # Generated output is on disk on one machine and absent on the next.
+        (self.root / "build").mkdir()
+        (self.root / "build" / "out.yaml").write_text("x: 1\n")
+        checked, _, failures = self.verdict("`build/gone.yaml`", untracked="build")
+        self.assertEqual((checked, failures), (0, []))
 
     def test_a_fenced_citation_is_not_read(self):
         checked, quotes, failures = self.verdict("```\nscripts/gate.py:1 and (:41)\n```")

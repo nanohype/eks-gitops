@@ -17,14 +17,19 @@ described:
   * a quoted citation, a backticked `path:"text"`, names a file that holds the
     text exactly once, with every run of whitespace read as one space
 
-A citation by line number fails: `path:12`, `path:12-30`, and `(:41)` continuing
-the citation before it. A line number names whatever the file holds at that line
-today. Add lines above it and the citation goes on reading as precise while it
-names other content, and nothing about the number can show that. A quote names
-the content, so it stays true wherever the content moves within the file and
-fails when the content changes or goes. Once, because a quote the file holds
-twice does not say which place it means, and a quote short enough to match
-anywhere verifies nothing.
+A citation by line number fails: `path:12`, `path:12-30`, a link's `#L12`
+anchor, and `(:41)` continuing the citation before it. A line number names
+whatever the file holds at that line today. Add lines above it and the
+citation goes on reading as precise while it names other content, and nothing
+about the number can show that. A quote names the content, so it stays true
+wherever the content moves within the file and fails when the content changes
+or goes. Once, because a quote the file holds twice does not say which place
+it means, and a quote short enough to match anywhere verifies nothing.
+
+A bare `:41` continues a citation only where its paragraph has named a file
+before it, and it is read as a line of the last file named. With no file named
+before it, it is a port. Where a file is named and the number is a port, the
+port is written as code, `:8765`, which is not read.
 
 DECLARED ESCAPE SURFACE. Inputs that name a thing and are deliberately not
 checked, established by running them rather than by reading the patterns:
@@ -36,6 +41,13 @@ checked, established by running them rather than by reading the patterns:
   * a quoted citation proves the file holds the text, not that the text bears
     out the sentence citing it. Choosing a quote that carries the claim is the
     author's work; this keeps the quote from going stale under it.
+  * a quoted citation of a file whose name starts at no top-level entry and
+    ends in no extension a tracked file carries. The path has to look like one
+    before the quote is read, because `json:"name"` is a struct tag and
+    `name:"foo"` a key and its value.
+  * a URL, `#L` anchor or not. It names text on the network rather than in
+    this tree: a permalink at a commit names text that cannot move, and one
+    at a branch is not read here.
 
 One half of the same rule is NOT checked here, and a pass says nothing about it:
 
@@ -61,6 +73,7 @@ import re
 import shutil
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import gatelib
 
@@ -95,7 +108,7 @@ PLACEHOLDER = re.compile(r"[<>{}*]|\.\.\.")
 # and either resolves or does not; `values.yaml` names a convention. Markdown
 # link targets are checked whatever they look like, because a link is a claim
 # that following it arrives somewhere.
-def rooted_prefixes(root: pathlib.Path) -> tuple[str, ...]:
+def rooted_prefixes(root: pathlib.Path, tracked: Iterable[pathlib.Path]) -> tuple[str, ...]:
     """Top-level entries of the tree UNDER TEST, not of the tree this file ships in.
 
     Derived from the passed root. Computed once at import from the module's own
@@ -105,18 +118,39 @@ def rooted_prefixes(root: pathlib.Path) -> tuple[str, ...]:
     Taskfile was reported missing because the real repo's Taskfile was consulted.
     That direction fails closed; the mirror image, a fixture MISSING something
     this repo has, would have passed falsely.
+
+    Read from the files the tree tracks rather than from a listing of the
+    directory. The listing left `.git` out by prefix, which took `.github/` with
+    it, so no backticked workflow path was ever checked; and it named
+    `rendered/` as an exception, because generated output is on disk on one
+    machine and absent on the next. The tracked set is the boundary
+    tracked_files() states, and it holds neither.
     """
     return tuple(
         sorted(
-            p.name + ("/" if p.is_dir() else "")
-            for p in root.iterdir()
-            if not p.name.startswith(".git") and p.name not in {"rendered"}
+            {
+                rel.parts[0] + ("/" if len(rel.parts) > 1 else "")
+                for rel in (p.relative_to(root) for p in tracked)
+            }
         )
     )
 
 
-def citation_pattern(extensions: Iterable[str]) -> re.Pattern[str]:
-    """A `name.ext:line` or `name.ext:lo-hi` citation, for each extension given.
+@dataclass(frozen=True)
+class Shapes:
+    """A tracked file's name as prose writes it, for the extensions the tree carries.
+
+    `citation` reads `name.ext:12` and `name.ext:12-30`. `filename` reads
+    `name.ext` alone: the file a later `(:41)` continues, and the shape a quoted
+    citation's path must have.
+    """
+
+    citation: re.Pattern[str]
+    filename: re.Pattern[str]
+
+
+def shapes(extensions: Iterable[str]) -> Shapes:
+    """A file's name and a citation of one of its lines, for each extension given.
 
     The caller passes the extensions the tree's tracked files carry. A fixed list
     left `.tpl` out, so `_helpers.tpl:481-492` read as prose and a Helm template
@@ -127,21 +161,35 @@ def citation_pattern(extensions: Iterable[str]) -> re.Pattern[str]:
     wrote them as bare prose: "wired as the CI fork-safety job (ci.yml:122-130)".
     """
     alternatives = "|".join(sorted(map(re.escape, extensions), key=len, reverse=True))
-    return re.compile(rf"([A-Za-z0-9._/-]+\.(?:{alternatives})):(\d+)(?:-(\d+))?\b")
+    name = rf"[A-Za-z0-9._/-]+\.(?:{alternatives})"
+    return Shapes(re.compile(rf"({name}):(\d+)(?:-(\d+))?\b"), re.compile(rf"{name}\b"))
 
 
 # A line number written without its file, continuing the citation before it:
 # "(:41)", "(:108,165)", "an env var, :86-111)". It names a line of whichever
-# file the sentence cited last, so it drifts exactly as `path:line` does. A
+# file the paragraph named last, so it drifts exactly as `path:line` does. A
 # colon-number glued to a word, a dot, a slash or a bracket is a host's port or
-# an address, not this; and it is read outside code spans, where `:8765` is a
-# port written as code.
+# an address, not this; it is read outside code spans, where `:8765` is a port
+# written as code; and check_doc reads it only after a file is named.
 BARE_LINE = re.compile(r"(?<![\w.:/\]\)>-])(:\d+(?:\s*[-,]\s*\d+)*)(?![\w.:/])")
 
 # A quoted citation: a backticked span naming a file and, in double quotes,
 # text that file holds. The quote runs to the span's last double quote, so it
 # may itself contain one: `catalog/druid/values.yaml:"a="b""` quotes `a="b"`.
 QUOTE_CITATION = re.compile(r'^(?P<path>[A-Za-z0-9._/-]+):"(?P<quote>.+)"$')
+
+# GitHub's anchor for a line or a range of them: `#L41`, `#L41-L50`, and with
+# columns, `#L41C3-L50C7`. On a path into this tree it is a citation by line
+# number, written as a link.
+LINE_ANCHOR = re.compile(r"#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$")
+
+# A heading ends the paragraph before it, as a blank line does.
+HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+
+BY_LINE = (
+    "cites by line number, which goes on naming that line whatever the file holds "
+    'there — quote the text: `path:"text"`'
+)
 
 # Inline link. The target stops at whitespace so a titled link — [x](path "T") —
 # yields the path rather than `path "T"`, which resolved to nothing and so was
@@ -228,6 +276,16 @@ def command_spans(text: str):
             continue
         for m in CODE_SPAN.finditer(line):
             yield lineno, m.group(1).strip().lstrip("$ ").strip()
+
+
+def cites_a_file(path: str, rooted: tuple[str, ...], shape: Shapes) -> bool:
+    """Whether a quoted citation's path has the shape of a file in this tree.
+
+    It starts at a top-level entry, or ends in an extension a tracked file
+    carries. Short of that, `json:"name"` and `name:"foo"` are code, not
+    citations, and were reported as quoting files that do not exist.
+    """
+    return path.startswith(rooted) or shape.filename.fullmatch(path) is not None
 
 
 def is_repo_path(ref: str, from_link: bool, rooted: tuple[str, ...]) -> bool:
@@ -323,11 +381,11 @@ def check_doc(
     doc: pathlib.Path,
     rooted: tuple[str, ...],
     targets: set[str],
-    citation: re.Pattern[str],
+    shape: Shapes,
 ) -> tuple[int, int, list[str]]:
     """(references examined, quoted citations among them, failures) for one document.
 
-    `citation` is `citation_pattern()` over the tree's tracked extensions.
+    `shape` is `shapes()` over the tree's tracked extensions.
     """
     rel_doc = doc.relative_to(root)
     text = doc.read_text()
@@ -345,9 +403,10 @@ def check_doc(
         bare = ref.split("#", 1)[0].strip().rstrip("/")
         # Relative to the document, then to the repo root: both spellings
         # appear in this tree and both are legitimate.
-        if (doc.parent / bare).exists() or (root / bare).exists():
-            continue
-        failures.append(f"{rel_doc}:{lineno}: `{ref}` names no file or directory")
+        if not ((doc.parent / bare).exists() or (root / bare).exists()):
+            failures.append(f"{rel_doc}:{lineno}: `{ref}` names no file or directory")
+        elif LINE_ANCHOR.search(ref):
+            failures.append(f"{rel_doc}:{lineno}: `{ref}` {BY_LINE}")
 
     for lineno, cmd in command_spans(text):
         m = TASK_REF.match(cmd)
@@ -360,32 +419,41 @@ def check_doc(
                 f"{rel_doc}:{lineno}: `task {name}` names no target the Taskfile defines"
             )
 
+    named: str | None = None  # the file this paragraph named last
     for lineno, line in enumerate(strip_fences(text).splitlines(), 1):
+        if not line.strip() or HEADING.match(line):
+            named = None
         prose = line
+        files: list[tuple[int, str]] = []  # (where its name ends, the file)
         for span in CODE_SPAN.finditer(line):
             q = QUOTE_CITATION.match(span.group(1).strip())
-            if q is None:
+            if q is None or not cites_a_file(q.group("path"), rooted, shape):
                 continue
             checked += 1
             quotes += 1
             failure = quote_failure(root, doc, q.group("path"), q.group("quote"))
             if failure:
                 failures.append(f"{rel_doc}:{lineno}: {failure}")
+            files.append((span.end(), q.group("path")))
             # Blanked, so `values.yaml:12` inside quoted text is read as part of
             # the quote rather than as this document citing a line.
             prose = prose.replace(span.group(0), _blank(span), 1)
-        for m in citation.finditer(prose):
+        for m in shape.citation.finditer(prose):
             checked += 1
-            failures.append(
-                f"{rel_doc}:{lineno}: `{m.group(0)}` cites by line number, which goes on "
-                f'naming that line whatever the file holds there — quote the text: `path:"text"`'
-            )
+            failures.append(f"{rel_doc}:{lineno}: `{m.group(0)}` {BY_LINE}")
+        files = sorted(files + [(m.end(), m.group(0)) for m in shape.filename.finditer(prose)])
         for m in BARE_LINE.finditer(CODE_SPAN.sub(_blank, prose)):
+            before = [name for end, name in files if end <= m.start()]
+            cited = before[-1] if before else named
+            if cited is None:
+                continue
             checked += 1
             failures.append(
-                f"{rel_doc}:{lineno}: `{m.group(1)}` cites a line of the file named before "
-                f'it — quote the text instead: `path:"text"`'
+                f"{rel_doc}:{lineno}: `{m.group(1)}` reads as a line of {cited}, named before "
+                f'it — quote the text instead: `path:"text"`, or write a port as code'
             )
+        if files:
+            named = files[-1][1]
     return checked, quotes, failures
 
 
@@ -413,12 +481,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    rooted = rooted_prefixes(root)
-    citation = citation_pattern({p.suffix[1:] for p in tracked if p.suffix})
+    rooted = rooted_prefixes(root, tracked)
+    shape = shapes({p.suffix[1:] for p in tracked if p.suffix})
     failures: list[str] = []
     checked = quotes = 0
     for doc in docs:
-        n, q, found = check_doc(root, doc, rooted, targets, citation)
+        n, q, found = check_doc(root, doc, rooted, targets, shape)
         checked += n
         quotes += q
         failures += found
