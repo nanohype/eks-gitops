@@ -21,7 +21,7 @@ Reproduce locally before reading CI logs twice — the Taskfile mirrors the pipe
 task lint:yaml     # yamllint over the repo
 task render        # kustomize + helm render into rendered/ (incl. druid chart)
 task scan          # kubeconform + trivy config over rendered/
-task validate      # lint + build combined
+task validate      # every gate the Taskfile aggregates; render and scan are separate
 ```
 
 Then map the failing step to what it actually checks:

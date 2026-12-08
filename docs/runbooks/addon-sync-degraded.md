@@ -21,7 +21,7 @@ kubectl get application <app-name> -n argocd -o jsonpath='{.status.operationStat
 
 Then narrow by symptom:
 
-**Application missing entirely** — the generator never produced it. Every ApplicationSet uses a matrix of a `clusters` selector and a `list`/`git` generator, keyed on cluster secret labels:
+**Application missing entirely** — the generator never produced it. Most ApplicationSets use a matrix of a `clusters` selector and a `list` (or, for `portal-tenants`, a `git`) generator; eleven use a `clusters` generator alone. Either way the clusters generator selects on cluster Secret labels:
 
 ```bash
 kubectl get secrets -n argocd -l argocd.argoproj.io/secret-type=cluster
@@ -29,12 +29,12 @@ kubectl get secret <cluster-secret> -n argocd -o jsonpath='{.metadata.labels}' |
 kubectl logs -n argocd -l app.kubernetes.io/component=applicationset-controller --tail=100
 ```
 
-The `environment` label is mandatory — it resolves `values-{env}.yaml` paths and overlay directories, and `goTemplateOptions: ["missingkey=error"]` means a missing label fails template rendering for that cluster instead of generating a broken app. Also check exclusions: the hub cluster is deliberately excluded from most workload ApplicationSets (`environment NotIn [hub]`).
+The `environment` label is mandatory — it resolves `values-{env}.yaml` paths and overlay directories. A cluster without it is not refused at generation: every template reads labels through `index`, which returns an empty string for an absent key without tripping `goTemplateOptions: ["missingkey=error"]` (`applicationsets/rendertest/testdata/cluster-nolabel.yaml` records this). Its Applications are generated with paths ending in `values-.yaml` or `overlays/`, and fail comparison instead; look for those paths in the error. Also check exclusions: the hub cluster is deliberately excluded from most workload ApplicationSets (`environment NotIn [hub]`).
 
 **OutOfSync with sync errors** — read `operationState`. The recurring shapes:
 
 - *CRD kind not found* — the Application synced before the one that installs the CRD. A sync wave orders only when Applications are created, not when their syncs finish, so on a fresh cluster this race is expected: `prometheus-operator-crds` (bootstrap, wave 0) installs ServiceMonitor, `gateway-api-crds` (wave 30) GatewayClass, the operator (wave 21) the agent platform's kinds, and each consumer can start before its provider is done. Every consumer `CRD_PRECEDENCE` in `scripts/check-sync-waves.py` records carries `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and retries for about 17 minutes. Past that, confirm the provider's Application is Synced/Healthy, then sync the consumer again: automated sync does not retry a revision whose last sync failed, so otherwise it waits for the next commit. A kind no Application installs never resolves this way. `check-sync-waves.py --rendered` refuses one at PR time, so one that reaches a cluster came from something that gate does not render, such as the tenants repository `portal-tenants` applies.
-- *ComparisonError / values ref failure* — the `$values` multi-source ref points at this repo on `main`; a missing `values-{env}.yaml` for the cluster's environment breaks comparison. Every Helm addon needs `values.yaml` plus the env delta file.
+- *ComparisonError / values ref failure* — the `$values` multi-source ref points at this repo at the revision the cluster Secret's `gitops/repo-branch` annotation names; a missing `values-{env}.yaml` for the cluster's environment breaks comparison. Every Helm addon needs `values.yaml` plus the env delta file.
 - *ServerSideApply field conflict* — another controller owns a field. Check `operationState.message` for the conflicting manager.
 - *SharedResourceWarning on a CRD* — two Applications install the same CRD and overwrite each other on every self-heal, each at its own release. The usual source is a chart bundling CRDs another Application owns (gateway-helm bundles the Gateway API CRDs; `gateway-api-crds` owns them). Turn the bundle off in the chart's values or set `skipCrds` on its source; `scripts/render-addons.py` renders charts with `--include-crds`, as ArgoCD does, and fails a CRD with two owners.
 

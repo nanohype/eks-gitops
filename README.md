@@ -109,14 +109,15 @@ eks-gitops/
 │   │              portal-reader}/
 │   ├── networking/{cilium,aws-load-balancer-controller,external-dns}/
 │   ├── security/{kyverno,trivy-operator,falco}/
-│   ├── observability/{loki,tempo,otel-agent,otel-gateway,grafana-operator,
-│   │                  kube-state-metrics,opencost}/
-│   ├── operations/{velero,vpa,goldilocks,descheduler,karpenter,
-│   │               karpenter-resources,keda}/
-│   ├── argo-platform/{argo-rollouts,argo-events,argo-workflows}/
+│   ├── observability/{loki,tempo,otel-agent,otel-gateway,otel-gateway-floor,
+│   │                  grafana-operator,kube-state-metrics,opencost}/
+│   ├── operations/{velero,vpa,goldilocks,goldilocks-resources,descheduler,
+│   │               karpenter,karpenter-resources,keda}/
+│   ├── argo-platform/{argo-rollouts,argo-rollouts-resources,argo-events,
+│   │                  argo-workflows,argo-workflows-resources}/
 │   └── ai-platform/{agent-platform,envoy-gateway,envoy-gateway-crds,
 │                    envoy-ai-gateway,envoy-ai-gateway-crds,
-│                    envoy-ai-gateway-seeds,operator}/
+│                    envoy-ai-gateway-seeds,gateway-classes,operator}/
 │
 ├── policies/                           # Kyverno policies (pure Kustomize)
 │   └── kyverno/{pod-security-standards,best-practices,networking,
@@ -139,17 +140,21 @@ eks-gitops/
 | -1 | App-of-Apps | Root application |
 | 0 | Bootstrap Helm (cert-manager, external-secrets, prometheus-operator-crds) | Foundational CRDs |
 | 1 | Networking (Cilium, ALB Controller, External DNS); Secret Stores (ClusterSecretStores) | CNI/ingress + secret backends |
-| 2 | Bootstrap continued (metrics-server, reloader, storage-classes, priority-classes) | Cluster essentials |
+| 2 | Bootstrap continued (metrics-server, reloader, storage-classes, priority-classes, portal-reader) | Cluster essentials |
 | 5 | Karpenter | Nodes must be ready before workloads |
-| 10 | Security (Kyverno, Trivy, Falco) | Policy engine before policies |
-| 20 | Kyverno Policies | After Kyverno is ready |
+| 10-12 | Security (Kyverno 10, Trivy Operator 11, Falco 12) | Policy engine before policies |
+| 13 | Argo Workflows CRDs | Ahead of the agent operator chart, which renders a WorkflowTemplate |
+| 20-23 | Kyverno Policies (PSS 20, Best Practices 21, Supply Chain 22, Networking 23) | After Kyverno is ready |
 | 21 | Agent Operator (eks-agent-platform) | Operator + CRDs before the agent platform consumes them |
-| 29-34 | Observability (kube-state-metrics 29, Loki, Tempo, OTel collector 32, OpenCost 33, grafana-operator 34), Gateway API CRDs (30) | After security |
-| 40 | AI Platform (envoy-ai-gateway); Operations (Velero, VPA, Goldilocks, Descheduler, KEDA) | After operator + observability |
-| 42 | Operations kustomize (Karpenter Resources) | After operations Helm |
+| 29-34 | Observability (kube-state-metrics 29, Loki 30, Tempo 31, OTel agent and gateways 32, OpenCost 33, grafana-operator 34); Gateway API CRDs (30) | After security |
+| 40-42 | AI Platform (Envoy Gateway and Envoy AI Gateway CRDs 40, Envoy Gateway 41, Envoy AI Gateway, its GatewayClass and its seed ExternalSecrets 42) | After operator + observability |
+| 40-44 | Operations (Velero 40, VPA 41, Goldilocks 42, Goldilocks Resources 42, Karpenter Resources 42, Descheduler 43, KEDA 44) | After observability |
 | 44 | Agent Platform CRs | After the AI-platform runtime is up |
-| 50 | Argo Platform (Rollouts, Events, Workflows); Druid tenants (opt-in — the chart is `catalog/druid/`, no default ApplicationSet) | Application layer |
+| 50-52 | Argo Platform (Rollouts 50, Events 51, Workflows 52, Argo Rollouts Resources 51, Argo Workflows Resources 52) | Application layer |
 | 60 | Dashboards | After the systems they chart exist |
+| 100 | Tenant boundary (portal-tenants); the opt-in ApplicationSets under `applicationsets/opt-in/`, where applied | The boundary manifests declare CRs that need the operator's CRDs and a running operator |
+
+Druid (`catalog/druid/`) has no ApplicationSet in this catalog, so it has no wave here.
 
 A wave orders when Applications are created: the app-of-apps moves to the next wave once
 the ApplicationSets in the current one have generated their Applications, not once those
@@ -224,7 +229,7 @@ task typecheck                # Typecheck the gate scripts
 task docs                     # Check every path, target and citation the docs name
 task kustomize:build          # Build all overlays (all environments)
 task kustomize:build:env      # Build overlays for ENVIRONMENT (default: development)
-task validate                 # Run all validations (lint + build)
+task validate                 # Run every gate the Taskfile's validate target aggregates (CLAUDE.md lists them)
 task render                   # Render manifests to rendered/ directory
 task clean                    # Remove rendered output
 ```
