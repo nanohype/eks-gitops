@@ -3664,7 +3664,21 @@ m = s.replace('    written = {str(number): name for number, name in enumerate(ru
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "floor alarm: number Falco's priorities from one" test_falco_floor_alarm \
+rejects "floor alarm: number the counter's priorities from one" test_falco_floor_alarm \
+  test_the_shipped_contracts_read_the_same_detections \
+  test_a_ticket_reading_a_priority_the_page_does_not_is_a_finding \
+  test_a_priority_falco_never_writes_on_the_counter_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    paged = {str(rulesets.rank(p)): p for p in page.priorities if rulesets.rank(p) >= 0}\n',
+              '    paged = {str(rulesets.rank(p) + 1): p for p in page.priorities if rulesets.rank(p) >= 0}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "floor alarm: number the page's priorities from one" test_falco_floor_alarm \
   test_the_shipped_contracts_read_the_same_detections \
   test_falco_numbers_a_priority_by_its_place_in_falcos_order
 res $F
