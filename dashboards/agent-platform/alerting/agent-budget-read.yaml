@@ -9,15 +9,17 @@
 #
 # SEVERITY FOLLOWS THE ENVIRONMENT. In production a BudgetPolicy that cannot read
 # its spend guards live spend with a kill switch that cannot fire, so the rule
-# pages. Elsewhere a cluster may run BudgetPolicies with no cost pipeline by
-# design, the operator counts every such tick, and a page that cannot clear
-# teaches people to mute the channel, so the same condition opens a ticket. The
-# severity written below is production's. applicationsets/dashboards.yaml replaces
-# it with `ticket` on every cluster whose `environment` label is not production,
-# with one JSON patch op on this group's first rule. That is why this group holds
-# this one rule and nothing else: applicationsets/rendertest renders the patch for
-# every environment, and fails if the group gains a rule or the patch stops naming
-# this one.
+# pages. On hub, development and staging clusters a BudgetPolicy may run with no
+# cost pipeline by design, the operator counts every such tick, and a page that
+# cannot clear teaches people to mute the channel, so the same condition opens a
+# ticket. The severity written below is the page. applicationsets/dashboards.yaml
+# replaces it with `ticket` only where the cluster's `environment` label is hub,
+# development or staging, with one JSON patch op on this group's first rule.
+# Production keeps the page, and so does a cluster whose label is missing, empty
+# or unknown, so a label that drifts fails toward paging. That is why this group
+# holds this one rule and nothing else: applicationsets/rendertest renders the
+# patch for every environment, and fails if the group gains a rule or the patch
+# stops naming this one.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
@@ -51,8 +53,8 @@ spec:
     #
     #    Where a cost pipeline has not published its outputs, the operator counts
     #    every tick by design, since a failed pipeline looks the same from there.
-    #    This fires until the pipeline is applied: a page in production, a ticket
-    #    elsewhere (see the header).
+    #    This fires until the pipeline is applied: a ticket on hub, development
+    #    and staging, a page everywhere else (see the header).
     #
     #    If the operator scrape stops, this rule reads no data and stays OK;
     #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
@@ -69,8 +71,9 @@ spec:
       execErrState: Error
       isPaused: false
       labels:
-        # Production's severity. applicationsets/dashboards.yaml sets `ticket` on
-        # every other cluster; applicationsets/rendertest holds that patch.
+        # The page, which every cluster keeps but hub, development and staging,
+        # where applicationsets/dashboards.yaml sets `ticket`;
+        # applicationsets/rendertest holds that patch.
         severity: page
         service: eks-agent-platform
         component: budget
