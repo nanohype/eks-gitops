@@ -590,6 +590,59 @@ rejects "render-addons run: pool no render's cluster-scoped objects" test_render
   test_a_catalog_rendering_one_owner_per_object_passes
 res $F
 
+# Placement: an Application lands on the clusters its own generator selects, and
+# a source deployed through generators that select apart is refused, not read as
+# one of them.
+F=scripts/render-addons.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        labels: dict[str, str] = {}\n        elements: list[dict] = []\n", "        elements: list[dict] = []\n", 1)
+m = m.replace("    placements: list[tuple[dict[str, str], list[dict]]] = []\n", "    placements: list[tuple[dict[str, str], list[dict]]] = []\n    labels: dict[str, str] = {}\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: read every generator's selector into each one's" test_render_addons \
+  test_each_generator_carries_its_own_selector_and_elements \
+  test_each_unit_is_placed_by_the_generator_it_sits_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if len(distinct) > 1:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: read generators that select apart as one of them" \
+  test_render_addons,test_render_determinism \
+  test_a_chart_deployed_through_generators_that_select_apart_is_refused \
+  test_an_element_listed_under_two_generators_that_select_apart_is_refused \
+  test_an_overlay_two_generators_place_apart_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if unit.owner in placed:\n            one_placement(unit.owner, [placed[unit.owner], unit.cluster_labels])\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: keep an element listed under two generators twice" test_render_addons \
+  test_an_element_listed_under_two_generators_that_select_apart_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                    cluster_labels=one_placement(\n                        f\"{name} {path}\", [labels for labels, _ in placements]\n                    ),\n", "                    cluster_labels=placements[0][0] if placements else {},\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: place a literal chart by its first generator" test_render_addons \
+  test_a_chart_deployed_through_generators_that_select_apart_is_refused
+res $F
+
 F=scripts/check-policy-admission.py
 edit $F <<'PY'
 import pathlib, sys
@@ -5652,7 +5705,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("    out += [kustomize_source(path) for path in kustomize_paths()]\n", "", 1)
+m = s.replace("    out += [kustomize_source(path, labels) for path, labels in kustomize_sources().items()]\n", "", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -5734,6 +5787,30 @@ PY
 rejects "render determinism: drop the clusters a Helm unit lands on" test_render_determinism \
   test_a_helm_unit_renders_through_render_addons \
   test_units_overlays_and_catalog_charts_in_every_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('f"kustomize build {path}", render, "", cluster_labels\n', 'f"kustomize build {path}", render\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: build an overlay as if it landed anywhere" test_render_determinism \
+  test_an_overlay_builds_with_helm_enabled \
+  test_units_overlays_and_catalog_charts_in_every_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                            placed.setdefault(expanded, []).append(labels)\n", "                            placed.setdefault(expanded, []).append({})\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: place no overlay by the generator naming it" test_render_determinism \
+  test_each_overlay_is_placed_by_the_generator_that_names_it \
+  test_an_overlay_two_generators_place_apart_is_refused
 res $F
 F=scripts/check-disruption-budgets.py
 

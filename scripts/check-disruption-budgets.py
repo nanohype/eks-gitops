@@ -19,12 +19,13 @@ WHAT IS RENDERED
     against every workload in its namespace in that environment, whichever
     source renders it: each *-resources Kustomize source ships a budget for a
     Deployment its chart renders. One environment holds more than one cluster,
-    though, and two sources whose ApplicationSets select clusters by different
+    though, and two sources whose generators select clusters by different
     values of one label never share one: the full and floor observability tiers
     both render monitoring/otel-gateway, each on its own clusters. So a budget
     and a workload are matched only when their sources can share a cluster
-    (render-addons.can_share_a_cluster over each Helm unit's ApplicationSet
-    matchLabels; a source whose labels are not read can land beside anything).
+    (render-addons.can_share_a_cluster over the matchLabels of the generator
+    that deploys each Helm unit and each in-tree overlay; a catalog chart's are
+    not read, so it can land beside anything).
     An object that names no namespace lands in its source's destination, which
     is known for a Helm unit; anywhere else it is matched only within its own
     source.
