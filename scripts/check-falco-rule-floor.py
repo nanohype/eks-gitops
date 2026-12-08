@@ -145,6 +145,11 @@ def environments() -> list[str]:
 
 def render(archive: pathlib.Path, env: str) -> tuple[dict, dict]:
     """The falco and falcoctl configs as the chart produces them for one env."""
+    return configs(manifest(archive, env), env)
+
+
+def manifest(archive: pathlib.Path, env: str) -> list[dict]:
+    """Every object the chart renders for one env."""
     cmd = [
         "helm",
         "template",
@@ -163,9 +168,14 @@ def render(archive: pathlib.Path, env: str) -> tuple[dict, dict]:
             f"Cannot run: helm could not render falco for {env}.",
             ((proc.stderr or "") + (proc.stdout or "")).strip(),
         )
+    return [doc for doc in yaml.safe_load_all(proc.stdout) if isinstance(doc, dict)]
+
+
+def configs(docs: list[dict], env: str) -> tuple[dict, dict]:
+    """The falco and falcoctl configs among one env's rendered objects."""
     found: dict[str, dict] = {}
-    for doc in yaml.safe_load_all(proc.stdout):
-        if not doc or doc.get("kind") != "ConfigMap":
+    for doc in docs:
+        if doc.get("kind") != "ConfigMap":
             continue
         data = doc.get("data") or {}
         if "falco.yaml" in data:

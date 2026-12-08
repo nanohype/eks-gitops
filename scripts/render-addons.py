@@ -272,8 +272,14 @@ def _path_from_valuefiles(helm: dict) -> str | None:
 
 
 # Every cluster Secret the clusters generator reads carries this label with this
-# value, so selecting on it narrows nothing: a selector naming it and one that
-# does not select the same clusters, and it is left out of both.
+# value, so selecting on it narrows nothing, and it is left out of every
+# selector: one naming nothing else reads as every cluster. Argo CD makes one
+# exception. A non-empty selector leaves out the in-cluster cluster when it has
+# no Secret, and an empty one takes it in (applicationset/generators/cluster.go
+# at v3.6.4, lines 58-60). Every cluster here has a terraform-owned Secret, so
+# the two select the same clusters. Anywhere else, reading the marker as no
+# selector can only over-state where an Application lands, which is the safe
+# direction for gates that ask whether two can share a cluster.
 SECRET_TYPE = ("argocd.argoproj.io/secret-type", "cluster")
 
 
