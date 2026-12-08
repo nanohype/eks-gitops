@@ -5081,6 +5081,116 @@ rejects "sync waves: pass a remote source nothing renders" test_sync_waves \
   test_remote_sources
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "                if (group, kind) not in builtin and not self.providers(group, kind):\n",
+    "                if False:\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: serve a kind nothing installs" test_sync_waves \
+  test_only_kinds_with_no_server_are_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "                if (group, kind) not in builtin and not self.providers(group, kind):\n",
+    "                if (group, kind) not in builtin:\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: refuse a kind a CRD installs" test_sync_waves \
+  test_only_kinds_with_no_server_are_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "    problems = edge_drift(derived, recorded) + unserved_problems(unserved, builtin)\n",
+    "    problems = edge_drift(derived, recorded)\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: print a kind nothing serves and pass it" test_sync_waves \
+  test_a_kind_nothing_serves_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if group in builtin_groups:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: send a mistyped built-in kind to a CRD" test_sync_waves \
+  test_a_custom_group_and_a_builtin_one_are_told_apart
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "    if not isinstance(named, list) or not named:\n", "    if not isinstance(named, list):\n", 1
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: take an answer naming no built-in kind" test_sync_waves \
+  test_answers_that_name_no_kind
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        if not isinstance(group, str) or not isinstance(kind, str) or not kind:\n",
+    "        if not isinstance(group, str) or not isinstance(kind, str):\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: take a built-in entry with an empty kind" test_sync_waves \
+  test_answers_that_name_no_kind
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if built.returncode != 0:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: run a built-in lister that did not build" test_sync_waves \
+  test_a_program_that_does_not_build_or_answer
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "    library, builtin = builtin_kinds()\n    fleet, failures = render_fleet(CRD_PRECEDENCE)\n",
+    "    fleet, failures = render_fleet(CRD_PRECEDENCE)\n    library, builtin = builtin_kinds()\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: render the fleet before the built-in kinds" test_sync_waves \
+  test_a_program_that_cannot_answer_renders_nothing
+res $F
+
 # The render-determinism gate: what it renders, that it renders everything twice,
 # how it keys an object, and that it holds each difference to the record's paths
 # in both directions.

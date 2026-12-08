@@ -41,10 +41,11 @@ tasks:
       - task: install:go
 
   install:go:
-    desc: "Download the Go modules the ApplicationSet render harness and the Pod Security evaluator build against"
+    desc: "Download the Go modules the ApplicationSet render harness, the Pod Security evaluator and the built-in kinds lister build against"
     cmds:
       - cd applicationsets/rendertest && go mod download
       - cd scripts/podsecurity && go mod download
+      - cd scripts/builtinkinds && go mod download
 
   # === Validation ===
 
@@ -233,9 +234,10 @@ tasks:
       - ./scripts/check-renovate-coverage.py
 
   validate:sync-waves:
-    desc: "Sync-wave gate — the documented creation order, every CRD consumer able to wait for its CRDs, and the consumer record held to the fleet's renders"
+    desc: "Sync-wave gate — the documented creation order, every CRD consumer able to wait for its CRDs, the consumer record held to the fleet's renders, and every rendered kind built in or installed"
     cmds:
       - ./scripts/check-sync-waves.py
+      - cd scripts/builtinkinds && go test ./...
       - ./scripts/check-sync-waves.py --rendered
 
   validate:render-determinism:
