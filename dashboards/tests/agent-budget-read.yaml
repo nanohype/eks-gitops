@@ -1,0 +1,45 @@
+# Tests for dashboards/agent-platform/alerting/agent-budget-read.yaml, run by
+# scripts/check-alert-rule-tests.py. The operator's counter arrives with the
+# BudgetPolicy's namespace as `exported_namespace`, since the scrape sets
+# `namespace` as a target label. The group evaluates every minute.
+tests:
+  - rule: agent-platform-budget-spend-unreadable
+    name: an unread tick pages the evaluation it is counted on
+    step: 1m
+    series:
+      - 'agents_budget_spend_unreadable_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 0 0 0 1 2 3'
+    alerts:
+      # First seen at 0, the counter is in the second arm's answer at 0, which is not over 0.
+      - at: 2m
+        firing: []
+      - at: 3m
+        firing:
+          - cluster: alpha
+            exported_namespace: tenants-ops
+            budgetpolicy: ops-budget
+            platform: ops
+
+  - rule: agent-platform-budget-spend-unreadable
+    name: a counter first seen above zero pages, though increase() cannot see its first tick
+    step: 1m
+    series:
+      - 'agents_budget_spend_unreadable_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 5x180'
+    alerts:
+      - at: 0s
+        firing:
+          - cluster: alpha
+            exported_namespace: tenants-ops
+            budgetpolicy: ops-budget
+            platform: ops
+      # Two hours on, the counter has not moved, and offset 2h finds it.
+      - at: 3h
+        firing: []
+
+  - rule: agent-platform-budget-spend-unreadable
+    name: a counter that stays at zero stays quiet
+    step: 1m
+    series:
+      - 'agents_budget_spend_unreadable_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 0x150'
+    alerts:
+      - at: 2h30m
+        firing: []
