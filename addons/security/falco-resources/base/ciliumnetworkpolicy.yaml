@@ -1,0 +1,48 @@
+# Falco's webserver, :8765, serves its health checks and its /metrics, which
+# include each rule's match counter. The chart (9.2.2) can carry no
+# NetworkPolicy, so without this any pod that can route to a Falco pod can read
+# which rules are firing on that node. This holds the port to the two callers it
+# exists for:
+#   - the kubelet, whose startup, liveness and readiness probes all GET /healthz
+#     on it, and which Cilium identifies as the `host` entity;
+#   - the node agent's `falco` scrape job (addons/observability/otel-agent/
+#     values.yaml), which reads /metrics from the otel-agent pod on the same
+#     node. Neither that pod nor Falco's runs on the host network, so the agent
+#     is matched by its namespace and pod labels.
+# The selector is the Falco DaemonSet's pod labels, read from the pinned chart's
+# render. Falco's k8s-metacollector runs in the same namespace under other
+# labels, and its ports are not this policy's to close.
+#
+# A CiliumNetworkPolicy with an ingress section makes the pods it selects refuse
+# every other ingress, so a third caller of :8765 has to be added here. It has no
+# egress section, so Falco's own calls out, to the metacollector and to the
+# rules registry, are unaffected.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: falco
+  namespace: falco
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    app.kubernetes.io/component: falco
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: falco
+      app.kubernetes.io/instance: falco
+  ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8765"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: otel-agent
+            app.kubernetes.io/instance: otel-agent
+            component: agent-collector
+      toPorts:
+        - ports:
+            - port: "8765"
+              protocol: TCP
