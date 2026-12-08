@@ -121,6 +121,22 @@ suspend anything — it only records the `KillSwitchFired` status condition. Ops
 alerting fires from the condition. Use this in environments without the
 governance EventBridge/SFN wiring.
 
+## A kill-switch that fired and never suspended
+
+`AgentKillSwitchUnrouted` pages when the kill-switch fired at least three budget
+ticks ago and the Platform is still not `Suspended`. The operator counts every
+such tick on `agents_killswitch_unrouted_total` and re-publishes the breach
+event with backoff, five times at most, so a short EventBridge or Step Functions
+fault heals itself, and this pages only when one did not. While it fires the
+spend ceiling is not enforced. Suspend the tenant by hand first, as
+eks-agent-platform's
+[kill-switch runbook](https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/kill-switch-fired.md#failure-mode-kill-switch-fired-but-the-platform-never-suspended)
+shows, then use its three checks to find where the chain broke.
+
+In log-only mode nothing suspends by design, so this fires three ticks after
+every `AgentKillSwitchFired`. Either way it clears two hours after the Platform
+is suspended or the kill-switch is re-armed (step 3 below).
+
 ## Recovery — un-suspending a platform
 
 The kill-switch fires **once** (`killSwitchFiredAt == nil` guard), so recovery
