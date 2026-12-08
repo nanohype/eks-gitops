@@ -191,17 +191,20 @@ config:
       # A counter reaches CloudWatch as the difference from the last value this
       # exporter saw for the series, so a series' first point is only that
       # baseline, the default spelled out here. A restarted replica has seen
-      # nothing, and keeping first points would write each counter's whole
-      # total as one difference after every restart.
+      # nothing, and every five minutes the exporter forgets each series it has
+      # gone five minutes without. Keeping first points would therefore write a
+      # counter's whole total as one difference after every restart and every
+      # such gap.
       retain_initial_value_of_delta_metric: false
     # Falco's rule-match counter, which landing-zone's floor-tier alarm reads
     # (contracts/falco-floor-alarm.json). Falco writes a rule's counter only once
     # the rule has matched, so a series' first point IS its first detection, and
     # the shared exporter's baseline would drop the first match of each rule on
-    # each node. This exporter keeps it. The cost, confined to this counter: a
-    # replica that restarts, or an agent that reconnects to the other replica,
-    # writes each of the agent's Falco series once at its count since Falco
-    # started, so an earlier detection is counted a second time.
+    # each node. This exporter keeps it. The cost, confined to this counter:
+    # after a replica restarts, an agent reconnects to the other replica, or an
+    # agent's points stop arriving for five minutes or more, this exporter can
+    # write matches it has written before, up to a series' whole count since
+    # Falco started, so an earlier detection is counted a second time.
     # scripts/check-falco-floor-alarm.py holds this route to the contract.
     awsemf/falco-rule-matches:
       region: ${env:AWS_REGION}
