@@ -91,6 +91,9 @@ See `docs/configuration/adding-addons.md` for full guide.
 2. Add to base kustomization.yaml resources list
 3. Overlay patches set `validationActions` per environment (`[Audit]` development, `[Deny]` staging/production)
 
+### Adding an alert rule group
+`applicationsets/dashboards.yaml` delivers one kustomize root per generator. A group for a system every full-tier cluster runs goes in `dashboards/base/alerting/`. A group for a system that runs on some clusters only goes in that system's root, which lands just there: `dashboards/hub/` for the portal and the vend pipeline, and `dashboards/agent-platform/` for eks-agent-platform. Elsewhere, an `absent()` rule would page for a system that is not there. The alert gates read every root, and fail one that lands where the routing tree in `dashboards/base` does not.
+
 ## Validation Commands
 
 ```bash
@@ -244,7 +247,8 @@ necessary but not sufficient:
   rather than listed: burn factor times long window over the SLO window, with the
   factor and window read from the rule's expression and the SLO window from the
   dashboard panel measuring the same selector — out of the render, so it is a
-  panel a cluster receives rather than a file on disk. A rule whose selectors no
+  panel a cluster receives rather than a file on disk, and out of a root that
+  lands wherever the rule's own root does. A rule whose selectors no such
   delivered panel measures is a finding, because a figure compared to nothing is
   how the last wrong one survived. The figure has no independent existence:
   there is no constant to correct and none in the summary that anything trusts

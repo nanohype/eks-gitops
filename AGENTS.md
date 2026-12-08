@@ -50,6 +50,11 @@ Every tenant workload (an application chart, an AgentFleet, etc.):
 1. Add a `GrafanaDashboard` CR under `dashboards/base/{platform,addons}/` (reference a grafana.com dashboard id or inline JSON) with `instanceSelector` label `dashboards: external`, and register it in `dashboards/base/kustomization.yaml`.
 2. grafana-operator reconciles the `GrafanaDashboard` CRs and pushes them to the external Amazon Managed Grafana workspace. The `dashboards.yaml` ApplicationSet ships them into the `grafana-operator` namespace.
 
+## Add an alert rule group
+
+1. Put a `GrafanaAlertRuleGroup` for a system every full-tier cluster runs in `dashboards/base/alerting/`. One for a system that runs on some clusters only goes in that system's root: `dashboards/hub/alerting/` for the portal and the vend pipeline, `dashboards/agent-platform/alerting/` for eks-agent-platform. List it in that root's `kustomization.yaml`.
+2. `dashboards.yaml` delivers each root only where its generator selects, so an `absent()` rule there cannot page on a cluster without the system. The alert gates read every root, and fail a root of rules that lands where the routing tree in `dashboards/base` does not.
+
 ## Register a tenant workload
 
 The workload's source repo owns the ApplicationSet entry — typically `<app>/gitops/applicationset-entry.yaml`. From this repo's side, you only need to:

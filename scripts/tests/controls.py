@@ -560,7 +560,7 @@ def m_alert_coverage(root):
     """
     return _sub(
         root,
-        "dashboards/base/alerting/agent-platform.yaml",
+        "dashboards/agent-platform/alerting/agent-platform.yaml",
         'field=\\"lastRunAt\\"} == bool 0',
         'field=\\"lastRunAt\\"} == 0',
         marker='lastRunAt\\"} == 0',
@@ -578,7 +578,7 @@ def m_alert_severity_routes(root):
     """
     return _sub(
         root,
-        "dashboards/base/alerting/agent-operator.yaml",
+        "dashboards/agent-platform/alerting/agent-operator.yaml",
         "        severity: page\n",
         f"        severity: {MARKER}-urgent\n",
         marker=f"severity: {MARKER}-urgent",
@@ -596,7 +596,7 @@ def m_burn_rate_budgets(root):
     """
     return _sub(
         root,
-        "dashboards/base/alerting/agent-operator.yaml",
+        "dashboards/agent-platform/alerting/agent-operator.yaml",
         "budget burning slowest (10% in 3d)",
         "budget burning (100% over 3d)",
         marker="100% over 3d",

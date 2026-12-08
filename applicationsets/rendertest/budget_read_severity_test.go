@@ -47,7 +47,7 @@ func TestBudgetReadSeverityFollowsTheEnvironment(t *testing.T) {
 }
 
 func TestBudgetReadGroupHoldsOnlyTheRuleThePatchNames(t *testing.T) {
-	path := filepath.Join("..", "..", "dashboards", "base", "alerting", "agent-budget-read.yaml")
+	path := filepath.Join("..", "..", "dashboards", "agent-platform", "alerting", "agent-budget-read.yaml")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
