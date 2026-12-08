@@ -59,18 +59,18 @@ kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>
 
 A restart or a gap in either explains the page. The alert resolves by itself ten minutes later.
 
-On a floor-tier cluster, landing-zone's alarm can also page with no new event behind it. The floor gateway writes each Falco series as the difference from the last value it holds for it, and keeps a series' first value, so that a rule's first match reaches CloudWatch. A gateway replica holds no values after it restarts. Every five minutes it also drops the value of any series it has gone five minutes without. Three things can therefore make the gateway write matches it has already written, up to a series' whole count since Falco started:
+On a floor-tier cluster the page comes from Falco's own event records, once per detection, whatever the gateway does. landing-zone's counter alarm, `<cluster>-falco-critical-count`, opens a ticket beside it, and the ticket can open with no new event behind it. The floor gateway writes each Falco series as the difference from the last value it holds for it, and keeps a series' first value, so that a rule's first match reaches CloudWatch. A gateway replica holds no values after it restarts. Every five minutes it also drops the value of any series it has gone five minutes without. Three things can therefore make the gateway write matches it has already written, up to a series' whole count since Falco started:
 
 - a gateway restart;
 - a node agent reconnecting to the other replica;
 - a gap of five minutes or more between a node agent and the gateway.
 
-The event is the earlier one, already in the log group.
+A ticket with no page beside it is one of these. The event is the earlier one, already in the log group.
 
 ## What this alert does not cover
 
 - **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
-- **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone's floor-tier alarm pages on the same counter in CloudWatch instead, read where `contracts/falco-floor-alarm.json` says the floor gateway writes it; `scripts/check-falco-floor-alarm.py` holds the gateway to that. Answer its page with the steps above, reading the event from the cluster's CloudWatch Logs group `/aws/otel/<cluster>/logs` rather than from Loki.
+- **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone pages from Falco's event records instead: `<cluster>-falco-critical-event` alarms on a metric filter that counts records from the `falco` container at Emergency, Alert or Critical in the cluster's CloudWatch Logs group, `/aws/otel/<cluster>/logs`. A second alarm, `<cluster>-falco-critical-count`, reads Falco's rule-match counter where `contracts/falco-floor-alarm.json` says the floor gateway writes it, and opens a ticket as a backup; `scripts/check-falco-floor-alarm.py` holds the gateway to that contract. landing-zone creates both only where its cluster alarms are on (`enable_cluster_alarms`); a floor-tier cluster with them off has no Falco page and no ticket. Answer the page with the steps above, reading the event from the log group rather than from Loki.
 - **A Falco that is not running or not keeping up.** The alert reads matches. A node whose Falco pod is down, or whose kernel ring buffer drops events, produces no matches and no page.
 
 ## Related
