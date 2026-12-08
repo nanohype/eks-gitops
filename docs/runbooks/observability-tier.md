@@ -49,7 +49,7 @@ kubectl get sa -n monitoring otel-gateway-cw
 kubectl get svc -n monitoring telemetry
 ```
 
-The `telemetry` Service must exist and have endpoints either way — that is the tenant contract, and it does not vary by tier.
+The `telemetry` Service must exist and have endpoints either way — that is the tenant contract, and it does not vary by tier. It has two endpoints in staging and production, where the gateway runs two replicas on separate nodes, and one in development and on the hub.
 
 ### 3. Confirm the Container Insights producer
 
