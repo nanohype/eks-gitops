@@ -80,7 +80,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_hardcoded_org test_catalog test_properties test_pod_security
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
-  test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets)
+  test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
+  test_alert_rule_tests)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -8166,6 +8167,237 @@ p.write_text(m)
 PY
 rejects "named things: report a drawing that left a directory out and pass the run" test_named_things \
   test_a_tree_that_left_a_directory_out_fails_the_run
+res $F
+
+F=scripts/check-alert-rule-tests.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if rule.get("noDataState") != NO_DATA:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: run a rule whose empty answer Grafana judges otherwise" test_alert_rule_tests \
+  test_any_other_no_data_state
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if asked.get("instant") is not True or asked.get("range"):\n',
+              '    if asked.get("instant") is not True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: run a range query as if it were instant" test_alert_rule_tests \
+  test_a_range_query
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if kind not in EVALUATORS:\n', '    if kind is None:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: read an evaluator it does not run" test_alert_rule_tests \
+  test_an_evaluator_it_does_not_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('EVALUATORS = {"gt": float.__gt__, "lt": float.__lt__}\n',
+              'EVALUATORS = {"gt": float.__ge__, "lt": float.__lt__}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: fire on a value equal to the threshold" test_alert_rule_tests \
+  test_a_value_holds_as_grafana_compares_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    back = math.ceil(rule.hold / rule.interval)\n", "    back = rule.hold // rule.interval\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: rest a firing on too few evaluations of a for that is no whole number of intervals" test_alert_rule_tests \
+  test_a_firing_rests_on_every_evaluation_back_across_the_for
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("for step in range(back + 1)]\n", "for step in range(back)]\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: leave out the evaluation the for starts at" test_alert_rule_tests \
+  test_a_firing_rests_on_every_evaluation_back_across_the_for \
+  test_a_series_fires_only_once_it_has_held_across_the_for
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("for t in evaluations_at(rule, alert) if t >= 0})\n", "for t in evaluations_at(rule, alert)})\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: ask the engine about evaluations before the first" test_alert_rule_tests \
+  test_the_request_asks_each_test_once_at_every_time_its_alerts_rest_on
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            fired = set.intersection(*(holding[t] for t in times))\n",
+              "            fired = set.union(*(holding[t] for t in times))\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: fire on a series that held at one evaluation of the for" test_alert_rule_tests \
+  test_a_series_fires_only_once_it_has_held_across_the_for
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if all(t >= 0 for t in times):\n", "        if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: count an evaluation before the first as one that held" test_alert_rule_tests \
+  test_a_firing_that_would_rest_on_an_evaluation_before_the_first_never_happened
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('in sample["labels"].items() if k != "__name__")\n', 'in sample["labels"].items())\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: name an alert by its metric name as well" test_alert_rule_tests \
+  test_a_series_fires_where_the_test_says
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if findings:\n        return findings\n    for alert in test.alerts:\n",
+              "    for alert in test.alerts:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: compare a test whose query failed" test_alert_rule_tests \
+  test_a_query_that_failed_is_named_at_each_time_and_nothing_is_compared
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not any(a.firing for a in alerts):\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: pass a rule never tested firing" test_alert_rule_tests \
+  test_what_is_missing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if all(a.firing for a in alerts):\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: pass a rule never tested quiet" test_alert_rule_tests \
+  test_a_rule_only_ever_tested_firing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif test.rule not in unrun:\n", "        elif False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: keep a test of a rule nothing renders" test_alert_rule_tests \
+  test_what_is_missing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            elif (seen.interval, seen.hold,", "            elif False and (seen.interval, seen.hold,", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: pass two different rules sharing a uid" test_alert_rule_tests \
+  test_a_uid_rendered_twice_differently_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if len(by_id) != len(results) or set(by_id) != set(asked):\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: match an answer missing or repeating an evaluation" test_alert_rule_tests \
+  test_an_answer_that_cannot_be_matched_to_the_tests
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+old = ('            refuse(\n'
+       '                f"promrules evaluate answered evaluation {ident} at other times than it was asked"\n'
+       '            )\n')
+m = s.replace(old, "            pass\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: judge an answer at other times than were asked" test_alert_rule_tests \
+  test_points_at_other_times_than_asked
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if (test.rule, test.name) in named:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: read two tests of a rule under one name" test_alert_rule_tests \
+  test_two_tests_of_a_rule_with_one_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not rules and not unrun:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: run over no rule rendered" test_alert_rule_tests \
+  test_no_rule_rendered_is_nothing_examined
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            print(f"  - {finding}")\n        return 1\n', '            print(f"  - {finding}")\n        return 0\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: report a finding and pass the run" test_alert_rule_tests \
+  test_a_finding_fails_the_run_and_marks_its_rule \
+  test_a_rule_that_fires_otherwise_fails_the_run
 res $F
 
 echo
