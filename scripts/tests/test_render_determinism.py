@@ -48,26 +48,61 @@ def ok(manifest: str) -> tuple[bool, str, str]:
 
 class ObjectsAndTheirKeys(unittest.TestCase):
     def test_a_namespaced_object(self):
-        doc = {"kind": "Secret", "metadata": {"name": "s", "namespace": "ns"}}
-        self.assertEqual(rd.object_key(doc), "Secret/ns/s")
+        doc = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "ns"}}
+        self.assertEqual(rd.object_key(doc), "v1/Secret/ns/s")
 
     def test_a_cluster_scoped_object(self):
+        doc = {"apiVersion": "g.io/v1", "kind": "Webhook", "metadata": {"name": "n"}}
+        self.assertEqual(rd.object_key(doc), "g.io/v1/Webhook/n")
+
+    def test_one_name_in_two_groups_is_two_objects(self):
+        stream = (
+            "apiVersion: a.io/v1\nkind: Certificate\nmetadata:\n  name: c\n---\n"
+            "apiVersion: b.io/v1\nkind: Certificate\nmetadata:\n  name: c\n"
+        )
         self.assertEqual(
-            rd.object_key({"kind": "Namespace", "metadata": {"name": "n"}}), "Namespace/n"
+            list(rd.objects(stream)), ["a.io/v1/Certificate/c", "b.io/v1/Certificate/c"]
         )
 
     def test_a_generated_name_and_no_name(self):
-        generated = {"kind": "Job", "metadata": {"generateName": "certgen-"}}
-        self.assertEqual(rd.object_key(generated), "Job/certgen-")
-        self.assertEqual(rd.object_key({"kind": "Job"}), "Job/?")
+        generated = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"generateName": "g-"}}
+        self.assertEqual(rd.object_key(generated), "batch/v1/Job/g-")
+        self.assertEqual(rd.object_key({"apiVersion": "batch/v1", "kind": "Job"}), "batch/v1/Job/?")
+
+    def test_unnamed_objects_are_told_apart_by_place(self):
+        job = "apiVersion: batch/v1\nkind: Job\nmetadata:\n  generateName: g-\n"
+        stream = job + "---\n" + job + "---\napiVersion: batch/v1\nkind: Job\n"
+        self.assertEqual(
+            list(rd.objects(stream)), ["batch/v1/Job/g-#1", "batch/v1/Job/g-#2", "batch/v1/Job/?#1"]
+        )
+
+    def test_a_name_twice_in_one_render(self):
+        with self.assertRaises(rd.DuplicateObject) as raised:
+            rd.objects(CONFIG + "---\n" + CONFIG)
+        self.assertEqual(str(raised.exception), "v1/ConfigMap/ns/c")
 
     def test_the_stream_skips_what_is_not_an_object(self):
         stream = "---\n# only a comment\n---\n- a list\n---\nkind: ''\n---\n" + CONFIG
-        self.assertEqual(list(rd.objects(stream)), ["ConfigMap/ns/c"])
+        self.assertEqual(list(rd.objects(stream)), ["v1/ConfigMap/ns/c"])
 
     def test_a_bare_equals_reads_as_the_api_server_reads_it(self):
-        stream = "kind: CustomResourceDefinition\nmetadata:\n  name: c\nspec:\n  enum: [=]\n"
-        self.assertEqual(rd.objects(stream)["CustomResourceDefinition/c"]["spec"]["enum"], ["="])
+        stream = "apiVersion: v1\nkind: CRD\nmetadata:\n  name: c\nspec:\n  enum: [=]\n"
+        self.assertEqual(rd.objects(stream)["v1/CRD/c"]["spec"]["enum"], ["="])
+
+
+class RecordedPaths(unittest.TestCase):
+    def test_any_index_and_nothing_else(self):
+        pattern = rd.path_pattern(".webhooks[*].clientConfig.caBundle")
+        self.assertTrue(pattern.match(".webhooks[0].clientConfig.caBundle"))
+        self.assertTrue(pattern.match(".webhooks[12].clientConfig.caBundle"))
+        self.assertFalse(pattern.match(".webhooks[x].clientConfig.caBundle"))
+        self.assertFalse(pattern.match(".webhooks[0].clientConfig.caBundle.extra"))
+        self.assertFalse(pattern.match(".prefix.webhooks[0].clientConfig.caBundle"))
+
+    def test_a_literal_path_is_literal(self):
+        pattern = rd.path_pattern(".data.ca.crt")
+        self.assertTrue(pattern.match(".data.ca.crt"))
+        self.assertFalse(pattern.match(".data.caXcrt"))
 
 
 class WhereTwoRendersDiffer(unittest.TestCase):
@@ -85,13 +120,13 @@ class WhereTwoRendersDiffer(unittest.TestCase):
         self.assertEqual(rd.changed({"a": 1}, None), ["(rendered by one pass only)"])
 
     def test_identical_renders_differ_nowhere(self):
-        stream = SECRET.format("a") + "---\n" + CONFIG
+        stream = rd.objects(SECRET.format("a") + "---\n" + CONFIG)
         self.assertEqual(rd.differences(stream, stream), {})
 
     def test_a_regenerated_value(self):
-        first = SECRET.format("a") + "---\n" + CONFIG
-        second = SECRET.format("b") + "---\n" + CONFIG
-        self.assertEqual(rd.differences(first, second), {"Secret/ns/s": [".data.seed"]})
+        first = rd.objects(SECRET.format("a") + "---\n" + CONFIG)
+        second = rd.objects(SECRET.format("b") + "---\n" + CONFIG)
+        self.assertEqual(rd.differences(first, second), {"v1/Secret/ns/s": [".data.seed"]})
 
 
 class TheSources(unittest.TestCase):
@@ -234,8 +269,9 @@ class ComparingTwoPasses(unittest.TestCase):
         work = [rendering(outputs=[ok(SECRET.format("a")), ok(SECRET.format("b"))])]
         result = rd.compare(work)
         self.assertEqual(
-            result.differed, {"addons/a/x": {"development": {"Secret/ns/s": [".data.seed"]}}}
+            result.differed, {"addons/a/x": {"development": {"v1/Secret/ns/s": [".data.seed"]}}}
         )
+        self.assertEqual(result.seen, {"addons/a/x": {"v1/Secret/ns/s"}})
 
     def test_an_environment_with_nothing_to_render(self):
         result = rd.compare([rendering(outputs=[(True, "no env delta", "")])])
@@ -269,49 +305,109 @@ class ComparingTwoPasses(unittest.TestCase):
         result = rd.compare([rendering(outputs=[ok("a: [\n"), ok("a: [\n")])])
         self.assertIn("rendered a stream that is not YAML", result.failures[0])
 
+    def test_a_render_naming_one_object_twice(self):
+        twice = CONFIG + "---\n" + CONFIG
+        good = rendering(source="addons/a/y", outputs=[ok(CONFIG), ok(CONFIG)])
+        result = rd.compare([rendering(outputs=[ok(twice), ok(twice)]), good])
+        self.assertEqual(len(result.duplicates), 1)
+        self.assertIn(
+            "addons/a/x (development): one render names v1/ConfigMap/ns/c twice",
+            result.duplicates[0],
+        )
+        self.assertEqual((result.failures, result.renders), ([], 2))
+        self.assertEqual(result.seen, {"addons/a/y": {"v1/ConfigMap/ns/c"}})
 
-def comparison(differed: dict[str, Any], rendered: set[str] | None = None) -> Any:
-    return rd.Comparison(rendered if rendered is not None else set(differed), 1, differed, [])
+
+def comparison(
+    differed: dict[str, Any], rendered: set[str] | None = None, seen: dict[str, Any] | None = None
+) -> Any:
+    if seen is None:
+        seen = {
+            source: {key for diff in by_env.values() for key in diff}
+            for source, by_env in differed.items()
+        }
+    sources = rendered if rendered is not None else set(differed)
+    return rd.Comparison(sources, 1, differed, [], seen=seen)
 
 
+S, T = "v1/Secret/ns/s", "v1/Secret/ns/t"
 KNOWN = {
     "addons/a/x": rd.Known(
-        frozenset({"Secret/ns/s", "Secret/ns/t"}), "mints seeds", "existingSecret"
+        {S: (".data.seed",), T: (".data.ca.crt", ".data.tls.crt")}, "mints seeds", "existingSecret"
     ),
 }
 
 
 class TheVerdict(unittest.TestCase):
     def test_every_difference_listed_passes(self):
-        differed = {"addons/a/x": {"development": {"Secret/ns/s": [".data.seed"]}}}
-        differed["addons/a/x"]["hub"] = {"Secret/ns/t": [".data.seed"]}
+        differed = {
+            "addons/a/x": {
+                "development": {S: [".data.seed"], T: [".data.ca.crt"]},
+                "hub": {T: [".data.tls.crt"]},
+            }
+        }
         self.assertEqual(rd.problems(comparison(differed), KNOWN), [])
 
-    def test_an_object_the_record_does_not_list(self):
-        differed = {"addons/a/x": {"development": {"Secret/ns/s": [".data.seed"]}}}
-        differed["addons/a/x"]["development"]["Secret/ns/u"] = [".data.a", ".data.b"]
-        differed["addons/a/x"]["hub"] = {"Secret/ns/t": [".data.seed"]}
+    def test_a_listed_object_changing_where_the_record_does_not_say(self):
+        differed = {
+            "addons/a/x": {
+                "development": {
+                    S: [".data.seed", ".data.other"],
+                    T: [".data.ca.crt", ".data.tls.crt"],
+                }
+            }
+        }
         found = rd.problems(comparison(differed), KNOWN)
         self.assertEqual(len(found), 1)
-        self.assertIn("addons/a/x (development): Secret/ns/u renders differently", found[0])
-        self.assertIn("(.data.a, .data.b)", found[0])
+        self.assertIn(
+            f"addons/a/x (development): {S} renders differently each time at .data.other", found[0]
+        )
+
+    def test_an_object_the_record_does_not_list(self):
+        differed = {
+            "addons/a/x": {
+                "development": {S: [".data.seed"], "v1/Secret/ns/u": [".data.a", ".data.b"]},
+                "hub": {T: [".data.ca.crt", ".data.tls.crt"]},
+            }
+        }
+        found = rd.problems(comparison(differed), KNOWN)
+        self.assertEqual(len(found), 1)
+        self.assertIn("v1/Secret/ns/u renders differently each time at .data.a, .data.b", found[0])
 
     def test_a_source_the_record_does_not_name(self):
-        differed = {"addons/a/y": {"staging": {"Secret/ns/s": [".data.seed"]}}}
+        differed = {"addons/a/y": {"staging": {S: [".data.seed"]}}}
         found = rd.problems(comparison(differed), {})
         self.assertEqual(len(found), 1)
-        self.assertIn("addons/a/y (staging): Secret/ns/s renders differently", found[0])
-        self.assertIn("list it in NONDETERMINISTIC", found[0])
+        self.assertIn(f"addons/a/y (staging): {S} renders differently", found[0])
+        self.assertIn("list the path in NONDETERMINISTIC", found[0])
 
     def test_a_listed_object_that_renders_the_same_every_time(self):
-        differed = {"addons/a/x": {"development": {"Secret/ns/s": [".data.seed"]}}}
+        differed = {"addons/a/x": {"development": {S: [".data.seed"]}}}
+        seen = {"addons/a/x": {S, T}}
+        found = rd.problems(comparison(differed, seen=seen), KNOWN)
+        self.assertEqual(len(found), 1)
+        self.assertIn(f"lists {T} under addons/a/x, and it renders identically", found[0])
+
+    def test_a_listed_object_that_no_longer_renders(self):
+        differed = {"addons/a/x": {"development": {S: [".data.seed"]}}}
         found = rd.problems(comparison(differed), KNOWN)
         self.assertEqual(len(found), 1)
-        self.assertIn("lists Secret/ns/t under addons/a/x, and it renders identically", found[0])
+        self.assertIn(f"lists {T} under addons/a/x, which no longer renders", found[0])
+
+    def test_a_listed_path_no_render_changes(self):
+        differed = {"addons/a/x": {"development": {S: [".data.seed"], T: [".data.ca.crt"]}}}
+        found = rd.problems(comparison(differed), KNOWN)
+        self.assertEqual(
+            found,
+            [
+                f"NONDETERMINISTIC lists .data.tls.crt for {T} under addons/a/x, and no render changes it: remove the path"
+            ],
+        )
 
     def test_a_listed_source_that_is_fixed_entirely(self):
-        found = rd.problems(comparison({}, rendered={"addons/a/x"}), KNOWN)
+        found = rd.problems(comparison({}, rendered={"addons/a/x"}, seen={}), KNOWN)
         self.assertEqual(len(found), 2)
+        self.assertTrue(all("no longer renders" in f for f in found))
 
     def test_a_listed_source_nothing_renders(self):
         found = rd.problems(comparison({}, rendered=set()), KNOWN)
@@ -320,11 +416,18 @@ class TheVerdict(unittest.TestCase):
             ["NONDETERMINISTIC lists addons/a/x, which nothing here renders: remove the entry"],
         )
 
+    def test_a_render_naming_one_object_twice_is_a_finding(self):
+        result = comparison({}, rendered=set())
+        result.duplicates.append("addons/a/x (hub): one render names v1/ConfigMap/ns/c twice")
+        found = rd.problems(result, {})
+        self.assertEqual(found, ["addons/a/x (hub): one render names v1/ConfigMap/ns/c twice"])
+
     def test_the_report_names_each_known_entry_where_it_differed(self):
-        differed = {"addons/a/x": {"hub": {"Secret/ns/s": [".data.seed"]}}}
+        differed = {"addons/a/x": {"hub": {S: [".data.seed"]}}}
         record = {**KNOWN, "addons/a/z": KNOWN["addons/a/x"]}
         _, out = quiet(rd.report, comparison(differed), record)
         self.assertIn("known   addons/a/x (hub)", out)
+        self.assertIn(f"{T}: .data.ca.crt, .data.tls.crt", out)
         self.assertIn("why: mints seeds", out)
         self.assertIn("removed by: existingSecret", out)
         self.assertNotIn("addons/a/z", out)
@@ -333,11 +436,16 @@ class TheVerdict(unittest.TestCase):
 class TheRecordItself(unittest.TestCase):
     def test_every_entry_says_why_and_what_removes_it(self):
         for source, known in rd.NONDETERMINISTIC.items():
-            self.assertTrue(known.objects, source)
+            self.assertTrue(known.paths, source)
             self.assertTrue(known.why.strip(), source)
             self.assertTrue(known.removed_by.strip(), source)
-            for key in known.objects:
-                self.assertRegex(key, r"^[A-Za-z]+/[^/]+(/[^/]+)?$", source)
+            for key, paths in known.paths.items():
+                self.assertRegex(
+                    key, r"^([a-z0-9.-]+/)?v[0-9a-z]+/[A-Za-z]+/[^/]+(/[^/]+)?$", source
+                )
+                self.assertTrue(paths, key)
+                for path in paths:
+                    self.assertTrue(path.startswith("."), path)
 
 
 class Main(unittest.TestCase):
@@ -366,14 +474,19 @@ class Main(unittest.TestCase):
         self.assertIn("nothing was compared", out)
 
     def test_a_finding(self):
-        differed = {"addons/a/y": {"hub": {"Secret/ns/s": [".data.seed"]}}}
+        differed = {"addons/a/y": {"hub": {S: [".data.seed"]}}}
         code, out = self.run_main([rendering()], comparison(differed))
         self.assertEqual(code, 1)
-        self.assertIn("FAIL    addons/a/y (hub): Secret/ns/s", out)
+        self.assertIn(f"FAIL    addons/a/y (hub): {S}", out)
 
     def test_a_clean_run(self):
         differed = {
-            source: {"development": {key: [".data"] for key in known.objects}}
+            source: {
+                "development": {
+                    key: [p.replace("[*]", "[0]") for p in paths]
+                    for key, paths in known.paths.items()
+                }
+            }
             for source, known in rd.NONDETERMINISTIC.items()
         }
         code, out = self.run_main([rendering()], comparison(differed))
