@@ -2699,6 +2699,30 @@ rejects "falco run: count a rule set read wherever it is written" test_falco_rul
   test_a_rule_set_installed_where_falco_does_not_read_fails
 res $F
 
+# Falco's floor, read as Falco reads it: unset is its built-in debug, and a
+# spelling it cannot parse stops it starting.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if floor is None:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "falco run: read an unset floor as one Falco cannot parse" test_falco_rule_floor \
+  test_a_render_leaving_the_floor_unset_fails_and_counts_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if rank(str(floor)) < 0:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "falco run: count at a floor Falco cannot parse" test_falco_rule_floor \
+  test_a_priority_falco_does_not_know_fails_and_counts_nothing
+res $F
+
 # The floor-alarm gate, reverted at each decision on the counter's route to
 # CloudWatch: which filters pass it, which exporter it reaches, what that
 # exporter keeps, which dimensions it carries and how many.

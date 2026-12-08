@@ -324,11 +324,19 @@ def main() -> int:
         rel = f"addons/security/falco/values-{env}.yaml"
 
         floor = falco.get("priority")
-        if floor is None or rank(str(floor)) < 0:
+        if floor is None:
             fail(
-                f"{rel}: the render sets falco.priority to {floor!r}, which is not "
-                f"one of {', '.join(SEVERITY)}. Falco's own floor is then unknown "
-                f"and the count below cannot be interpreted."
+                f"{rel}: the render leaves falco.priority unset, so Falco loads at its "
+                f"built-in default, debug (userspace/falco/configuration.cpp at 0.45.2), "
+                f"rather than at a floor this catalog states. Set it, no stricter than "
+                f"{MIN_PRIORITY!r}."
+            )
+            continue
+        if rank(str(floor)) < 0:
+            fail(
+                f"{rel}: the render sets falco.priority to {floor!r}, which is not one of "
+                f"{', '.join(SEVERITY)}, and Falco refuses to start on a floor it cannot "
+                f"parse (userspace/falco/configuration.cpp at 0.45.2)."
             )
             continue
         if rank(str(floor)) < rank(MIN_PRIORITY):
