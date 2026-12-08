@@ -13,9 +13,12 @@
 # landing-zone's cluster-bootstrap stamps both under the one condition that
 # also registers ArgoCD's read-only deploy key for that repo, so a cluster
 # never carries the label without the annotation and the credential that make
-# it work. That matters twice over: the deploy key exists to be used by this
-# appset, and `missingkey=error` below turns a label stamped without its
-# annotation into a render failure rather than a silent no-op.
+# it work. The deploy key exists to be used by this appset. A label stamped
+# without its annotation would not be caught by `missingkey=error` below:
+# `index` returns an empty string for an absent key without tripping it
+# (applicationsets/rendertest/testdata/cluster-nolabel.yaml). The git
+# generator would get an empty repoURL, which it cannot read, and the
+# ApplicationSet would report that in its status.
 #
 # The git generator reads its repoURL from the first child generator's output —
 # the matrix generator passes parameters forward, and a consumer must come

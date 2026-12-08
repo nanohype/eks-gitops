@@ -98,7 +98,10 @@ is a deliberate, auditable action, not an automatic reset:
 
 1. **Deal with the spend.** Either the month rolls over (spend resets) or raise
    `BudgetPolicy.spec.monthlyUsd` (and the `Tenant.spec.aggregateMonthlyBudgetUsd`
-   if that ceiling is also hit). Confirm the new headroom against
+   if that ceiling is also hit). Raise them in Git, in the environment's
+   overlay under `addons/ai-platform/agent-platform/overlays/`, and let the
+   Application sync. It syncs with self-heal on, so a `kubectl edit` of either
+   spec is reverted at the next reconcile. Confirm the new headroom against
    `status.currentSpendUsd`.
 2. **Remove the `suspended` tag** from the tenant IAM role. On the next Platform
    reconcile the operator sees `Suspended: false`, sets `phase: Ready`, clears

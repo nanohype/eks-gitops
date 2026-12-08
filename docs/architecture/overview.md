@@ -21,7 +21,7 @@ graph TD
 
 ## ApplicationSet Pattern
 
-Most ApplicationSets use the **matrix generator** (addons-agent-operator and clusters-appset use other generators) combining:
+Most ApplicationSets use the **matrix generator**. The other eleven each deploy one addon, such as `addons-karpenter`, `addons-loki` and `addons-otel-gateway`, and use a `clusters` generator alone. A matrix combines:
 
 1. **Clusters generator** — selects clusters by label `argocd.argoproj.io/secret-type: cluster`
 2. **List generator** — defines addons with name, namespace, path, and sync wave
@@ -39,7 +39,7 @@ sources:
         - $values/{{ .path }}/values.yaml
         - $values/{{ .path }}/values-{{ index .metadata.labels "environment" }}.yaml
   - repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
-    targetRevision: main
+    targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
     ref: values
 ```
 
@@ -47,14 +47,16 @@ sources:
 ```yaml
 source:
   repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
-  targetRevision: main
+  targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
   path: '{{ .path }}/overlays/{{ index .metadata.labels "environment" }}'
 ```
 
 The `repoURL` is never hardcoded. Every ApplicationSet reads it from the
 `gitops/repo-url` annotation on the ArgoCD cluster Secret (published by
 cluster-bootstrap), so a fork stays self-referential and the fork-safety gate
-passes. This enables a single ApplicationSet definition to deploy across
+passes. Nor is the revision: `targetRevision` comes from the `gitops/repo-branch`
+annotation on the same Secret, and `scripts/check-catalog-revision.py` refuses a
+catalog source that pins one. This enables a single ApplicationSet definition to deploy across
 development, staging, and production clusters.
 
 ## Sync Wave Ordering

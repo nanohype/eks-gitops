@@ -332,7 +332,7 @@ documents: `task validate` runs it report-only, CI runs it `--blocking`.
 ## Claude Code Tooling
 
 ### Commands
-- `/validate` — Run `task validate` (lint + kustomize build all environments), diagnose failures
+- `/validate` — Run `task validate` (every gate the Taskfile's `validate` target aggregates: lint, typecheck, the renders, schema, policy and the derivation gates), diagnose failures
 - `/add-addon` — Scaffold a new addon (Helm flat values or Kustomize base/overlays)
 - `/add-policy` — Scaffold a new Kyverno ValidatingPolicy (base + 3 overlays + ApplicationSet entry)
 - `/render` — Render manifests for an environment via `task render`

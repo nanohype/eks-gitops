@@ -223,7 +223,7 @@ task typecheck                # Typecheck the gate scripts
 task docs                     # Check every path, target and citation the docs name
 task kustomize:build          # Build all overlays (all environments)
 task kustomize:build:env      # Build overlays for ENVIRONMENT (default: development)
-task validate                 # Run all validations (lint + build)
+task validate                 # Run every gate the Taskfile's validate target aggregates (CLAUDE.md lists them)
 task render                   # Render manifests to rendered/ directory
 task clean                    # Remove rendered output
 ```
