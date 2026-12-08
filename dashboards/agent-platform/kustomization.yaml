@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The alert rule groups of eks-agent-platform: its operator, the governance the
+# operator enforces, the budget read, and the kube-state-metrics projection of
+# its custom resources. applicationsets/dashboards.yaml delivers this root only
+# to full-tier clusters labelled `eks-agent-platform/enabled: "true"`, the label
+# landing-zone's cluster-bootstrap sets where the platform is enabled. Elsewhere
+# the operator's metrics and its custom resources do not exist, so
+# OperatorMetricsAbsent and KubeCustomResourceMetricsAbsent would page for a
+# system that is not there.
+#
+# The folder these groups sit in, and the routing tree and contact points their
+# severity labels select, come from dashboards/base, which reaches every
+# full-tier cluster. scripts/check-alert-severity-routes.py holds that.
+
+namespace: grafana-operator
+
+resources:
+  - alerting/agent-operator.yaml
+  - alerting/agent-platform.yaml
+  - alerting/agent-budget-read.yaml
+  - alerting/ksm-health.yaml

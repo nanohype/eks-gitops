@@ -344,7 +344,7 @@ res $F
 # changes state in the alert list — and falls to the root receiver instead of
 # the destination it asked for. The rule and the policy never name each other,
 # so nothing else in this tree can see it.
-F=dashboards/base/alerting/agent-operator.yaml; mut $F
+F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
 python3 - "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
@@ -388,9 +388,26 @@ run nonzero "alert-severity-routes: the routing tree stops shipping" \
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# The roots land on different clusters, and a rule is matched against the tree
+# on its own cluster. A generator that drops the full-tier label sends the hub's
+# rule groups to hub clusters on the floor tier too, where dashboards/base and
+# its routing tree never land.
+F=applicationsets/dashboards.yaml; mut $F
+python3 - "$F" <<'PYH'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("                  observability/tier: full\n                  environment: hub\n", "                  environment: hub\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped observability/tier: full from the hub root's generator")
+PYH
+run nonzero "alert-severity-routes: a root of rules lands where the routing tree does not" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
-F=dashboards/base/alerting/agent-operator.yaml; mut $F
+F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
 python3 - "$F" <<'PYX'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()

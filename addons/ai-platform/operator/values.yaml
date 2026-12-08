@@ -31,7 +31,7 @@
 # ruler.
 #
 # Burn-rate evaluation lives in the operator's own control loop, and the paging
-# alerts are Grafana-managed against AMP (dashboards/base/alerting/). Both exist
+# alerts are Grafana-managed against AMP (dashboards/agent-platform/alerting/). Both exist
 # and work; the PrometheusRule duplicated them against a ruler that does not.
 evalRuntime:
   enabled: true

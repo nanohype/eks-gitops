@@ -79,7 +79,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
   test_druid_runtime test_sync_waves test_render_determinism
-  test_disruption_budgets test_node_images test_named_things)
+  test_disruption_budgets test_node_images test_named_things
+  test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -5717,6 +5718,153 @@ p.write_text(m)
 PY
 rejects "alert-coverage: count a bare == 0 as a cover" test_alert_coverage \
   test_covered_without_the_bool_modifier_never_fires
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    return sorted(path for root in dashboard_roots.roots() for path in root.alerting.glob("*.yaml"))\n',
+    '    return sorted(dashboard_roots.roots()[0].alerting.glob("*.yaml"))\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert-coverage: read the first dashboards root alone" test_alert_coverage \
+  test_every_root_is_read \
+  test_the_files_are_every_roots_in_path_order
+res $F
+
+# The roots the alert gates read and where each lands: which way "reaches every
+# cluster another root does" runs, the in-tree filter, and the two refusals a
+# placement guess would otherwise hide behind.
+F=scripts/dashboard_roots.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        return set(self.labels.items()) <= set(other.labels.items())\n",
+    "        return set(self.labels.items()) >= set(other.labels.items())\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read reaching every cluster the wrong way round" test_dashboard_roots \
+  test_a_wider_root_reaches_wherever_a_narrower_one_lands \
+  test_a_narrower_root_does_not_reach_wherever_a_wider_one_lands \
+  test_base_lands_everywhere_the_others_do
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if "path" not in src or dms.URL_ANNOTATION not in str(src.get("repoURL", "")):\n',
+    '        if "path" not in src:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: take another repository's path for a root here" test_dashboard_roots \
+  test_a_source_in_another_repository_is_no_root_here
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if placement.refused:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: place a root two generators place differently" test_dashboard_roots \
+  test_a_root_two_generators_place_differently_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if "{{" in path or not (ROOT / path).is_dir():\n',
+    '        if "{{" in path:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read a root that is not a directory" test_dashboard_roots \
+  test_a_root_that_is_not_a_directory_is_refused
+res $F
+
+# The routing gate across roots: a rule group is matched against the tree on its
+# own cluster, and a route against the contact points there.
+F=scripts/check-alert-severity-routes.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not policy_root.reaches_wherever(group_root):\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass rules where the routing tree does not land" test_alert_severity_routes \
+  test_rules_where_the_tree_does_not_land_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        if not policy_root.reaches_wherever(group_root):\n",
+    "        if not group_root.reaches_wherever(policy_root):\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: hold the tree to the rules' reach the wrong way round" test_alert_severity_routes \
+  test_rules_where_the_tree_lands_pass \
+  test_rules_where_the_tree_does_not_land_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not point_root.reaches_wherever(policy_root):\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass a contact point where the tree reaches further" test_alert_severity_routes \
+  test_a_contact_point_where_the_tree_does_not_reach_is_reported
+res $F
+
+# The burn-rate gate across roots: a rule's objective is a panel delivered
+# wherever the rule's own root lands, wider roots included.
+F=scripts/check-burn-rate-budgets.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if root.reaches_wherever(rule_root):\n", "        if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "burn rate: measure a rule against a panel it does not reach" test_burn_rate_budgets \
+  test_a_panel_in_a_narrower_root_is_not_the_objective
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if root.reaches_wherever(rule_root):\n", "        if root == rule_root:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "burn rate: read a rule's objective from its own root alone" test_burn_rate_budgets \
+  test_rules_in_a_narrower_root_burn_against_the_wider_roots_panels
 res $F
 
 F=scripts/check-athena-panel-columns.py

@@ -24,7 +24,7 @@
 #   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget
 #   EvalSuite:    field=lastScore | passThreshold | lastRunAt
 #
-# Severity vocabulary matches the rest of dashboards/base/alerting (page | ticket);
+# Severity vocabulary matches every other rule group's (page | ticket);
 # the "warn" tier is expressed as `ticket` (the non-paging severity this repo routes).
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup

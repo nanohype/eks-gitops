@@ -31,11 +31,18 @@ routes match on are the keys that make a claim about delivery, so:
     and a contact point no route names is a destination that will not be
     reached by anything and rots the way an unread exemption does.
 
-  * every alerting object the directory holds is one the kustomization
-    renders, and every one it renders is one this gate read. `resources` is an
-    explicit list, so a routing tree can stop shipping without moving: the
-    files still describe complete delivery and the cluster gets rule groups
-    labelled for a pager and nothing to match them against.
+  * every alerting object a root's directory holds is one that root renders,
+    and every one it renders is one this gate read. `resources` is an explicit
+    list, so a routing tree can stop shipping without moving: the files still
+    describe complete delivery and the cluster gets rule groups labelled for a
+    pager and nothing to match them against.
+
+  * every root holding a rule group lands only where the routing tree's root
+    lands, and every contact point's root lands wherever the routing tree's
+    does. The roots are applicationsets/dashboards.yaml's, and they do not all
+    land on the same clusters (dashboard_roots). A rule group on a cluster
+    without the tree selects the workspace default policy, and a route to a
+    contact point that cluster lacks delivers nothing.
 
 Derived rather than listed, so a new severity value, a new routing key or a
 renamed contact point is caught by this gate rather than by an incident.
@@ -61,15 +68,11 @@ from __future__ import annotations
 import pathlib
 import sys
 
+import dashboard_roots
 import gatelib
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ALERTING = ROOT / "dashboards" / "base" / "alerting"
-# The kustomization whose `resources` list decides which of those files a
-# cluster receives. Derived from the alerting directory rather than named
-# again, so the two readings below cannot come to describe different trees.
-KUSTOMIZE_ROOT = ALERTING.parent
 # The bound on the kustomize build this gate reads its corpus from. A build that
 # runs it out produced nothing to read, so it is CANNOT_RUN (gatelib.run).
 RENDER_TIMEOUT = 300
@@ -212,45 +215,60 @@ def rule_labels(doc: dict):
 
 
 def main() -> int:
-    docs = documents(ALERTING)
+    roots = [r for r in dashboard_roots.roots() if r.alerting.is_dir()]
+    if not roots:
+        print(
+            f"Cannot run: no root {dashboard_roots.relative(dashboard_roots.APPSET)} "
+            f"delivers keeps an alerting directory, so the alert rules whose routing "
+            f"this gate checks are not there at all."
+        )
+        print("This gate examined nothing, which is not the same as finding nothing.")
+        return gatelib.CANNOT_RUN
     failures: list[str] = []
+    held: list[tuple[dashboard_roots.Root, pathlib.Path, dict]] = []
+    rendered = 0
+    for delivering in roots:
+        docs = documents(delivering.alerting)
+        held += [(delivering, p, d) for p, d in docs]
+        # What the directory holds against what the kustomization delivers.
+        # Neither reading can stand in for the other: the files carry the routing
+        # this gate reasons about and the render carries whether any of it
+        # reaches a cluster.
+        on_disk = {
+            (str(d.get("kind")), str((d.get("metadata") or {}).get("name"))): p
+            for p, d in docs
+            if str(d.get("kind")) in ALERTING_KINDS
+        }
+        delivered = shipped(delivering.path)
+        rendered += len(delivered)
+        for kind, name in sorted(set(on_disk) - delivered):
+            failures.append(
+                f"{on_disk[(kind, name)].name}: {kind}/{name} is under "
+                f"{under_root(delivering.alerting)} and {delivering.name} does not render it, "
+                f"so this gate is reading a document no cluster receives. The "
+                f"routing it describes is checked here and delivered nowhere."
+            )
+        for kind, name in sorted(delivered - set(on_disk)):
+            failures.append(
+                f"{delivering.name} renders {kind}/{name} and no file under "
+                f"{under_root(delivering.alerting)} declares it — an alerting object this "
+                f"gate never examined is one whose routing nothing here has checked."
+            )
 
-    policies = [(p, d) for p, d in docs if d.get("kind") == POLICY]
+    policies = [(r, p, d) for r, p, d in held if d.get("kind") == POLICY]
     contact_points = {
-        str((d.get("spec") or {}).get("name") or (d.get("metadata") or {}).get("name")): p
-        for p, d in docs
+        str((d.get("spec") or {}).get("name") or (d.get("metadata") or {}).get("name")): (r, p)
+        for r, p, d in held
         if d.get("kind") == CONTACT_POINT
     }
-    rule_groups = [(p, d) for p, d in docs if d.get("kind") == RULE_GROUP]
-
-    # What the directory holds against what the kustomization delivers. Neither
-    # reading can stand in for the other: the files carry the routing this gate
-    # reasons about and the render carries whether any of it reaches a cluster.
-    on_disk = {
-        (str(d.get("kind")), str((d.get("metadata") or {}).get("name"))): p
-        for p, d in docs
-        if str(d.get("kind")) in ALERTING_KINDS
-    }
-    delivered = shipped(KUSTOMIZE_ROOT)
-    for kind, name in sorted(set(on_disk) - delivered):
-        failures.append(
-            f"{on_disk[(kind, name)].name}: {kind}/{name} is under "
-            f"{under_root(ALERTING)} and {under_root(KUSTOMIZE_ROOT)} does not "
-            f"render it, so this gate is reading a document no cluster receives. "
-            f"The routing it describes is checked here and delivered nowhere."
-        )
-    for kind, name in sorted(delivered - set(on_disk)):
-        failures.append(
-            f"{under_root(KUSTOMIZE_ROOT)} renders {kind}/{name} and no file "
-            f"under {under_root(ALERTING)} declares it — an alerting object this "
-            f"gate never examined is one whose routing nothing here has checked."
-        )
+    rule_groups = [(r, p, d) for r, p, d in held if d.get("kind") == RULE_GROUP]
 
     if not rule_groups:
         print(
             f"FAIL  no {RULE_GROUP} found under "
-            f"{under_root(ALERTING)} — this gate examined no rule, which "
-            f"reports the same as a catalog whose rules are all routed."
+            f"{', '.join(under_root(r.alerting) for r in roots)} — this gate "
+            f"examined no rule, which reports the same as a catalog whose rules "
+            f"are all routed."
         )
         return gatelib.CANNOT_RUN
     if not policies:
@@ -264,13 +282,13 @@ def main() -> int:
     if len(policies) > 1:
         print(
             f"FAIL  {len(policies)} {POLICY} resources: "
-            f"{', '.join(sorted(str(p.name) for p, _ in policies))}. Grafana "
+            f"{', '.join(sorted(str(p.name) for _, p, _ in policies))}. Grafana "
             f"keeps one routing tree per instance, so which of these delivers "
             f"an alert is decided by whichever reconciled last."
         )
         return 1
 
-    _, policy = policies[0]
+    policy_root, _, policy = policies[0]
     root = (policy.get("spec") or {}).get("route") or {}
     keys = routing_keys(root)
     if not keys:
@@ -302,12 +320,33 @@ def main() -> int:
     for name in sorted(contact_points):
         if name not in receivers:
             failures.append(
-                f"{contact_points[name].name} declares the contact point '{name}' "
+                f"{contact_points[name][1].name} declares the contact point '{name}' "
                 f"and no route in the notification policy names it — a "
                 f"destination nothing reaches is one nobody re-reads."
             )
 
-    for path, doc in rule_groups:
+    # Where each lands. The tree a rule's labels are matched against is the one
+    # on the cluster the rule is on, so a root holding rules has to land only
+    # where the tree's root lands, and a contact point wherever the tree does.
+    for group_root in sorted({r for r, _, _ in rule_groups}, key=lambda r: r.name):
+        if not policy_root.reaches_wherever(group_root):
+            failures.append(
+                f"{group_root.name} delivers rule groups where {group_root.where()}, "
+                f"and the {POLICY} comes from {policy_root.name}, which lands only "
+                f"where {policy_root.where()}. On a cluster with the first and not "
+                f"the second, every label those rules carry selects the workspace "
+                f"default policy and its empty default contact point."
+            )
+    for name, (point_root, path) in sorted(contact_points.items()):
+        if not point_root.reaches_wherever(policy_root):
+            failures.append(
+                f"{path.name} declares the contact point '{name}' in {point_root.name}, "
+                f"which lands only where {point_root.where()}, and the {POLICY} "
+                f"routing to it lands where {policy_root.where()}. Where the policy is "
+                f"and the contact point is not, that route delivers nothing."
+            )
+
+    for _, path, doc in rule_groups:
         group = (doc.get("metadata") or {}).get("name", path.name)
         for title, labels in rule_labels(doc):
             for key in sorted(keys):
@@ -335,15 +374,16 @@ def main() -> int:
     covered = sum(len(v) for v in routed.values())
     print(
         f"✓ every alert rule routes to a declared contact point: "
-        f"{sum(len(list(rule_labels(d))) for _, d in rule_groups)} rule(s) across "
+        f"{sum(len(list(rule_labels(d))) for _, _, d in rule_groups)} rule(s) across "
         f"{len(rule_groups)} group(s), matched on "
         f"{', '.join(sorted(keys))} against {covered} routed value(s) reaching "
         f"{len(contact_points)} contact point(s)"
     )
     print(
-        f"  {len(delivered)} of them rendered by "
-        f"{under_root(KUSTOMIZE_ROOT)}; what AMG accepts and what Secrets "
-        f"Manager holds are outside this repository and outside this claim"
+        f"  {rendered} alerting object(s) rendered by "
+        f"{', '.join(r.name for r in roots)}, each root landing only where the "
+        f"routing tree does; what AMG accepts and what Secrets Manager holds are "
+        f"outside this repository and outside this claim"
     )
     return 0
 

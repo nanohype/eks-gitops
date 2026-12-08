@@ -74,6 +74,17 @@ WHAT IT DOES NOT CHECK
     the catalog agrees with ITSELF: the sentence, the expression, and the panel
     measuring the objective all describe one spend. A window that moved in the
     standard and nowhere else would leave this green.
+
+WHERE THE RULES AND PANELS COME FROM
+
+Every root applicationsets/dashboards.yaml delivers (dashboard_roots). A rule is
+read out of its root's alerting directory, and its objective out of the panels
+delivered with it: the panels of every root that reaches every cluster the
+rule's root does. A system's rules can sit in a root that lands on some
+clusters only while its panels sit in dashboards/base, which lands on all of
+them, and that rule still has its panel wherever it fires. A panel in a root
+that lands on fewer clusters than the rule does is not its objective, because
+on some cluster the rule fires and the panel does not exist.
 """
 
 from __future__ import annotations
@@ -82,19 +93,16 @@ import json
 import pathlib
 import re
 import sys
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
+import dashboard_roots
 import gatelib
 import yaml
 
 _here = pathlib.Path(__file__).resolve().parent
 
 ROOT = _here.parent
-ALERT_DIR = ROOT / "dashboards" / "base" / "alerting"
-# The kustomization delivering both the rules and the panels they burn against.
-# Derived from the alerting directory rather than named again, so the rules and
-# the objective cannot come to be read out of different trees.
-KUSTOMIZE_ROOT = ALERT_DIR.parent
 # The bound on the kustomize build this gate reads its corpus from. A build that
 # runs it out produced nothing to read, so it is CANNOT_RUN (gatelib.run).
 RENDER_TIMEOUT = 300
@@ -248,19 +256,35 @@ def delivered_dashboards(root: pathlib.Path) -> list[dict]:
     return out
 
 
-def objective_windows() -> dict[str, int]:
-    """selector -> the longest explicit range a DELIVERED panel applies to it.
+def panel_windows(root: pathlib.Path) -> dict[str, int]:
+    """selector -> the longest explicit range a panel `root` delivers applies to it.
 
     The SLO window, read from the panel that displays the objective. A burn
     window is by construction shorter than the window it burns against, so the
     longest range a panel measures this selector over is the objective's.
     """
     out: dict[str, int] = {}
-    for dash in delivered_dashboards(KUSTOMIZE_ROOT):
+    for dash in delivered_dashboards(root):
         for expr in panel_exprs(dash):
             for m in SELECTOR.finditer(expr):
                 sel = re.sub(r"\s+", "", m.group("sel"))
                 out[sel] = max(out.get(sel, 0), seconds(m.group("range")))
+    return out
+
+
+def objective_windows(
+    rule_root: dashboard_roots.Root,
+    every: Sequence[dashboard_roots.Root],
+    panels: Mapping[pathlib.Path, Mapping[str, int]],
+) -> dict[str, int]:
+    """selector -> the longest range a panel delivered WITH `rule_root`'s rules
+    applies to it: a panel of any root that reaches every cluster `rule_root`
+    lands on. `panels` is each root's panel_windows, rendered once."""
+    out: dict[str, int] = {}
+    for root in every:
+        if root.reaches_wherever(rule_root):
+            for sel, window in panels[root.path].items():
+                out[sel] = max(out.get(sel, 0), window)
     return out
 
 
@@ -317,28 +341,33 @@ def as_percent(value: Fraction, places: int) -> str:
 
 
 def main() -> int:
-    if not ALERT_DIR.is_dir():
+    every = dashboard_roots.roots()
+    holding = [r for r in every if r.alerting.is_dir()]
+    if not holding:
         print(
-            f"Cannot run: {ALERT_DIR.relative_to(ROOT)} does not exist, so the "
-            f"burn-rate rules whose claims this gate checks are not there."
+            f"Cannot run: no root {dashboard_roots.relative(dashboard_roots.APPSET)} "
+            f"delivers keeps an alerting directory, so the burn-rate rules whose "
+            f"claims this gate checks are not there."
         )
         print("This gate examined nothing, which is not the same as finding nothing.")
         return gatelib.CANNOT_RUN
 
-    rules = list(burn_rules(ALERT_DIR))
+    rules = [(root, *found) for root in holding for found in burn_rules(root.alerting)]
     if not rules:
         print(
             f"Cannot run: no burn-rate rule found under "
-            f"{ALERT_DIR.relative_to(ROOT)}. A run over no rule reports what a "
-            f"catalog of correct claims reports."
+            f"{', '.join(under_root(r.alerting) for r in holding)}. A run over no rule "
+            f"reports what a catalog of correct claims reports."
         )
         return gatelib.CANNOT_RUN
 
-    windows = objective_windows()
+    panels = {root.path: panel_windows(root.path) for root in every}
+    windows_of = {root: objective_windows(root, every, panels) for root in holding}
     failures: list[str] = []
     checked = 0
 
-    for path, group, rule, expr in rules:
+    for rule_root, path, group, rule, expr in rules:
+        windows = windows_of[rule_root]
         title = str(rule.get("title") or rule.get("uid") or "<unnamed>")
         where = f"{path.name}: {group}/{title}"
 
@@ -378,7 +407,7 @@ def main() -> int:
         if not objective:
             failures.append(
                 f"{where} claims {claim.group(0)!r} and no dashboard delivered "
-                f"by {under_root(KUSTOMIZE_ROOT)} measures "
+                f"wherever {rule_root.name} lands measures "
                 f"{' or '.join(sorted(selectors))} over an explicit range. The "
                 f"figure is compared to nothing, which is how the last wrong one "
                 f"survived."
@@ -415,15 +444,15 @@ def main() -> int:
 
     objectives = sorted(
         {
-            human(windows[sel])
-            for _p, _g, _r, e in rules
+            human(windows_of[r][sel])
+            for r, _p, _g, _r, e in rules
             for sel in long_window(e)[1]
-            if sel in windows
+            if sel in windows_of[r]
         }
     )
     print(
         f"✓ every burn-rate summary states the budget its expression spends: "
-        f"{checked} rule(s) across {len({g for _p, g, _r, _e in rules})} group(s), "
+        f"{checked} rule(s) across {len({g for _r, _p, g, _rule, _e in rules})} group(s), "
         f"each derived from its own factor and window against the "
         f"{', '.join(objectives)} objective(s) the dashboards measure"
     )

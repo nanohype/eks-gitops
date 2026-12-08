@@ -291,7 +291,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   fork handling real secrets should pair it with GitHub push-protection and
   narrow its allowlist to the repo's known example values.
 
-## 6. Agent platform governance  (`addons/ai-platform/`, `dashboards/base/alerting/agent-platform.yaml`)
+## 6. Agent platform governance  (`addons/ai-platform/`, `dashboards/agent-platform/alerting/agent-platform.yaml`)
 
 - **Elevation of privilege (an over-privileged LLM)** — there is no bundled agent
   runtime to over-privilege. Agents are Deployments running the tenant's own image
@@ -310,20 +310,20 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `killSwitchEnabled: true` and `alertThresholdsPercent: [50,80,100]`
   (`addons/ai-platform/agent-platform/base/platform.yaml:"killSwitchEnabled: true alertThresholdsPercent: [50, 80, 100]"`).
   Grafana alerts **page** the instant the kill-switch stamps
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
   when a budget breaches its hard cap
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
   when a budget cannot read its spend, so it is not evaluated and its
   kill-switch cannot fire, on every cluster but hub, development and staging,
   where that opens a ticket
-  (`dashboards/base/alerting/agent-budget-read.yaml:"title: AgentBudgetSpendUnreadable"`),
+  (`dashboards/agent-platform/alerting/agent-budget-read.yaml:"title: AgentBudgetSpendUnreadable"`),
   and when evals regress
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
   They open a **ticket** when spend crosses an alert threshold
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`)
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`)
   and when evals go stale or never run
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
-  `dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
+  `dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
   Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The
