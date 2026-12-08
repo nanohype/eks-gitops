@@ -203,12 +203,49 @@ class ConsumerProblems(unittest.TestCase):
         self.assertIn(sw.SKIP_DRY_RUN, problems[0])
         self.assertIn("does not state limit, duration, factor and maxDuration", problems[1])
 
-    def test_a_template_patch_writing_the_sync_policy_cannot_be_judged(self):
+    def test_a_template_patch_writing_the_retry_cannot_be_judged(self):
         problems = sw.consumer_problems(
             "a.yaml", appset(PROTECTED, patch="spec:\n  syncPolicy:\n    retry: {}\n")
         )
         self.assertEqual(len(problems), 1)
-        self.assertIn("templatePatch writes syncPolicy", problems[0])
+        self.assertIn("templatePatch writes syncPolicy retry, which replaces", problems[0])
+
+    def test_a_template_patch_writing_both_protections(self):
+        patch = "spec:\n  syncPolicy:\n    syncOptions: []\n    retry: {limit: 1}\n"
+        problems = sw.consumer_problems("a.yaml", appset(PROTECTED, patch=patch))
+        self.assertIn("writes syncPolicy retry and syncOptions", problems[0])
+
+    def test_a_template_patch_setting_only_prune_is_read_through(self):
+        # addons-ai-platform.yaml's: a strategic merge that names automated.prune
+        # leaves syncOptions and retry as the template has them.
+        patch = "spec:\n  syncPolicy:\n    automated:\n      prune: {{ .autoPrune }}\n"
+        self.assertEqual(sw.consumer_problems("a.yaml", appset(PROTECTED, patch=patch)), [])
+        unprotected = sw.consumer_problems("a.yaml", appset({}, patch=patch))
+        self.assertEqual(len(unprotected), 2)
+
+    def test_a_template_patch_whose_keys_depend_on_its_render(self):
+        for patch in (
+            "spec:\n  syncPolicy:\n{{ toYaml .policy | indent 4 }}\n",
+            "spec:\n  syncPolicy:\n    syncOptions:\n      - {{ .option }}\n",
+            "spec:\n  syncPolicy:\n    automated:\n      prune: {{ .autoPrune | default true }}\n",
+        ):
+            problems = sw.consumer_problems("a.yaml", appset(PROTECTED, patch=patch))
+            self.assertIn("depends on what it renders", problems[0], patch)
+
+    def test_a_template_patch_that_removes_or_is_not_a_policy(self):
+        for patch in (
+            "spec:\n  syncPolicy: null\n",
+            "spec:\n  syncPolicy: [a]\n",
+            "spec: null\n",
+            "- a list\n",
+            "spec: [\n",
+        ):
+            problems = sw.consumer_problems("a.yaml", appset(PROTECTED, patch=patch))
+            self.assertIn("depends on what it renders", problems[0], patch)
+
+    def test_an_empty_template_patch_is_read_through(self):
+        self.assertEqual(sw.patched_policy_keys(""), set())
+        self.assertEqual(sw.patched_policy_keys("spec:\n  project: p\n"), set())
 
     def test_a_template_patch_elsewhere_is_read_through(self):
         self.assertEqual(

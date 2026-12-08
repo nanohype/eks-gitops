@@ -109,34 +109,7 @@ class Known:
 # a Kustomize source, the chart directory for a catalog chart. Each object is
 # apiVersion/Kind/namespace/name as the render names it, or apiVersion/Kind/name
 # when it names no namespace.
-CERT = (".data.ca.crt", ".data.tls.crt", ".data.tls.key")
-CA_BUNDLES = (".webhooks[*].clientConfig.caBundle",)
-NONDETERMINISTIC: dict[str, Known] = {
-    "addons/ai-platform/envoy-ai-gateway": Known(
-        paths={
-            "admissionregistration.k8s.io/v1/MutatingWebhookConfiguration/"
-            "envoy-ai-gateway-gateway-pod-mutator.envoy-gateway-system": CA_BUNDLES,
-            "v1/Secret/envoy-gateway-system/ai-gateway-controller-file-id-encryption": (
-                ".data.seed",
-            ),
-            "v1/Secret/envoy-gateway-system/ai-gateway-controller-mcp-session-encryption": (
-                ".data.seed",
-            ),
-            "v1/Secret/envoy-gateway-system/self-signed-cert-for-mutating-webhook": CERT,
-        },
-        why=(
-            "ai-gateway-helm keeps both encryption seeds and the pod mutator's serving "
-            "certificate by looking up the Secrets it generated before, which finds "
-            "nothing under helm template, so each render mints new seeds with "
-            "randAlphaNum and a new certificate with genCA and genSignedCert"
-        ),
-        removed_by=(
-            "both seeds through existingSecret, from per-cluster seeds landing-zone "
-            "creates, and the certificate through cert-manager "
-            "(controller.mutatingWebhook.certManager.enable)"
-        ),
-    ),
-}
+NONDETERMINISTIC: dict[str, Known] = {}
 
 Rendered = tuple[bool, str, str]  # (ok, message, manifest), as render-addons.template returns
 
@@ -444,10 +417,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"  FAIL    {p}")
     if found:
         return 1
+    listed = sum(len(k.paths) for k in NONDETERMINISTIC.values())
+    tail = f", but at the paths NONDETERMINISTIC lists in {listed} object(s)" if listed else ""
     print(
         f"\n{result.renders} renders of {len(result.rendered)} sources each came out the same "
-        f"twice, but at the paths NONDETERMINISTIC lists in "
-        f"{sum(len(k.paths) for k in NONDETERMINISTIC.values())} objects."
+        f"twice{tail}."
     )
     return 0
 

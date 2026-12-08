@@ -510,6 +510,24 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("came out the same twice", out)
 
+    def test_a_clean_run_names_what_the_record_lists(self):
+        differed = {
+            "addons/a/x": {"development": {S: [".data.seed"], T: [".data.ca.crt", ".data.tls.crt"]}}
+        }
+        with mock.patch.object(rd, "NONDETERMINISTIC", KNOWN):
+            code, out = self.run_main([rendering()], comparison(differed))
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "came out the same twice, but at the paths NONDETERMINISTIC lists in 2 object(s).", out
+        )
+
+    def test_a_clean_run_with_nothing_listed_says_so_plainly(self):
+        with mock.patch.object(rd, "NONDETERMINISTIC", {}):
+            code, out = self.run_main([rendering()], comparison({}))
+        self.assertEqual(code, 0)
+        self.assertIn("came out the same twice.", out)
+        self.assertNotIn("NONDETERMINISTIC lists in", out)
+
     def test_a_missing_tool_cannot_run(self):
         with (
             mock.patch.object(rd.gatelib.shutil, "which", return_value=None),

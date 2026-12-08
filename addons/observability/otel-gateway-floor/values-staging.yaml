@@ -1,4 +1,13 @@
 # OpenTelemetry Collector gateway, floor tier — Staging overrides.
 # Per-cluster env (AWS_REGION / CLUSTER_NAME) is injected by the
-# addons-otel-gateway-floor ApplicationSet; no per-environment delta. Base
-# defaults stand.
+# addons-otel-gateway-floor ApplicationSet. The delta is the replica count and
+# its budget.
+
+# Two replicas. Every signal the cluster sends leaves through this Deployment,
+# so at one replica a drain, an OOM kill or a lost node stops metrics, logs and
+# traces together until the replacement is up. The budget lets a drain take one
+# replica at a time; the spread in values.yaml keeps the two off one node.
+replicaCount: 2
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1

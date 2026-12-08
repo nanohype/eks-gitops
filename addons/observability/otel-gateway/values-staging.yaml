@@ -1,4 +1,13 @@
 # OpenTelemetry Collector gateway — Staging overrides.
 # Per-cluster env (AMP_REMOTE_WRITE_URL / AWS_REGION / CLUSTER_NAME) is injected by
-# the addons-otel-gateway ApplicationSet; no per-environment delta. Base defaults
-# stand.
+# the addons-otel-gateway ApplicationSet. The delta is the replica count and its
+# budget.
+
+# Two replicas. Every signal the cluster sends leaves through this Deployment,
+# so at one replica a drain, an OOM kill or a lost node stops metrics, logs and
+# traces together until the replacement is up. The budget lets a drain take one
+# replica at a time; the spread in values.yaml keeps the two off one node.
+replicaCount: 2
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
