@@ -98,6 +98,9 @@ Add the addon to the appropriate Kustomize ApplicationSet (e.g., `addons-bootstr
 
 Both ApplicationSets named above hold only kube-system elements today, so neither writes Pod Security labels yet. The first element elsewhere also needs the `templatePatch` that `applicationsets/addons-bootstrap.yaml` carries.
 
+### Docs
+Name the addon's Application (its `appName`) in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, with the wave in parentheses where the row spans several, and add its directory to the README's directory tree. `task validate:sync-waves` and `task docs` fail until both are there.
+
 ---
 
 After creating all files, run `task validate` to confirm everything builds correctly.

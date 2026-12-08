@@ -96,11 +96,14 @@ eks-gitops/
 │   ├── agent-platform.yaml              # eks-agent-platform CRs (Tenant/Platform/...)
 │   ├── kyverno-policies.yaml
 │   ├── gateway-api-crds.yaml
+│   ├── argo-workflows-crds.yaml
 │   ├── secret-stores.yaml
 │   ├── dashboards.yaml
 │   ├── portal-tenants.yaml           # tenant boundary CRs from the tenants repo
 │   │                                 #   (label-gated; repo URL from the cluster Secret)
-│   └── opt-in/                          # NOT applied by default (apps/clusters/portal)
+│   ├── opt-in/                          # NOT applied by default (apps/clusters/portal)
+│   └── rendertest/                      # Go tests rendering the template strings the
+│                                        #   ApplicationSet controller renders
 │
 ├── addons/                             # Addon configurations
 │   ├── bootstrap/{cert-manager,external-secrets,metrics-server,
@@ -126,7 +129,11 @@ eks-gitops/
 ├── catalog/                            # Platform-specific workloads (charts)
 │   └── druid/
 │
-├── dashboards/                         # GrafanaDashboard CRs (grafana-operator)
+├── contracts/                          # What another repository is held to (JSON)
+│
+├── dashboards/{base,hub,agent-platform}/
+│                                       # Grafana dashboards and alert rules, one root
+│                                       #   per place a system runs (grafana-operator)
 │
 ├── scripts/                            # CI gate + validation scripts
 │
@@ -137,22 +144,28 @@ eks-gitops/
 
 | Wave | Components | Rationale |
 |------|------------|-----------|
-| -1 | App-of-Apps root; Bootstrap Kustomize (storage-classes, priority-classes, portal-reader) | The root holds everything below; every PriorityClass exists before the first pod that names one |
-| 0 | Bootstrap Helm (cert-manager, external-secrets, prometheus-operator-crds) | Foundational CRDs |
-| 1 | Networking (Cilium, ALB Controller, External DNS); Secret Stores (ClusterSecretStores) | CNI/ingress + secret backends |
-| 2 | Bootstrap continued (metrics-server, reloader) | Cluster essentials |
-| 5 | Karpenter | Nodes must be ready before workloads |
-| 10-12 | Security (Kyverno 10, Trivy Operator 11, Falco 12) | Policy engine before policies |
-| 13 | Argo Workflows CRDs | Ahead of the agent operator chart, which renders a WorkflowTemplate |
-| 20-23 | Kyverno Policies (PSS 20, Best Practices 21, Supply Chain 22, Networking 23) | After Kyverno is ready |
-| 21 | Agent Operator (eks-agent-platform) | Operator + CRDs before the agent platform consumes them |
-| 29-34 | Observability (kube-state-metrics 29, Loki 30, Tempo 31, OTel agent and gateways 32, OpenCost 33, grafana-operator 34); Gateway API CRDs (30) | After security |
-| 40-42 | AI Platform (Envoy Gateway and Envoy AI Gateway CRDs 40, Envoy Gateway 41, Envoy AI Gateway, its GatewayClass and its seed ExternalSecrets 42) | After operator + observability |
-| 40-44 | Operations (Velero 40, VPA 41, Goldilocks 42, Goldilocks Resources 42, Karpenter Resources 42, Descheduler 43, KEDA 44) | After observability |
-| 44 | Agent Platform CRs | After the AI-platform runtime is up |
-| 50-52 | Argo Platform (Rollouts 50, Events 51, Workflows 52, Argo Rollouts Resources 51, Argo Workflows Resources 52) | Application layer |
-| 60 | Dashboards | After the systems they chart exist |
-| 100 | Tenant boundary (portal-tenants); the opt-in ApplicationSets under `applicationsets/opt-in/`, where applied | The boundary manifests declare CRs that need the operator's CRDs and a running operator |
+| -1 | App-of-Apps root (landing-zone's); bootstrap Kustomize: `storage-classes`, `priority-classes`, `portal-reader` | The root holds everything below; every PriorityClass exists before the first pod that names one |
+| 0 | Bootstrap Helm: `cert-manager`, `external-secrets`, `prometheus-operator-crds` | Foundational CRDs |
+| 1 | Networking: `cilium`, `aws-load-balancer-controller`, `external-dns`; the ClusterSecretStores: `secret-stores`, `secret-stores-managed` | CNI/ingress + secret backends |
+| 2 | Bootstrap continued: `metrics-server`, `reloader` | Cluster essentials |
+| 5 | `karpenter` | Nodes must be ready before workloads |
+| 10-12 | Security: `kyverno` (10), `trivy-operator` (11), `falco` (12) | Policy engine before policies |
+| 13 | `argo-workflows-crds` | Ahead of the agent operator chart, which renders a WorkflowTemplate |
+| 20-23 | Kyverno policies: `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) | After Kyverno is ready |
+| 21 | The eks-agent-platform operator: `eks-agent-platform-operator` | Operator + CRDs before the agent platform consumes them |
+| 29-34 | Observability: `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34); the Gateway API CRDs: `gateway-api-crds` (30) | After security |
+| 40-42 | AI platform: `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42) | After operator + observability |
+| 40-44 | Operations: `velero` (40), `vpa` (41), `goldilocks` (42), `goldilocks-resources` (42), `karpenter-resources` (42), `descheduler` (43), `keda` (44) | After observability |
+| 44 | The agent platform's CRs: `agent-platform` | After the AI-platform runtime is up |
+| 50-52 | Argo platform: `argo-rollouts` (50), `argo-events` (51), `argo-rollouts-resources` (51), `argo-workflows` (52), `argo-workflows-resources` (52) | Application layer |
+| 60 | Dashboards: `dashboards` on every full-tier cluster, `dashboards-hub` on the hub, `dashboards-agent-platform` where the agent platform runs | After the systems they chart exist |
+| 100 | Tenant boundary: `portal-tenants`; the opt-in ApplicationSets under `applicationsets/opt-in/`, where applied | The boundary manifests declare CRs that need the operator's CRDs and a running operator |
+
+Each Application is named as Argo CD names it, at the wave its ApplicationSet gives it;
+in a row spanning several waves, each carries its own. `scripts/check-sync-waves.py`
+fails this table, and the one in the architecture overview, when either names an
+Application no ApplicationSet generates, leaves one out, or gives one a wave it does not
+sync at.
 
 Druid (`catalog/druid/`) has no ApplicationSet in this catalog, so it has no wave here.
 
@@ -164,9 +177,9 @@ recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
 `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and retries without
 end (5s doubling to a 3m cap) until the provider has installed them, with `refresh: true`
 so that each attempt syncs the newest revision. The gate holds both, holds every retry
-without end to refresh, holds the record to what the fleet renders, and fails a rendered kind that is
-neither built into Kubernetes nor defined by a CRD some Application installs. It also
-fails a PriorityClass a rendered pod names unless the API server creates it or an
+without end to refresh, holds the record to what the fleet renders, and fails a rendered
+kind that is neither built into Kubernetes nor defined by a CRD some Application installs.
+It also fails a PriorityClass a rendered pod names unless the API server creates it or an
 ApplicationSet does at a lower wave than the pod's own: the API server refuses to create a
 pod whose class it does not have, which is why the PriorityClasses come first, at -1.
 
@@ -230,7 +243,7 @@ task install                  # Install the gates' Python packages and Go module
 task lint:yaml                # Lint all YAML files
 task lint:python              # Lint and format-check the gate scripts
 task typecheck                # Typecheck the gate scripts
-task docs                     # Check every path, target and citation the docs name
+task docs                     # Check every path, target and citation the docs name, and the tree above
 task kustomize:build          # Build all overlays (all environments)
 task kustomize:build:env      # Build overlays for ENVIRONMENT (default: development)
 task validate                 # Run every gate the Taskfile's validate target aggregates (CLAUDE.md lists them)

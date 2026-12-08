@@ -6559,6 +6559,174 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    return name if name and "{{" not in name else appset.removesuffix(".yaml")\n', '    return name\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: name an Application by a template it cannot render" test_sync_waves \
+  test_a_name_read_from_anything_else_is_the_appsets
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        return str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0)\n', '        return ref.group(0)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: leave a list element's fields out of its Application's name" test_sync_waves \
+  test_a_list_element_fills_in_the_fields_the_name_reads \
+  test_every_application_is_named_as_argo_cd_names_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if in_fence:\n            continue\n        if line.startswith("#"):\n', '        if line.startswith("#"):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a wave table out of a fenced block" test_sync_waves \
+  test_the_table_is_read_where_it_stands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if header is not None:\n                break\n            in_section = line.strip() == WAVE_TABLE_HEADING\n', '            in_section = line.strip() == WAVE_TABLE_HEADING\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a second wave-ordering section into the first table" test_sync_waves \
+  test_the_table_is_read_where_it_stands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not line.startswith("|"):\n            if header is not None:\n                break\n', '        if not line.startswith("|"):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read rows past the end of the wave table" test_sync_waves \
+  test_the_table_ends_at_its_first_line_that_is_not_a_row
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif not set(line.strip()) <= set("|-: "):\n', '        else:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a table's separator as a row" test_sync_waves \
+  test_a_table_naming_every_application_at_its_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if len(row) != len(header):\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a row the table's columns do not split" test_sync_waves \
+  test_rows_that_cannot_be_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not named:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a wave-table row that names no Application" test_sync_waves \
+  test_rows_that_cannot_be_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            elif lo == hi:\n', '            elif True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: give a name in a band the band's first wave" test_sync_waves \
+  test_a_name_in_a_band_states_its_own_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if not lo <= wave <= hi:\n', '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: take a name's own wave outside its row's band" test_sync_waves \
+  test_a_name_in_a_band_states_its_own_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not actual:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a table naming an Application nothing generates" test_sync_waves \
+  test_the_table_and_the_catalog_both_ways
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif not stated:\n', '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a table that leaves an Application out" test_sync_waves \
+  test_the_table_and_the_catalog_both_ways \
+  test_a_name_in_a_band_states_its_own_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif stated != actual:\n', '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a table giving an Application another wave" test_sync_waves \
+  test_the_table_and_the_catalog_both_ways
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        cat.applications.append((application_name(name, template_name, {}), int(wave)))\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: leave a single-source Application out of the tables' population" test_sync_waves \
+  test_every_application_is_named_as_argo_cd_names_it \
+  test_both_tables_hold_the_catalog
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        errors.extend(table_problems)\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: report a drifted wave table and pass the run" test_sync_waves \
+  test_a_wave_table_that_drifted_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace("            if pw >= cw:\n", "            if pw > cw:\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
@@ -7806,6 +7974,198 @@ p.write_text(m)
 PY
 rejects "named things: root a path at whatever the directory holds" test_named_things \
   test_an_untracked_top_level_directory_is_not_a_root
+res $F
+
+# The prose gate's drawing of the tree: the block it reads, the claims it reads
+# out of it, and where the drawing and the tracked files differ.
+F=scripts/check-named-things.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if in_fence and in_section:\n                return block\n', '            if in_fence and False:\n                return block\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read past the README's drawing of the tree" test_named_things \
+  test_the_block_under_the_heading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif HEADING.match(line):\n', '        if HEADING.match(line):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: take a heading inside a fenced block for the tree's" test_named_things \
+  test_the_block_under_the_heading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not block or not re.fullmatch(r"[\\w.-]+/", block[0].strip()):\n', '    if not block:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a drawing that starts at no root" test_named_things \
+  test_lines_the_drawing_cannot_hold
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            text += line.lstrip("│ ").split("#", 1)[0].strip()\n', '            text += line.strip()\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: join a wrapped brace list with the drawing's own characters" test_named_things \
+  test_every_claim_the_drawing_makes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if rest and not rest.startswith("#"):\n', '            if rest:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a comment's continuation as a line of the tree" test_named_things \
+  test_every_claim_the_drawing_makes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if rest and not rest.startswith("#"):\n', '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a line of the drawing it cannot read" test_named_things \
+  test_lines_the_drawing_cannot_hold
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if open_entry is not None:\n        tree.unread.append(open_entry[1])\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a brace list that never closes" test_named_things \
+  test_lines_the_drawing_cannot_hold
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if depth > len(above):\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: hang an entry under a file" test_named_things \
+  test_lines_the_drawing_cannot_hold
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        elif "{" in text or "}" in text:\n', '        elif False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read braces of another shape as a file" test_named_things \
+  test_lines_the_drawing_cannot_hold
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            tree.dirs |= {path} | {f"{path}{child}/" for child in children}\n', '            tree.dirs |= {path}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: check a brace list's directory but not its children" test_named_things \
+  test_every_claim_the_drawing_makes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            tree.listed[path] = children\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: hold a brace list to nothing" test_named_things \
+  test_every_claim_the_drawing_makes \
+  test_where_the_drawing_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    for path in sorted(tree.dirs - dirs):\n', '    for path in sorted(tree.dirs - tree.dirs):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a drawing naming a directory git does not track" test_named_things \
+  test_where_the_drawing_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    for path in sorted(tree.files - files):\n', '    for path in sorted(tree.files - tree.files):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a drawing naming a file git does not track" test_named_things \
+  test_where_the_drawing_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            rel.rpartition("/")[0] == parent and fnmatch.fnmatchcase(rel.rpartition("/")[2], name)\n', '            fnmatch.fnmatchcase(rel.rpartition("/")[2], name)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: match a glob in a directory below its own" test_named_things \
+  test_a_glob_matches_files_in_its_own_directory
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if not child.startswith("."):\n', '            if True:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: require a tool's dot-directory in the drawing" test_named_things \
+  test_every_claim_the_drawing_makes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if tree.paths() < MIN_TREE_PATHS:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a drawing the parser stopped reading" test_named_things \
+  test_a_tree_the_parser_stopped_reading_cannot_be_checked
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if failures or drift:\n', '    if failures:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: report a drawing that left a directory out and pass the run" test_named_things \
+  test_a_tree_that_left_a_directory_out_fails_the_run
 res $F
 
 echo
