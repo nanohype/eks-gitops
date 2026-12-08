@@ -11,9 +11,13 @@
 # to the resources it guards — losing both replicas turns a routine drain into a
 # cluster-wide write failure on ExternalSecret objects, not a degraded read path.
 #
-# minAvailable: 1 rather than maxUnavailable: 1 — with exactly 2 replicas the two
-# are equivalent at two replicas, but minAvailable keeps its meaning if replicaCount is ever
-# lowered to 1, where maxUnavailable: 1 would permit taking the only pod.
+# maxUnavailable: 1 rather than minAvailable: 1. At two replicas they are the same
+# budget. At one, which development runs, minAvailable: 1 allows no eviction at
+# all, so every drain and Karpenter consolidation of the node the pod is on waits
+# on it, and scripts/check-disruption-budgets.py fails that; maxUnavailable: 1
+# lets the single pod move. At three or more it still takes one pod at a time,
+# where minAvailable: 1 would let all but one go together. The chart renders
+# maxUnavailable ahead of the minAvailable its own values default to.
 #
 # platform-critical (value 1000000, addons/bootstrap/priority-classes) because
 # every workload that resolves a secret through ESO is blocked while it is down,
@@ -21,7 +25,7 @@
 priorityClassName: platform-critical
 podDisruptionBudget:
   enabled: true
-  minAvailable: 1
+  maxUnavailable: 1
 
 replicaCount: 2
 
@@ -41,7 +45,7 @@ webhook:
   priorityClassName: platform-critical
   podDisruptionBudget:
     enabled: true
-    minAvailable: 1
+    maxUnavailable: 1
   replicaCount: 2
   resources:
     requests:
@@ -58,7 +62,7 @@ certController:
   priorityClassName: platform-critical
   podDisruptionBudget:
     enabled: true
-    minAvailable: 1
+    maxUnavailable: 1
   replicaCount: 2
   resources:
     requests:

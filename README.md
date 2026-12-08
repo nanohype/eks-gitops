@@ -116,8 +116,8 @@ eks-gitops/
 │   ├── argo-platform/{argo-rollouts,argo-rollouts-resources,argo-events,
 │   │                  argo-workflows,argo-workflows-resources}/
 │   └── ai-platform/{agent-platform,envoy-gateway,envoy-gateway-crds,
-│                    envoy-ai-gateway,envoy-ai-gateway-crds,gateway-classes,
-│                    operator}/
+│                    envoy-ai-gateway,envoy-ai-gateway-crds,
+│                    envoy-ai-gateway-seeds,gateway-classes,operator}/
 │
 ├── policies/                           # Kyverno policies (pure Kustomize)
 │   └── kyverno/{pod-security-standards,best-practices,networking,

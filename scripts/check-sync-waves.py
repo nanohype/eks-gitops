@@ -256,6 +256,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         {
             "addons-networking.yaml": "aws-load-balancer-controller renders the Issuers and "
             "Certificate for its webhook (enableCertManager)",
+            "addons-ai-platform.yaml": "ai-gateway-helm renders the Issuer and Certificate for "
+            "its pod mutator (controller.mutatingWebhook.certManager.enable)",
         },
     ),
     # The external-secrets chart, a bootstrap element, installs its CRDs.
@@ -266,6 +268,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
             "secret-stores.yaml": "addons/bootstrap/secret-stores renders the ClusterSecretStores, "
             "and secret-stores-managed an ExternalSecret",
             "dashboards.yaml": "dashboards/base renders the Grafana token's ExternalSecret",
+            "addons-ai-platform-kustomize.yaml": "addons/ai-platform/envoy-ai-gateway-seeds "
+            "renders the gateway's two seed ExternalSecrets",
         },
     ),
     CrdEdge(
@@ -375,16 +379,63 @@ def retry_budget(retry: Mapping[str, Any]) -> float:
 CONSUMER_RETRY_SECONDS = retry_budget(CONSUMER_RETRY)
 
 
+# A bare field reference standing as a whole scalar value, the one Go template
+# action whose result cannot add or remove a key: `prune: {{ .autoPrune }}`.
+SCALAR_FIELD = re.compile(r"^(\s*[^\s:#'\"-][^:#]*:\s*)\{\{-?\s*\.[A-Za-z_]\w*\s*-?\}\}\s*$")
+
+
+def patched_policy_keys(patch: str) -> set[str] | None:
+    """The syncPolicy keys a templatePatch writes, or None when what it writes
+    depends on what it renders.
+
+    The ApplicationSet controller renders a templatePatch for each generated
+    Application and applies it as a strategic merge, so the patch changes the
+    keys it names and nothing else. A bare field reference standing as a scalar
+    value is read as a placeholder, since it can only change a value; any other
+    action can change which keys there are, and this gate does not render Go."""
+    lines = []
+    for line in patch.splitlines():
+        if "{{" in line:
+            field_ref = SCALAR_FIELD.match(line)
+            if not field_ref:
+                return None
+            line = field_ref.group(1) + '"<rendered>"'
+        lines.append(line)
+    try:
+        doc = yaml.safe_load("\n".join(lines))
+    except yaml.YAMLError:
+        return None
+    if doc is None:
+        return set()
+    spec = doc.get("spec", {}) if isinstance(doc, dict) else None
+    if not isinstance(spec, dict):
+        return None
+    if "syncPolicy" not in spec:
+        return set()
+    policy = spec["syncPolicy"]
+    # null removes the template's policy outright; anything else is not one.
+    return set(policy) if isinstance(policy, dict) else None
+
+
 def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
     """Why the Applications `doc` generates could not wait for a CRD another
     Application installs; empty when they can."""
     spec = doc.get("spec") or {}
     patch = spec.get("templatePatch")
-    if isinstance(patch, str) and "syncPolicy" in patch:
-        return [
-            f"{name}: its templatePatch writes syncPolicy, which this gate reads from the "
-            f"template alone, so what a consumer's Applications carry cannot be judged here"
-        ]
+    if isinstance(patch, str):
+        written = patched_policy_keys(patch)
+        if written is None:
+            return [
+                f"{name}: what its templatePatch writes depends on what it renders, so "
+                f"whether its Applications keep the template's syncPolicy cannot be judged here"
+            ]
+        replaced = sorted(written & {"syncOptions", "retry"})
+        if replaced:
+            return [
+                f"{name}: its templatePatch writes syncPolicy {' and '.join(replaced)}, which "
+                f"replaces the template's for each Application, so what a consumer's "
+                f"Applications carry cannot be judged from the template"
+            ]
     policy = ((spec.get("template") or {}).get("spec") or {}).get("syncPolicy") or {}
     problems = []
     if SKIP_DRY_RUN not in (policy.get("syncOptions") or []):

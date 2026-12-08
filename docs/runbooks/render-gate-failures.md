@@ -1,6 +1,6 @@
 # Runbook — Render-Gate Failures on PRs
 
-**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders every kustomize root (per environment: development, staging, production, hub) plus the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice.
+**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders every kustomize root (per environment: development, staging, production, hub) plus the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice, and its disruption-budget step, which holds every PodDisruptionBudget to what it covers.
 
 ## Symptoms
 
@@ -9,6 +9,7 @@
 - `Rendered images carry no unacknowledged CRITICAL` exits 2 with "these images could not be scanned"
 - `Assume the ECR Public pull role` or `Log in to public.ecr.aws` fails in `Pinned chart archives` or `Rendered images carry no unacknowledged CRITICAL`
 - `Helm-render (every addon × every env)` fails at "Every render of the same tree is the same render"
+- `Helm-render (every addon × every env)` fails at "Every disruption budget leaves its node drainable"
 - The PR summary comment shows a red row
 
 ## Diagnosis
@@ -63,6 +64,8 @@ The cache is keyed on `applicationsets/*.yaml` and `scripts/registry.py`. The `c
 
 **Render determinism (`helm-render`)** — `scripts/check-render-determinism.py` (`task validate:render-determinism`) renders every Helm unit, in-tree Kustomize source and catalog chart twice per environment and compares the two passes object by object. A line naming an object that "renders differently each time at" some paths is a chart generating a value at render time: under `helm template` its `lookup` finds nothing, so it generates a seed or a certificate on every repo-server render, and self-heal replaces the live one each time. The paths say which fields changed; a listed object fails too when a field its entry does not name changes. A line saying `NONDETERMINISTIC` lists an object that "renders identically every time" or "no longer renders", a path "no render changes", or a source "nothing here renders", is an entry whose fix has landed. A render that names one object twice fails as well, since the API server keeps only one of them. Exit 2 means a render did not complete, and names it.
 
+**Disruption budgets (`helm-render`)** — `scripts/check-disruption-budgets.py` (`task validate:disruption-budgets`) renders the same sources and matches every PodDisruptionBudget against the Deployments, StatefulSets, ReplicaSets and ReplicationControllers in its namespace in the same environment, whichever source renders them, as long as the two sources' ApplicationSets can land on one cluster: the full and floor observability tiers select different clusters, so their two `monitoring/otel-gateway` budgets never meet. A line saying a budget "allows no disruption" names the workloads it covers, the fewest pods they run (a scaler's floor where one targets them) and how many the budget keeps healthy: the eviction API would refuse every eviction, so a node drain, Karpenter's consolidation and a node upgrade all wait on the node those pods run on. "covers no pod" is a selector that matches nothing in its namespace, and "is covered by 2 budgets" a pod the eviction API refuses outright. Exit 2 means a render did not complete, or that no render held a budget at all.
+
 **Image scan (`image-vulnerabilities`)** — `scripts/check-image-vulnerabilities.py` scans each image the production render carries with trivy. An image trivy could not scan exits 2, named with the charts that render it, why, and the end of trivy's stderr. A registry refusing trivy with a 429 or a 5xx (`TOOMANYREQUESTS`, `UNAVAILABLE`, or `unexpected status code <status>` in that stderr), and a transfer cut off before a layer arrived whole (`unexpected EOF`), have already been tried `SCAN_ATTEMPTS` times, each wait printed as "attempt <n> of <attempts> ended with …"; re-run the job. Any other stderr — `DENIED`, `MANIFEST_UNKNOWN`, a 401 or 404 — is a fact about the reference and is reported on the first attempt.
 
 **Misconfiguration gate (trivy config)** — runs over `rendered/`, so every finding reflects post-templating truth with values applied. MEDIUM and above fails the build. The finding ID (`KSV-*`/`AVD-*`) plus the rendered file name tell you which addon and which check.
@@ -91,6 +94,8 @@ The cache is keyed on `applicationsets/*.yaml` and `scripts/registry.py`. The `c
 **A pin the registry ruled out (exit 1): fix the pin.** Move `chartVersion` to a version the source lists, or point the source at where the chart moved. An HTTPS repository whose index publishes no digest for the pinned version cannot be verified, so the pin moves to a version or a source that publishes one.
 
 **A value generated at render time: give the chart the value.** Most charts that generate one take it from outside instead: an `existingSecret` for a seed or a password, cert-manager for a webhook's serving certificate (the chart's cert-manager switch, which also points the webhook's caBundle at the CA cert-manager injects). Listing the object in `NONDETERMINISTIC` is for a chart that offers no such option, and the entry says why it differs and what removes it. An entry whose fix has landed is deleted in the same change: the gate fails while it remains.
+
+**A budget that allows no eviction: let it take one pod.** `maxUnavailable: 1` is the same budget as `minAvailable: 1` at two replicas, still lets the one pod move where an environment runs one, and takes one pod at a time at three or more. A budget that should keep more than one pod healthy needs the replicas to spare one. A budget that covers no pod takes its selector from the workload the pinned chart renders.
 
 **kubeconform skips** follow the same discipline in `DEFAULT_SKIP` in `scripts/kubeconform-scan.sh`: per-kind, commented with the concrete schema/CRD mismatch, nothing broader.
 
