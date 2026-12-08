@@ -25,7 +25,15 @@ WHAT IS RENDERED
     and a workload are matched only when their sources can share a cluster
     (render-addons.can_share_a_cluster over the matchLabels of the generator
     that deploys each Helm unit and each in-tree overlay; a catalog chart's are
-    not read, so it can land beside anything).
+    not read, so it can land beside anything). The match is existential: some
+    cluster can hold both, not every cluster the budget lands on holds the
+    workload. So a budget on every cluster over a workload only full-tier
+    clusters run reads as covering it, though on a floor-tier cluster it covers
+    nothing. That is right for a budget that blocks drains and for a pod two
+    budgets cover, which show wherever the two meet; a budget that covers
+    nothing somewhere blocks no drain there. A source whose generators select
+    different clusters has no one placement to read, and the gate refuses to
+    run on it.
     An object that names no namespace lands in its source's destination, which
     is known for a Helm unit; anywhere else it is matched only within its own
     source.
@@ -299,6 +307,11 @@ def cluster_problems(env: str, cluster: Cluster) -> list[str]:
 
 def check(renderings: Callable[[], Sequence[Any]]) -> int:
     work = renderings()
+    refused = sorted({r.placement_refused for r in work if r.placement_refused})
+    if refused:
+        for sentence in refused:
+            print(f"Cannot run: {sentence}")
+        return gatelib.CANNOT_RUN
     clusters, failures = collect(work)
     if failures:
         print("Cannot run: these did not render, so their budgets cannot be read:")

@@ -80,8 +80,8 @@ import pathlib
 import re
 import sys
 import tempfile
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, NamedTuple
 
 import gatelib
 import registry
@@ -210,6 +210,10 @@ class Unit:
     skip_crds: bool = False  # the source's helm.skipCrds — ArgoCD omits crds/ when set
     # The clusters generator's matchLabels: which clusters the Application lands on.
     cluster_labels: dict[str, str] = field(default_factory=dict)
+    # Why cluster_labels cannot say where it lands: the generators deploying it
+    # select different clusters. A gate that reads placement refuses to run on
+    # such a unit; every other gate reads it as usual.
+    placement_refused: str = ""
 
     @property
     def owner(self) -> str:
@@ -267,6 +271,12 @@ def _path_from_valuefiles(helm: dict) -> str | None:
     return None
 
 
+# Every cluster Secret the clusters generator reads carries this label with this
+# value, so selecting on it narrows nothing: a selector naming it and one that
+# does not select the same clusters, and it is left out of both.
+SECRET_TYPE = ("argocd.argoproj.io/secret-type", "cluster")
+
+
 def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
     """Each generator's cluster selector, with the list elements it carries.
 
@@ -294,20 +304,31 @@ def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
             if not isinstance(member, dict):
                 continue
             selector = (member.get("clusters") or {}).get("selector") or {}
-            labels.update({str(k): str(v) for k, v in (selector.get("matchLabels") or {}).items()})
+            for key, value in (selector.get("matchLabels") or {}).items():
+                if (str(key), str(value)) != SECRET_TYPE:
+                    labels[str(key)] = str(value)
             items = (member.get("list") or {}).get("elements") or []
             elements += [el for el in items if isinstance(el, dict)]
         placements.append((labels, elements))
     return placements
 
 
-def one_placement(where: str, selectors: list[dict[str, str]]) -> dict[str, str]:
+class Placement(NamedTuple):
+    """Where a source lands: one selector, or why it cannot be read as one."""
+
+    labels: dict[str, str]
+    refused: str = ""
+
+
+def one_placement(where: str, selectors: list[dict[str, str]]) -> Placement:
     """The one selector `where` is placed by, across every generator that deploys it.
 
     A source deployed through generators that select different clusters lands
     on all of them, and one selector cannot say that: read as any one of them,
-    it hides the clusters the others reach. That is refused rather than read.
-    No generator at all leaves the empty selector, which reads as anywhere.
+    it hides the clusters the others reach. Such a placement is refused, with
+    the sentence a gate that reads placement exits on; discovery itself goes
+    on, because most gates never read where a source lands. No generator at
+    all leaves the empty selector, which reads as anywhere.
     """
     distinct = {tuple(sorted(s.items())): s for s in selectors}
     if len(distinct) > 1:
@@ -315,13 +336,13 @@ def one_placement(where: str, selectors: list[dict[str, str]]) -> dict[str, str]
             ", ".join(f"{k}={v}" for k, v in sorted(s.items())) or "every cluster"
             for s in distinct.values()
         )
-        print(
-            f"Cannot run: {where} is deployed through generators that select different "
-            f"clusters ({named}), and a source here is placed by one selector. Read as "
-            "any one of them, it would hide the clusters the others reach."
+        return Placement(
+            {},
+            f"{where} is deployed through generators that select different clusters "
+            f"({named}), and a source here is placed by one selector. Read as any one "
+            "of them, it would hide the clusters the others reach.",
         )
-        sys.exit(gatelib.CANNOT_RUN)
-    return next(iter(distinct.values()), {})
+    return Placement(next(iter(distinct.values()), {}))
 
 
 def can_share_a_cluster(a: dict[str, str], b: dict[str, str]) -> bool:
@@ -373,6 +394,7 @@ def discover() -> list[Unit]:
             if path is None:
                 continue
             dest = (spec.get("template", {}).get("spec", {}) or {}).get("destination", {}) or {}
+            placement = one_placement(f"{name} {path}", [labels for labels, _ in placements])
             units.append(
                 Unit(
                     appset=name,
@@ -383,18 +405,33 @@ def discover() -> list[Unit]:
                     params=params,
                     namespace=str(dest.get("namespace", "")),
                     skip_crds=skip_crds,
-                    cluster_labels=one_placement(
-                        f"{name} {path}", [labels for labels, _ in placements]
-                    ),
+                    cluster_labels=placement.labels,
+                    placement_refused=placement.refused,
                 )
             )
-    # An element listed under two generators is one source deployed through both.
-    placed: dict[str, dict[str, str]] = {}
+    # Units are owned by name, so two that share one are placed together. An
+    # element listed under a second generator is the same source deployed
+    # through both: it stays one unit, or its budgets would each count twice.
+    kept: list[Unit] = []
     for unit in units:
-        if unit.owner in placed:
-            one_placement(unit.owner, [placed[unit.owner], unit.cluster_labels])
-        placed[unit.owner] = unit.cluster_labels
-    return units
+        twin = next((u for u in kept if u.owner == unit.owner), None)
+        if twin is not None:
+            refused = one_placement(unit.owner, [twin.cluster_labels, unit.cluster_labels]).refused
+            twin.placement_refused = twin.placement_refused or refused
+            unit.placement_refused = unit.placement_refused or refused
+            if _listed_again(twin, unit):
+                continue
+        kept.append(unit)
+    return kept
+
+
+def _listed_again(first: Unit, second: Unit) -> bool:
+    """Whether `second` is `first`'s element listed under another generator:
+    the same in everything but where it lands."""
+    moved = replace(
+        second, cluster_labels=first.cluster_labels, placement_refused=first.placement_refused
+    )
+    return moved == first
 
 
 # The C loader where the platform has it: CRD-heavy charts render megabytes, and
@@ -725,7 +762,13 @@ def main() -> int:
         print("reason has expired reads as a considered decision and covers nothing.")
         return 1
 
-    shared = object_ownership(objects, selectors={u.owner: u.cluster_labels for u in rendered})
+    # Ownership is the one check here that reads where a unit lands.
+    refused = sorted({u.placement_refused for u in rendered if u.placement_refused})
+    shared = (
+        []
+        if refused
+        else object_ownership(objects, selectors={u.owner: u.cluster_labels for u in rendered})
+    )
     drift = directory_owner_drift()
     n_crds = sum(1 for k in objects if k.startswith("CustomResourceDefinition/"))
     print(
@@ -750,6 +793,12 @@ def main() -> int:
         print("\n" + "=" * 72)
         for f in failures:
             print(f"\n{f}")
+    if refused:
+        print("\n" + "=" * 72)
+        for sentence in refused:
+            print(f"\nCannot run: {sentence}")
+        return gatelib.CANNOT_RUN
+    if failures:
         return 1
     return 1 if shared or drift else 0
 

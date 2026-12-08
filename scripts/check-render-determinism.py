@@ -134,6 +134,9 @@ class Rendering:
     # placement is not read, which reads as able to land beside anything
     # (render-addons.can_share_a_cluster).
     cluster_labels: Mapping[str, str] = field(default_factory=dict, hash=False)
+    # Why cluster_labels cannot say where it lands (render-addons.one_placement):
+    # a gate that reads placement refuses to run on it, and this one never reads it.
+    placement_refused: str = ""
 
 
 def helm_unit(unit: Any, env: str) -> Rendering:
@@ -144,10 +147,13 @@ def helm_unit(unit: Any, env: str) -> Rendering:
         lambda: ra.template(unit, env),
         unit.namespace,
         unit.cluster_labels,
+        unit.placement_refused,
     )
 
 
-def kustomize_source(path: str, cluster_labels: Mapping[str, str]) -> Rendering:
+def kustomize_source(
+    path: str, cluster_labels: Mapping[str, str], placement_refused: str = ""
+) -> Rendering:
     """The build of one in-tree overlay, as ArgoCD builds it, on the clusters
     the generator that deploys it selects."""
     source, _, env = path.partition("/overlays/")
@@ -163,7 +169,13 @@ def kustomize_source(path: str, cluster_labels: Mapping[str, str]) -> Rendering:
         return (True, "rendered", proc.stdout)
 
     return Rendering(
-        source, env or EVERY_ENVIRONMENT, f"kustomize build {path}", render, "", cluster_labels
+        source,
+        env or EVERY_ENVIRONMENT,
+        f"kustomize build {path}",
+        render,
+        "",
+        cluster_labels,
+        placement_refused,
     )
 
 
@@ -177,10 +189,10 @@ def catalog_chart(chart: catalog.CatalogChart, env: str) -> Rendering:
     return Rendering(chart.path, env, f"helm template {chart.path}", render)
 
 
-def kustomize_sources() -> dict[str, dict[str, str]]:
+def kustomize_sources() -> dict[str, Any]:
     """Every in-tree Kustomize source an ApplicationSet names, one per overlay,
     with the clusters it lands on: the selector of each generator whose
-    elements name it, which must be one (render-addons.one_placement)."""
+    elements name it, read as one (render-addons.one_placement)."""
     envs = dms.environments()
     placed: dict[str, list[dict[str, str]]] = {}
     for appset in sorted(APPSET_DIR.glob("*.yaml")):
@@ -210,7 +222,7 @@ def renderings() -> list[Rendering]:
         if unit.chart not in ra.SKIP_CHARTS
         for env in ra.ENVIRONMENTS
     ]
-    out += [kustomize_source(path, labels) for path, labels in kustomize_sources().items()]
+    out += [kustomize_source(path, *where) for path, where in kustomize_sources().items()]
     out += [catalog_chart(chart, env) for chart in catalog.discover() for env in ra.ENVIRONMENTS]
     return out
 

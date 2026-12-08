@@ -591,13 +591,6 @@ class EachGeneratorPlacesItsOwn(unittest.TestCase):
             with mock.patch.object(gate, "APPSET_DIR", pathlib.Path(tmp)):
                 return gate.discover()
 
-    def refused(self, generators: list, sources: list = TEMPLATED) -> str:
-        out = io.StringIO()
-        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(out):
-            self.discover(generators, sources)
-        self.assertEqual(caught.exception.code, gate.gatelib.CANNOT_RUN)
-        return out.getvalue()
-
     def test_each_generator_carries_its_own_selector_and_elements(self):
         a, b = element("addons/o/full"), element("addons/o/floor")
         doc = appset(TEMPLATED, [matrix(FULL, a), matrix(FLOOR, b)])
@@ -628,25 +621,56 @@ class EachGeneratorPlacesItsOwn(unittest.TestCase):
         )
 
     def test_a_chart_deployed_through_generators_that_select_apart_is_refused(self):
-        said = self.refused([clusters(FULL), clusters(FLOOR)], LITERAL)
-        self.assertIn(
-            "Cannot run: a.yaml addons/x/c is deployed through generators that select "
-            "different clusters (observability/tier=full | observability/tier=floor)",
-            said,
+        [unit] = self.discover([clusters(FULL), clusters(FLOOR)], LITERAL)
+        self.assertEqual(unit.cluster_labels, {})
+        self.assertEqual(
+            unit.placement_refused,
+            "a.yaml addons/x/c is deployed through generators that select different "
+            "clusters (observability/tier=full | observability/tier=floor), and a source "
+            "here is placed by one selector. Read as any one of them, it would hide the "
+            "clusters the others reach.",
         )
 
     def test_an_element_listed_under_two_generators_that_select_apart_is_refused(self):
         el = element("addons/o/x")
-        said = self.refused([matrix(FULL, el), matrix({}, el)])
-        self.assertIn("a.yaml addons/o/x is deployed through generators", said)
-        self.assertIn("(observability/tier=full | every cluster)", said)
+        [unit] = self.discover([matrix(FULL, el), matrix({}, el)])
+        self.assertIn("a.yaml addons/o/x is deployed through generators", unit.placement_refused)
+        self.assertIn("(observability/tier=full | every cluster)", unit.placement_refused)
+
+    def test_an_element_listed_under_two_generators_that_select_alike_is_one_unit(self):
+        """Two units would put its budgets in the budget gate twice, covering
+        every pod they select twice over."""
+        el = element("addons/o/x")
+        units = self.discover([matrix(FULL, el), matrix(FULL, el)])
+        self.assertEqual(
+            [(u.path, u.cluster_labels, u.placement_refused) for u in units],
+            [("addons/o/x", FULL, "")],
+        )
+
+    def test_two_elements_naming_one_path_stay_two_units(self):
+        """Releases into two namespaces are two Applications, whatever path they share."""
+        a = {**element("addons/o/x"), "namespace": "a"}
+        b = {**element("addons/o/x"), "namespace": "b"}
+        units = self.discover([matrix(FULL, a), matrix(FULL, b)])
+        self.assertEqual(
+            [(u.namespace, u.placement_refused) for u in units], [("a", ""), ("b", "")]
+        )
+
+    def test_the_secret_type_marker_selects_nothing(self):
+        """Every cluster Secret carries it, so naming it narrows nothing."""
+        marker = {"argocd.argoproj.io/secret-type": "cluster"}
+        a = element("addons/o/x")
+        doc = appset(TEMPLATED, [matrix({**marker, **FULL}, a)])
+        self.assertEqual(gate.generator_placements(doc), [(FULL, [a])])
+        [unit] = self.discover([matrix(marker, a), matrix({}, a)])
+        self.assertEqual((unit.cluster_labels, unit.placement_refused), ({}, ""))
 
     def test_generators_that_select_alike_place_one_unit_by_their_selector(self):
         units = self.discover([clusters(FULL), clusters(FULL)], LITERAL)
         self.assertEqual([u.cluster_labels for u in units], [FULL])
 
     def test_no_generator_at_all_reads_as_anywhere(self):
-        self.assertEqual(gate.one_placement("a.yaml addons/x/c", []), {})
+        self.assertEqual(gate.one_placement("a.yaml addons/x/c", []), gate.Placement({}))
 
 
 class DirectoryOwnershipRecords(unittest.TestCase):
@@ -1275,7 +1299,7 @@ class TheGateRunWhole(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def write_appset(self, *, gadget_path):
+    def write_appset(self, *, gadget_path, widget_also_on=None):
         elements = [
             {
                 "appName": "widget",
@@ -1313,6 +1337,10 @@ class TheGateRunWhole(unittest.TestCase):
                 }
             }
         ]
+        if widget_also_on is not None:
+            selector = {"matchLabels": widget_also_on}
+            also = [{"clusters": {"selector": selector}}, {"list": {"elements": elements[:1]}}]
+            generators.append({"matrix": {"generators": also}})
         (self.appsets / "addons-demo.yaml").write_text(yaml.safe_dump(appset(sources, generators)))
 
     def addon(self, name, files):
@@ -1350,6 +1378,18 @@ class TheGateRunWhole(unittest.TestCase):
             self.assertIn(line, out)
         self.assertNotIn(
             "widget@1.0.0 (staging)", out, "an environment with no values was rendered"
+        )
+
+    def test_a_unit_whose_generators_select_apart_cannot_run(self):
+        """Every unit still renders; only ownership, which reads placement, stops."""
+        self.write_appset(gadget_path="addons/demo/gadget", widget_also_on={"fleet": "hub"})
+        rc, out = self.run_gate()
+        self.assertEqual(rc, gate.gatelib.CANNOT_RUN, out)
+        self.assertIn("Rendered 5 addon×env combinations, 0 failed.", out)
+        self.assertIn(
+            "Cannot run: addons-demo.yaml addons/demo/widget is deployed through generators "
+            "that select different clusters (fleet=spoke | fleet=hub)",
+            out,
         )
 
     def test_an_object_two_applications_install_fails_naming_both(self):
