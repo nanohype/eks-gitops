@@ -311,6 +311,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`addons/ai-platform/agent-platform/base/platform.yaml:"killSwitchEnabled: true alertThresholdsPercent: [50, 80, 100]"`).
   Grafana alerts **page** the instant the kill-switch stamps
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
+  when a stamped kill-switch has still not suspended its Platform three budget
+  ticks later
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentKillSwitchUnrouted"`),
   when a budget breaches its hard cap
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
   when a budget cannot read its spend, so it is not evaluated and its
@@ -324,7 +327,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and when evals go stale or never run
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
   `dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
-  Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`.
+  Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`,
+  but AgentKillSwitchUnrouted, which links eks-agent-platform's steps for a
+  suspension that never landed.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The
   operator runs each Platform's evals under its own `eval-<platform>`

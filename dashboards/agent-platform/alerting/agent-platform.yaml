@@ -20,6 +20,12 @@
 # which reads the operator's own counter instead, is in agent-budget-read.yaml: a
 # group of its own, so its severity can follow the cluster's environment.
 #
+# One rule here reads the operator's own counter as well: AgentKillSwitchUnrouted,
+# on agents_killswitch_unrouted_total, as the otel-agent's authenticated
+# eks-agent-platform-operator scrape delivers it. That scrape sets `namespace` as a
+# target label, so the BudgetPolicy's namespace arrives as `exported_namespace`.
+# Its `derived_from:` note cites the operator source the name and labels come from.
+#
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
 # `customresource_kind`; see addons/observability/kube-state-metrics/values.yaml):
@@ -88,6 +94,101 @@ spec:
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 1b. Kill switch fired, Platform never suspended — PAGE.
+    #     Firing publishes one BudgetBreach event, and the event exists to
+    #     suspend the Platform: EventBridge routes it to the governance state
+    #     machine, which detaches the tenant's Bedrock baseline policy and tags
+    #     its role suspended, and the Platform reconciler then sets phase
+    #     Suspended. AgentKillSwitchFired pages on the stamp alone, so it reads
+    #     the same whether the suspension landed or the tenant is still spending
+    #     past 120%. This pages on the second.
+    #
+    #     Once three budget ticks have passed since killSwitchFiredAt with the
+    #     Platform still not Suspended, the budget reconciler counts every tick
+    #     on agents_killswitch_unrouted_total. It re-publishes the event with
+    #     backoff, five times at most, and keeps counting after the last, so the
+    #     page stays lit until the Platform is suspended or the kill switch is
+    #     re-armed. The KillSwitchUnrouted condition beside it is set inside the
+    #     grace window too, and kube-state-metrics does not project its reason,
+    #     so it cannot tell waiting from failed. The counter can.
+    #
+    #     The counter exists only once it has counted, so a series is born at 1,
+    #     a point increase() cannot see. The expression takes both shapes, as
+    #     AgentBudgetSpendUnreadable's does: a positive increase, or a series
+    #     newer than the window. The window is twice the longest tick,
+    #     production's 1h, and the page clears two hours after the last
+    #     unrouted tick.
+    #
+    #     Where landing-zone publishes no kill-switch bus, the operator runs in
+    #     log-only mode: it records the breach and suspends nothing, so this
+    #     fires three ticks after AgentKillSwitchFired and clears with the same
+    #     re-arm.
+    #
+    #     If the operator scrape stops, this rule reads no data and stays OK;
+    #     agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
+    #
+    #     derived_from: eks-agent-platform at operator-v0.7.2, the operator the
+    #       pinned chart 0.7.6 runs: operators/internal/controller/metrics.go
+    #       (the counter and its namespace, budgetpolicy and platform labels), and
+    #       budget_reconcile.go (killSwitchEffect's grace window and re-fire
+    #       bound, and the increment in reconcileBudget).
+    - uid: agent-platform-killswitch-unrouted
+      title: AgentKillSwitchUnrouted
+      condition: B
+      for: 0m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: kill-switch
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.exported_namespace }}/{{ $labels.budgetpolicy }}
+          fired its kill switch, and Platform {{ $labels.platform }} is still not suspended
+        description: >
+          The kill switch fired at least three budget ticks ago, and on every
+          tick since the operator has found Platform {{ $labels.platform }}
+          still not Suspended. The spend ceiling is not enforced: the tenant is
+          still spending past 120% of its budget. The BudgetBreach event did not
+          reach the suspension state machine, the state machine failed, or the
+          Platform reconciler has not acted on the suspended tag. Where no
+          kill-switch bus is configured, nothing suspends by design. Suspend the
+          tenant by hand first, then find where the chain broke.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/kill-switch-fired.md#failure-mode-kill-switch-fired-but-the-platform-never-suspended
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 7200, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: >-
+              (sum by (cluster, exported_namespace, budgetpolicy, platform)
+              (increase(agents_killswitch_unrouted_total{namespace="eks-agent-platform"}[2h])) > 0)
+              or sum by (cluster, exported_namespace, budgetpolicy, platform)
+              (agents_killswitch_unrouted_total{namespace="eks-agent-platform"}
+              unless agents_killswitch_unrouted_total{namespace="eks-agent-platform"} offset 2h)
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 7200, to: 0}
           model:
             refId: B
             type: threshold
