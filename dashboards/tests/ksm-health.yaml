@@ -1,0 +1,17 @@
+# Tests for dashboards/agent-platform/alerting/ksm-health.yaml, run by
+# scripts/check-alert-rule-tests.py. The group evaluates every minute.
+tests:
+  - rule: ksm-customresource-absent
+    name: kube-state-metrics stops projecting custom resources, and absent() pages after the lookback and 10m
+    step: 1m
+    series:
+      - 'kube_customresource_status_phase{customresource_kind="Platform",name="ops",namespace="platform-ops",phase="Ready"} 1x10'
+    alerts:
+      - at: 10m
+        firing: []
+      # The last sample is at 10m: absent from 15m, held for 10m by 25m.
+      - at: 24m
+        firing: []
+      - at: 25m
+        firing:
+          - {}

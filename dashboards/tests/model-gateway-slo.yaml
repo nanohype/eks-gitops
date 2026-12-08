@@ -1,0 +1,114 @@
+# Tests for dashboards/agent-platform/alerting/model-gateway-slo.yaml, run by
+# scripts/check-alert-rule-tests.py. The extproc records a failed request with
+# `error_type="_OTHER"` and a served one with no error_type at all. The group
+# evaluates every minute. Each burn also needs a request a minute on its long
+# window, so an idle gateway's single failure does not page.
+tests:
+  - rule: model-gateway-availability-fast-burn
+    name: half the requests failing pages once it has held for 2m
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+30x10'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+30x10'
+    alerts:
+      # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
+      # one a minute only from 2m, and the burn has held for 2m at 4m.
+      - at: 3m
+        firing: []
+      - at: 4m
+        firing:
+          - {}
+
+  - rule: model-gateway-availability-fast-burn
+    name: 5% of requests failing is under the fast burn's 7.2%
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+57x10'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+3x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: model-gateway-availability-fast-burn
+    name: a request every two minutes, all failing, is under the traffic floor
+    step: 2m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+1x40'
+    alerts:
+      - at: 1h
+        firing: []
+
+  - rule: model-gateway-availability-slow-burn
+    name: 10% of requests failing pages once it has held for 15m
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+54x30'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+6x30'
+    alerts:
+      # The 6h rate divides by six hours, so 60 a minute clears the floor of one a
+      # minute only from 7m, and the burn has held for 15m at 22m.
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: model-gateway-availability-slow-burn
+    name: 2% of requests failing is under the slow burn's 3%
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+49x20'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+1x20'
+    alerts:
+      - at: 20m
+        firing: []
+
+  - rule: model-gateway-first-token-fast-burn
+    name: 80% of streams slower than 2.5s to the first token pages once it has held for 2m
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+12x10'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x10'
+    alerts:
+      # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
+      # one a minute only from 2m, and the burn has held for 2m at 4m.
+      - at: 3m
+        firing: []
+      - at: 4m
+        firing:
+          - {}
+
+  - rule: model-gateway-first-token-fast-burn
+    name: half the streams slow is under the fast burn's 72%
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x10'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: model-gateway-first-token-slow-burn
+    name: half the streams slow pages once it has held for 15m
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x30'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x30'
+    alerts:
+      # The 6h rate divides by six hours, so 60 a minute clears the floor of one a
+      # minute only from 7m, and the burn has held for 15m at 22m.
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: model-gateway-first-token-slow-burn
+    name: a fifth of the streams slow is under the slow burn's 30%
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+48x20'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x20'
+    alerts:
+      - at: 20m
+        firing: []

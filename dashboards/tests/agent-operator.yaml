@@ -1,0 +1,145 @@
+# Tests for dashboards/agent-platform/alerting/agent-operator.yaml, run by
+# scripts/check-alert-rule-tests.py. Each loads series in promqltest's `load`
+# notation, `step` apart from 0s, and says at which times the rule is firing,
+# and for which series. The group evaluates every minute.
+tests:
+  - rule: agent-operator-down
+    name: the reconcile counter goes stale, and absent() pages once it has been gone for the lookback and the `for`
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="success"} 0+10x30'
+    alerts:
+      - at: 30m
+        firing: []
+      # The last sample is at 30m: absent from 35m, held for 5m by 40m.
+      - at: 39m
+        firing: []
+      - at: 40m
+        firing:
+          - namespace: eks-agent-platform
+
+  - rule: agent-operator-error-rate
+    name: a 10% error ratio pages once it has held for 15m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+10x30'
+    alerts:
+      # A rate needs two samples, so the ratio exists from 1m and has held for 15m at 16m.
+      - at: 15m
+        firing: []
+      - at: 16m
+        firing:
+          - {}
+
+  - rule: agent-operator-error-rate
+    name: a 2% error ratio stays quiet
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+2x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-operator-fast-burn
+    name: half the reconciles over 1s burns the budget 50 times over in both windows
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+30x10'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x10'
+    alerts:
+      - at: 2m
+        firing: []
+      - at: 3m
+        firing:
+          - {}
+
+  - rule: agent-operator-fast-burn
+    name: five slow minutes after a fast hour burn the short window only, and stay quiet
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+60x55 3300+0x5'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x60'
+    alerts:
+      - at: 60m
+        firing: []
+
+  - rule: agent-operator-fast-burn
+    name: 5% of reconciles over 1s stays quiet
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+57x10'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: agent-operator-slow-burn
+    name: 10% of reconciles over 1s pages once it has held for 15m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+54x20'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x20'
+    alerts:
+      - at: 15m
+        firing: []
+      - at: 16m
+        firing:
+          - {}
+
+  - rule: agent-operator-slow-burn
+    name: 5% of reconciles over 1s stays under the slow burn's 6%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+57x20'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x20'
+    alerts:
+      - at: 20m
+        firing: []
+
+  - rule: agent-operator-ticket-burn-1d
+    name: 5% of reconciles over 1s files a ticket once it has held for an hour
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+57x70'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+60x70'
+    alerts:
+      - at: 1h
+        firing: []
+      - at: 1h1m
+        firing:
+          - {}
+
+  - rule: agent-operator-ticket-burn-1d
+    name: 2% of reconciles over 1s stays under the 1d burn's 3%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+49x130'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+50x130'
+    alerts:
+      - at: 2h10m
+        firing: []
+
+  - rule: agent-operator-ticket-burn-3d
+    name: 2% of reconciles over 1s files a ticket once it has held for two hours
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+49x130'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+50x130'
+    alerts:
+      - at: 2h
+        firing: []
+      - at: 2h1m
+        firing:
+          - {}
+
+  - rule: agent-operator-ticket-burn-3d
+    name: half a percent of reconciles over 1s stays inside the budget
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+199x130'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+200x130'
+    alerts:
+      - at: 2h10m
+        firing: []

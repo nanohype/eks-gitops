@@ -1,0 +1,75 @@
+# Tests for dashboards/base/alerting/loki-disk.yaml and loki-retention.yaml,
+# run by scripts/check-alert-rule-tests.py. Both groups evaluate every five
+# minutes, so a rule's `for` is held over evaluations 5m apart.
+tests:
+  - rule: loki-volume-approaching-cutoff
+    name: a WAL volume 80% full files a ticket once it has held for 30m
+    step: 1m
+    series:
+      - 'loki_ingester_wal_disk_usage_percent{namespace="loki",pod="loki-0"} 0.8x60'
+    alerts:
+      - at: 25m
+        firing: []
+      - at: 30m
+        firing:
+          - {}
+
+  - rule: loki-volume-approaching-cutoff
+    name: a WAL volume 70% full stays quiet
+    step: 1m
+    series:
+      - 'loki_ingester_wal_disk_usage_percent{namespace="loki",pod="loki-0"} 0.7x60'
+    alerts:
+      - at: 1h
+        firing: []
+
+  - rule: loki-volume-metrics-absent
+    name: the WAL volume metric goes stale, and absent() files a ticket after the lookback and 15m
+    step: 1m
+    series:
+      - 'loki_ingester_wal_disk_usage_percent{namespace="loki",pod="loki-0"} 0.5x10'
+    alerts:
+      - at: 10m
+        firing: []
+      # The last sample is at 10m: absent from 15m, held over four evaluations by 30m.
+      - at: 25m
+        firing: []
+      - at: 30m
+        firing:
+          - {}
+
+  - rule: loki-compactor-metrics-absent
+    name: the compactor's retention timestamp goes stale, and absent() files a ticket after the lookback and 15m
+    step: 1m
+    series:
+      - 'loki_compactor_apply_retention_last_successful_run_timestamp_seconds{namespace="loki",pod="loki-backend-0"} 1x10'
+    alerts:
+      - at: 10m
+        firing: []
+      - at: 25m
+        firing: []
+      - at: 30m
+        firing:
+          - {}
+
+  - rule: loki-retention-not-running
+    name: retention last ran at the start, and a ticket follows 3h and 30m later
+    step: 5m
+    series:
+      - 'loki_compactor_apply_retention_last_successful_run_timestamp_seconds{namespace="loki",pod="loki-backend-0"} 1x48'
+    alerts:
+      # time() - 1 passes 3h after 3h0m1s, so the first evaluation over it is at 3h5m.
+      - at: 3h30m
+        firing: []
+      - at: 3h35m
+        firing:
+          - {}
+
+  - rule: loki-retention-not-running
+    name: retention that runs every five minutes stays quiet
+    step: 5m
+    series:
+      - 'loki_compactor_apply_retention_last_successful_run_timestamp_seconds{namespace="loki",pod="loki-backend-0"} 0+300x48'
+    alerts:
+      - at: 4h
+        firing: []

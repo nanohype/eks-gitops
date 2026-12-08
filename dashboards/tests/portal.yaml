@@ -1,0 +1,122 @@
+# Tests for dashboards/hub/alerting/portal.yaml, run by
+# scripts/check-alert-rule-tests.py. The portal's objective is 99.9% of requests
+# answered without a 5xx. The group evaluates every minute.
+tests:
+  - rule: portal-fast-burn
+    name: 10% of requests answered with a 5xx pages once it has held for 2m
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+54x10'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="503"} 0+6x10'
+    alerts:
+      # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
+      # one a minute only from 2m, and the burn has held for 2m at 4m.
+      - at: 3m
+        firing: []
+      - at: 4m
+        firing:
+          - {}
+
+  - rule: portal-fast-burn
+    name: 1% of requests answered with a 5xx is under the fast burn's 1.44%
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+99x10'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="503"} 0+1x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: portal-fast-burn
+    name: requests answered with a 4xx spend no budget
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+30x10'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="404"} 0+30x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: portal-slow-burn
+    name: 5% of requests answered with a 5xx pages once it has held for 15m
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+57x30'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="500"} 0+3x30'
+    alerts:
+      # The 6h rate divides by six hours, so 60 a minute clears the floor of one a
+      # minute only from 7m, and the burn has held for 15m at 22m.
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: portal-slow-burn
+    name: half a percent of requests answered with a 5xx is under the slow burn's 0.6%
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+199x20'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="500"} 0+1x20'
+    alerts:
+      - at: 20m
+        firing: []
+
+  - rule: portal-http-metrics-absent
+    name: the request counter goes stale, and absent() pages after the lookback and 5m
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0+60x30'
+    alerts:
+      - at: 30m
+        firing: []
+      - at: 39m
+        firing: []
+      - at: 40m
+        firing:
+          - {}
+
+  - rule: portal-watcher-stall
+    name: a watcher that last ticked at the start pages once 15m have passed and 5m more
+    step: 1m
+    series:
+      - 'portal_watcher_last_tick_timestamp_seconds{pod="portal-0"} 1x30'
+    alerts:
+      # time() - 1 passes 900 after 15m1s, so the first evaluation over it is at 16m.
+      - at: 20m
+        firing: []
+      - at: 21m
+        firing:
+          - {}
+
+  - rule: portal-watcher-stall
+    name: a watcher that ticks every minute stays quiet
+    step: 1m
+    series:
+      - 'portal_watcher_last_tick_timestamp_seconds{pod="portal-0"} 0+60x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: portal-worker-job-errors
+    name: a job error every five seconds files a ticket once it has held for 15m
+    step: 1m
+    series:
+      - 'portal_worker_job_errors_total{pod="portal-worker-0",queue="vend"} 0+12x40'
+    alerts:
+      # The 15m rate divides by the whole window, so it passes 0.1 a second only at
+      # 8m, and has held for 15m at 23m.
+      - at: 22m
+        firing: []
+      - at: 23m
+        firing:
+          - {}
+
+  - rule: portal-worker-job-errors
+    name: a job error every twenty seconds is under a tenth a second
+    step: 1m
+    series:
+      - 'portal_worker_job_errors_total{pod="portal-worker-0",queue="vend"} 0+3x40'
+    alerts:
+      - at: 40m
+        firing: []
