@@ -1,6 +1,7 @@
 # eks-agent-platform operator — Grafana-managed SLO / health alert rules. The
-# latency SLO is "99% of reconciles complete in <1s over 30d" (budget 0.01); each
-# burn rule is a dual-window check encoded as a `> bool` product. Self-contained
+# latency SLO is "99% of reconciles complete in <1s over 30d" and the error SLO
+# "99% of reconciles succeed over 30d" (budget 0.01 each); each burn rule is a
+# dual-window check encoded as a `> bool` product. Self-contained
 # over controller-runtime metrics, which reach AMP through the otel-agent's
 # `eks-agent-platform-operator` scrape job — an authenticated HTTPS scrape using
 # the agent's own ServiceAccount token. NOT the annotation path: the operator
@@ -204,8 +205,65 @@ spec:
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}
-    - uid: agent-operator-error-rate
-      title: OperatorReconcileErrorRateHigh
+    # The error objective: 99% of reconciles succeed over 30d (budget 0.01),
+    # burned on the latency set's four tiers above, against
+    # controller_runtime_reconcile_errors_total over controller_runtime_reconcile_total.
+    # A ratio over 14.4% pages within minutes, through the fast burn; one over
+    # 6% pages once the slow burn's 6h window carries it; the tickets take the
+    # slower spends. A single threshold, 5% over 5m, used to stand here, and
+    # fired nothing for a ratio between 1% and 5%: at 2% for a week that spends
+    # about half of a 30-day budget. The SLO row on the operator dashboard
+    # (dashboards/base/platform/agent-operator.yaml) measures the same
+    # objective, and check-burn-rate-budgets.py derives each summary's figure
+    # from it.
+    - uid: agent-operator-error-fast-burn
+      title: OperatorReconcileErrorFastBurn
+      condition: B
+      for: 2m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: operator
+      annotations:
+        summary: operator reconcile error budget burning fast (2% in 1h)
+        description: >
+          The fraction of reconciles returning an error exceeds 14.4x the 99%
+          success objective over both the 1h and 5m windows. Probable cause: an
+          AWS-side outage or an operator IAM regression. Check CloudTrail for the
+          operator role and the controller logs.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1h])), 0.001)) / 0.01 > bool 14.4) * ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])), 0.001)) / 0.01 > bool 14.4)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: agent-operator-error-slow-burn
+      title: OperatorReconcileErrorSlowBurn
       condition: B
       for: 15m
       noDataState: OK
@@ -216,16 +274,16 @@ spec:
         service: eks-agent-platform
         component: operator
       annotations:
-        summary: operator reconcile error rate above 5%
+        summary: operator reconcile error budget burning (5% in 6h)
         description: >
-          More than 5% of reconciles are erroring over 15m. Probable cause: an
-          AWS-side outage or an operator IAM regression. Check CloudTrail for the
-          operator role and the controller logs.
+          The fraction of reconciles returning an error exceeds 6x the 99% success
+          objective over both the 6h and 30m windows: a sustained burn of the
+          reconcile error budget. Investigate before it escalates.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
       data:
         - refId: A
           datasourceUid: managed-prometheus
-          relativeTimeRange: {from: 900, to: 0}
+          relativeTimeRange: {from: 21600, to: 0}
           model:
             refId: A
             datasource: {type: prometheus, uid: managed-prometheus}
@@ -234,10 +292,10 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])), 0.001)"
+            expr: "((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])), 0.001)) / 0.01 > bool 6) * ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[30m])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[30m])), 0.001)) / 0.01 > bool 6)"
         - refId: B
           datasourceUid: __expr__
-          relativeTimeRange: {from: 900, to: 0}
+          relativeTimeRange: {from: 21600, to: 0}
           model:
             refId: B
             type: threshold
@@ -245,7 +303,97 @@ spec:
             expression: A
             conditions:
               - type: query
-                evaluator: {type: gt, params: [0.05]}
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: agent-operator-error-ticket-burn-1d
+      title: OperatorReconcileErrorTicketBurn1d
+      condition: B
+      for: 1h
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: operator
+      annotations:
+        summary: operator reconcile error budget burning slowly (10% in 1d)
+        description: >
+          The fraction of reconciles returning an error exceeds 3x the 99% success
+          objective over both the 1d and 2h windows: a slow burn that exhausts the
+          error budget in days. File a ticket; this does not page.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 86400, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1d])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1d])), 0.001)) / 0.01 > bool 3) * ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[2h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[2h])), 0.001)) / 0.01 > bool 3)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 86400, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: agent-operator-error-ticket-burn-3d
+      title: OperatorReconcileErrorTicketBurn3d
+      condition: B
+      for: 2h
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: operator
+      annotations:
+        summary: operator reconcile error budget burning slowest (10% in 3d)
+        description: >
+          The fraction of reconciles returning an error exceeds 1x the 99% success
+          objective over both the 3d and 6h windows: the budget is being spent at
+          exactly the rate that exhausts it over the 30d SLO window. File a ticket.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 259200, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[3d])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[3d])), 0.001)) / 0.01 > bool 1) * ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])), 0.001)) / 0.01 > bool 1)"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 259200, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}

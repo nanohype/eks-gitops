@@ -18,28 +18,110 @@ tests:
         firing:
           - namespace: eks-agent-platform
 
-  - rule: agent-operator-error-rate
+  - rule: agent-operator-error-fast-burn
+    name: a 20% error ratio burns the budget 20 times over in both windows
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x10'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+20x10'
+    alerts:
+      - at: 2m
+        firing: []
+      - at: 3m
+        firing:
+          - {}
+
+  - rule: agent-operator-error-fast-burn
+    name: five erroring minutes after a clean hour burn the short window only, and stay quiet
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x60'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x55 0+50x5'
+    alerts:
+      - at: 60m
+        firing: []
+
+  - rule: agent-operator-error-fast-burn
+    name: a 10% error ratio stays under the fast burn's 14.4%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x10'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+10x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
     name: a 10% error ratio pages once it has held for 15m
     step: 1m
     series:
-      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30'
-      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+10x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+10x20'
     alerts:
-      # A rate needs two samples, so the ratio exists from 1m and has held for 15m at 16m.
       - at: 15m
         firing: []
       - at: 16m
         firing:
           - {}
 
-  - rule: agent-operator-error-rate
-    name: a 2% error ratio stays quiet
+  - rule: agent-operator-error-slow-burn
+    name: a 5% error ratio stays under the slow burn's 6%
     step: 1m
     series:
-      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30'
-      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+2x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+5x20'
     alerts:
-      - at: 30m
+      - at: 20m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a 5% error ratio files a ticket once it has held for an hour
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x70'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+5x70'
+    alerts:
+      - at: 1h
+        firing: []
+      - at: 1h1m
+        firing:
+          - {}
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a 2% error ratio stays under the 1d burn's 3%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x130'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+2x130'
+    alerts:
+      - at: 2h10m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a 2% error ratio files a ticket once it has held for two hours
+    step: 1m
+    series:
+      # Each ratio here divides by its reconcile rate clamped to at least
+      # 0.001/s. Over a 3d window, 100 reconciles a minute reads under that in
+      # a series' first minutes, which would understate the ratio; 1000 a
+      # minute clears it from the first evaluation, as any history would.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+1000x130'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+20x130'
+    alerts:
+      - at: 2h
+        firing: []
+      - at: 2h1m
+        firing:
+          - {}
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: half a percent of reconciles erroring stays inside the budget
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+1000x130'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+5x130'
+    alerts:
+      - at: 2h10m
         firing: []
 
   - rule: agent-operator-fast-burn

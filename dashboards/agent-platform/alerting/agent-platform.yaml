@@ -659,7 +659,7 @@ spec:
     #    Argo CD is missing, and on a vcluster error. While it is False the
     #    AgentFleet, AgentSandbox and Platform reconciles requeue with a nil
     #    error, so the failure never reaches controller_runtime_reconcile_errors_total
-    #    and agent-operator.yaml's error rule cannot see it. Fifteen minutes is
+    #    and agent-operator.yaml's error burn rules cannot see it. Fifteen minutes is
     #    past a normal bring-up. A ticket, not a page: the Platform's host side,
     #    and the synced pods already running, are unaffected.
     #
@@ -732,8 +732,8 @@ spec:
     #    The budget reconciler stamps BudgetPolicy.status.lastReconciled on each
     #    tick that evaluated the budget, and only then. A tick whose status
     #    write fails returns the error, which shows only in the operator-wide
-    #    error ratio, where one policy among many rarely lifts it past its
-    #    threshold; a reconciler that has stopped ticking stamps nothing at all.
+    #    error ratio, where one policy among many barely moves its burn rates;
+    #    a reconciler that has stopped ticking stamps nothing at all.
     #    Either way the budget goes unevaluated and its kill switch cannot fire.
     #    Two hours is two of production's 1h ticks.
     #
