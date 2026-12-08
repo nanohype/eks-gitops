@@ -151,6 +151,30 @@ spec:
                 - op: replace
                   path: /spec/dataFrom/0/extract/key
                   value: '{{ index .metadata.labels "cluster_name" }}-alert-destinations'
+            # Every page and ticket names the cluster it comes from. Most rules
+            # carry the gateway's `cluster` external label, but a rule built on
+            # absent() returns only the labels its selector fixes, so its page
+            # named no cluster. The contact points put the cluster Secret's
+            # cluster_name at the head of the PagerDuty summary and of the Slack
+            # title instead, which every alert this cluster's Grafana sends
+            # carries, whatever its labels. Grafana's own template actions are
+            # written {{ "{{" }} ... {{ "}}" }}, so this template passes them
+            # through to Grafana unevaluated. applicationsets/rendertest renders
+            # both and holds each to the receiver it targets.
+            - target:
+                kind: GrafanaContactPoint
+                name: platform-page
+              patch: |-
+                - op: add
+                  path: /spec/receivers/0/settings/summary
+                  value: '{{ index .metadata.labels "cluster_name" }}: {{ "{{" }} template "default.title" . {{ "}}" }}'
+            - target:
+                kind: GrafanaContactPoint
+                name: platform-ticket
+              patch: |-
+                - op: replace
+                  path: /spec/receivers/0/settings/title
+                  value: '{{ index .metadata.labels "cluster_name" }}: {{ "{{" }} .CommonLabels.alertname {{ "}}" }} — {{ "{{" }} .CommonLabels.service {{ "}}" }}'
             - target:
                 kind: CronJob
                 name: grafana-token-rotator

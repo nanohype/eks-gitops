@@ -53,8 +53,9 @@
 # external label, and FalcoCriticalDetection keeps it, so its page names the
 # cluster as well as the node: one workspace per cluster makes it constant within
 # a rule, and a pager that receives every cluster's pages needs it. absent()
-# returns only the labels its selector fixes, so FalcoMetricsAbsent's page carries
-# no `cluster`, as no absent() page here does.
+# returns only the labels its selector fixes, so FalcoMetricsAbsent carries no
+# `cluster` label; the contact points put the cluster's name at the head of every
+# page's summary instead (applicationsets/dashboards.yaml).
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
