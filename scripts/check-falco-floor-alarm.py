@@ -33,7 +33,8 @@ WHAT IS FOLLOWED
     * that exporter: the contract's namespace, no metric_declarations, and the
       first value kept as the contract says. Every other awsemf exporter keeps
       the default, because there a first value kept writes a counter's whole
-      total as one difference after each gateway restart;
+      total as one difference after each gateway restart, and after each gap
+      of five minutes or more in a series;
     * the dimensions: each one the contract selects on is a label Falco writes
       on the counter or one a transform in the counter's pipeline sets, and the
       series of every rule Falco loads carries no more than the contract's
@@ -318,8 +319,9 @@ def gateway_route(cfg: dict, contract: Contract) -> tuple[Route | None, list[str
             and (other_spec or {}).get("retain_initial_value_of_delta_metric") is True
         ):
             findings.append(
-                f"{other} keeps first values too, and carries other counters: after each gateway "
-                f"restart it writes every one of them at its whole total as a single difference"
+                f"{other} keeps first values too, and carries other counters: it writes each one "
+                f"at its whole total as a single difference after a gateway restart, and after "
+                f"any five minutes without a point for it"
             )
     overwritten = sorted(route_sets & FALCO_LABELS)
     if overwritten:
