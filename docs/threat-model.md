@@ -470,8 +470,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   reports, whether Falco is down on every node, the policy on `:8765` refuses
   the node agent, or the agent's job is broken, a page says so
   (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`). One
-  node's Falco down while the others report, or a kernel ring buffer that drops
-  events, produces no matches and so no page. trivy-operator's
+  node's Falco down while the others report opens a ticket after 15 minutes
+  (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodeUnreported"`), and a
+  kernel ring buffer that drops events produces no matches and so no page.
+  trivy-operator's
   findings stay in the cluster as report resources (VulnerabilityReport,
   ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
   so its dashboard shows nothing and no finding pages anyone.
