@@ -109,36 +109,12 @@ class Known:
 # a Kustomize source, the chart directory for a catalog chart. Each object is
 # apiVersion/Kind/namespace/name as the render names it, or apiVersion/Kind/name
 # when it names no namespace.
-CERT = (".data.ca.crt", ".data.tls.crt", ".data.tls.key")
-CA_BUNDLES = (".webhooks[*].clientConfig.caBundle",)
-NONDETERMINISTIC: dict[str, Known] = {
-    "addons/ai-platform/envoy-ai-gateway": Known(
-        paths={
-            "admissionregistration.k8s.io/v1/MutatingWebhookConfiguration/"
-            "envoy-ai-gateway-gateway-pod-mutator.envoy-gateway-system": CA_BUNDLES,
-            "v1/Secret/envoy-gateway-system/ai-gateway-controller-file-id-encryption": (
-                ".data.seed",
-            ),
-            "v1/Secret/envoy-gateway-system/ai-gateway-controller-mcp-session-encryption": (
-                ".data.seed",
-            ),
-            "v1/Secret/envoy-gateway-system/self-signed-cert-for-mutating-webhook": CERT,
-        },
-        why=(
-            "ai-gateway-helm keeps both encryption seeds and the pod mutator's serving "
-            "certificate by looking up the Secrets it generated before, which finds "
-            "nothing under helm template, so each render mints new seeds with "
-            "randAlphaNum and a new certificate with genCA and genSignedCert"
-        ),
-        removed_by=(
-            "both seeds through existingSecret, from per-cluster seeds landing-zone "
-            "creates, and the certificate through cert-manager "
-            "(controller.mutatingWebhook.certManager.enable)"
-        ),
-    ),
-}
+NONDETERMINISTIC: dict[str, Known] = {}
 
 Rendered = tuple[bool, str, str]  # (ok, message, manifest), as render-addons.template returns
+
+# The env of a source with no per-environment overlay: every cluster gets it.
+EVERY_ENVIRONMENT = "-"
 
 
 @dataclass(frozen=True)
@@ -149,10 +125,24 @@ class Rendering:
     env: str
     what: str  # how a reader names it: the chart and version, or the path built
     render: Callable[[], Rendered]
+    # Where an object the render names no namespace for lands: a Helm unit's
+    # destination namespace. Empty where the source's destination is not read.
+    namespace: str = ""
+    # Which clusters the source lands on: the matchLabels of a Helm unit's
+    # ApplicationSet clusters generators. Empty where they are not read, which
+    # reads as able to land beside anything (render-addons.can_share_a_cluster).
+    cluster_labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
 def helm_unit(unit: Any, env: str) -> Rendering:
-    return Rendering(unit.path, env, f"{unit.chart} {unit.version}", lambda: ra.template(unit, env))
+    return Rendering(
+        unit.path,
+        env,
+        f"{unit.chart} {unit.version}",
+        lambda: ra.template(unit, env),
+        unit.namespace,
+        unit.cluster_labels,
+    )
 
 
 def kustomize_source(path: str) -> Rendering:
@@ -169,7 +159,7 @@ def kustomize_source(path: str) -> Rendering:
             return (False, proc.stderr.strip() or proc.stdout.strip(), "")
         return (True, "rendered", proc.stdout)
 
-    return Rendering(source, env or "-", f"kustomize build {path}", render)
+    return Rendering(source, env or EVERY_ENVIRONMENT, f"kustomize build {path}", render)
 
 
 def catalog_chart(chart: catalog.CatalogChart, env: str) -> Rendering:
@@ -427,10 +417,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"  FAIL    {p}")
     if found:
         return 1
+    listed = sum(len(k.paths) for k in NONDETERMINISTIC.values())
+    tail = f", but at the paths NONDETERMINISTIC lists in {listed} object(s)" if listed else ""
     print(
         f"\n{result.renders} renders of {len(result.rendered)} sources each came out the same "
-        f"twice, but at the paths NONDETERMINISTIC lists in "
-        f"{sum(len(k.paths) for k in NONDETERMINISTIC.values())} objects."
+        f"twice{tail}."
     )
     return 0
 

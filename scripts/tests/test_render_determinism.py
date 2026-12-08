@@ -133,12 +133,21 @@ class TheSources(unittest.TestCase):
     """Which sources the gate renders, and how each is rendered."""
 
     def test_a_helm_unit_renders_through_render_addons(self):
-        unit = types.SimpleNamespace(path="addons/a/x", chart="x", version="1.0.0")
+        unit = types.SimpleNamespace(
+            path="addons/a/x",
+            chart="x",
+            version="1.0.0",
+            namespace="x-ns",
+            cluster_labels={"observability/tier": "full"},
+        )
         with mock.patch.object(rd.ra, "template", return_value=ok(CONFIG)) as template:
             r = rd.helm_unit(unit, "staging")
             self.assertEqual(r.render(), ok(CONFIG))
         template.assert_called_once_with(unit, "staging")
-        self.assertEqual((r.source, r.env, r.what), ("addons/a/x", "staging", "x 1.0.0"))
+        self.assertEqual(
+            (r.source, r.env, r.what, r.namespace), ("addons/a/x", "staging", "x 1.0.0", "x-ns")
+        )
+        self.assertEqual(r.cluster_labels, {"observability/tier": "full"})
 
     def test_an_overlay_builds_with_helm_enabled(self):
         r = rd.kustomize_source("addons/a/k/overlays/production")
@@ -222,8 +231,13 @@ class TheKustomizeSources(unittest.TestCase):
 
 class EveryRendering(unittest.TestCase):
     def test_units_overlays_and_catalog_charts_in_every_environment(self):
-        unit = types.SimpleNamespace(path="addons/a/x", chart="x", version="1")
-        skipped = types.SimpleNamespace(path="addons/a/s", chart="s", version="1")
+        tier = {"observability/tier": "full"}
+        unit = types.SimpleNamespace(
+            path="addons/a/x", chart="x", version="1", namespace="x-ns", cluster_labels=tier
+        )
+        skipped = types.SimpleNamespace(
+            path="addons/a/s", chart="s", version="1", namespace="s-ns", cluster_labels={}
+        )
         ra = types.SimpleNamespace(
             discover=lambda: [unit, skipped],
             SKIP_CHARTS={"s": "why"},
@@ -247,6 +261,9 @@ class EveryRendering(unittest.TestCase):
                 ("catalog/d/chart", "hub"),
             ],
         )
+        # A Helm unit's renders carry the clusters its ApplicationSet selects;
+        # an overlay's and a catalog chart's carry none.
+        self.assertEqual([dict(r.cluster_labels) for r in work], [tier, tier, {}, {}, {}])
 
 
 class ComparingTwoPasses(unittest.TestCase):
@@ -492,6 +509,24 @@ class Main(unittest.TestCase):
         code, out = self.run_main([rendering()], comparison(differed))
         self.assertEqual(code, 0)
         self.assertIn("came out the same twice", out)
+
+    def test_a_clean_run_names_what_the_record_lists(self):
+        differed = {
+            "addons/a/x": {"development": {S: [".data.seed"], T: [".data.ca.crt", ".data.tls.crt"]}}
+        }
+        with mock.patch.object(rd, "NONDETERMINISTIC", KNOWN):
+            code, out = self.run_main([rendering()], comparison(differed))
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "came out the same twice, but at the paths NONDETERMINISTIC lists in 2 object(s).", out
+        )
+
+    def test_a_clean_run_with_nothing_listed_says_so_plainly(self):
+        with mock.patch.object(rd, "NONDETERMINISTIC", {}):
+            code, out = self.run_main([rendering()], comparison({}))
+        self.assertEqual(code, 0)
+        self.assertIn("came out the same twice.", out)
+        self.assertNotIn("NONDETERMINISTIC lists in", out)
 
     def test_a_missing_tool_cannot_run(self):
         with (

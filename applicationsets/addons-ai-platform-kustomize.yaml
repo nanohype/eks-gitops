@@ -32,6 +32,15 @@ spec:
                   podSecurity: baseline
                   path: addons/ai-platform/gateway-classes
                   syncWave: "42"
+                # The two encryption seeds envoy-ai-gateway's controller reads
+                # through existingSecret, from the per-cluster Secrets Manager
+                # secrets landing-zone creates. Into the controller's namespace,
+                # at its wave: its pods wait for the Secrets, not the other way.
+                - appName: envoy-ai-gateway-seeds
+                  namespace: envoy-gateway-system
+                  podSecurity: baseline
+                  path: addons/ai-platform/envoy-ai-gateway-seeds
+                  syncWave: "42"
   template:
     metadata:
       name: '{{ .appName }}'
@@ -49,9 +58,43 @@ spec:
         repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
         targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
         path: '{{ .path }}/overlays/{{ index .metadata.labels "environment" }}'
+        # The seeds' Secrets Manager secrets are cluster-scoped
+        # (<cluster>-ai-gateway-mcp-session-seed / <cluster>-ai-gateway-file-id-seed)
+        # so co-located clusters in one account don't collide. The bases carry a
+        # default name; patch the key per cluster from the cluster_name label.
+        # Every element's Application carries these, and kustomize applies a
+        # patch whose target is absent to nothing.
+        kustomize:
+          patches:
+            - target:
+                kind: ExternalSecret
+                name: envoy-ai-gateway-mcp-session-seed
+              patch: |-
+                - op: replace
+                  path: /spec/dataFrom/0/extract/key
+                  value: '{{ index .metadata.labels "cluster_name" }}-ai-gateway-mcp-session-seed'
+            - target:
+                kind: ExternalSecret
+                name: envoy-ai-gateway-file-id-seed
+              patch: |-
+                - op: replace
+                  path: /spec/dataFrom/0/extract/key
+                  value: '{{ index .metadata.labels "cluster_name" }}-ai-gateway-file-id-seed'
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .namespace }}'
+      # The external-secrets mutating webhook defaults remoteRef and target
+      # fields onto every ExternalSecret that Git omits, so without these ignores
+      # selfHeal would re-apply the seeds' ExternalSecrets forever. The
+      # RespectIgnoreDifferences syncOption makes selfHeal honor them too.
+      ignoreDifferences:
+        - group: external-secrets.io
+          kind: ExternalSecret
+          jqPathExpressions:
+            - .spec.dataFrom[].extract.conversionStrategy
+            - .spec.dataFrom[].extract.decodingStrategy
+            - .spec.dataFrom[].extract.metadataPolicy
+            - .spec.target.deletionPolicy
       syncPolicy:
         automated:
           prune: true
@@ -70,6 +113,7 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
+          - RespectIgnoreDifferences=true
           # This Application renders a kind whose CRD another Application
           # installs (CRD_PRECEDENCE in scripts/check-sync-waves.py). On a new
           # cluster it can sync before that CRD exists, and a dry run of the

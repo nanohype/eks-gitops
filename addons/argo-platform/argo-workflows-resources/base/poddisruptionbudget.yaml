@@ -3,7 +3,7 @@
 # here instead, as a manifest alongside the chart — the same shape
 # karpenter-resources uses for resources that accompany a chart it does not own.
 #
-# Protects the workflows server (2 replicas). Argo-workflows-workflow-controller runs a single replica,
+# Protects the workflows server: 2 replicas, and 1 in development. Argo-workflows-workflow-controller runs a single replica,
 # and a PodDisruptionBudget with minAvailable: 1 over a single replica makes the
 # node it lands on permanently undrainable: the eviction API can never satisfy
 # the budget, so a drain blocks forever. Leaving the singleton unprotected is the
@@ -21,9 +21,10 @@ metadata:
     app.kubernetes.io/managed-by: argocd
     app.kubernetes.io/component: argo-workflows-server
 spec:
-  # minAvailable rather than maxUnavailable: at 2 replicas they are equivalent,
-  # but minAvailable keeps its meaning if the replica count is ever lowered.
-  minAvailable: 1
+  # maxUnavailable rather than minAvailable: at 2 replicas they are the same
+  # budget, and at development's 1 minAvailable: 1 would allow no eviction and
+  # stall every drain of the node (scripts/check-disruption-budgets.py).
+  maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: argo-workflows-server

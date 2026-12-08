@@ -35,7 +35,10 @@
 #
 # Grafana-managed rules evaluate in the cluster's own Amazon Managed Grafana
 # against its own AMP, so this pages on full-tier clusters. A floor cluster's
-# metrics leave as CloudWatch EMF and carry no Grafana rules.
+# metrics leave as CloudWatch EMF and carry no Grafana rules. The gateway writes
+# every series with a `cluster` external label, and the rule keeps it, so a page
+# names the cluster as well as the node: one workspace per cluster makes it
+# constant within a rule, and a pager that receives every cluster's pages needs it.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
@@ -61,7 +64,7 @@ spec:
       annotations:
         summary: >-
           Falco rule "{{ $labels.rule_name }}" matched at priority
-          {{ $labels.priority }} on {{ $labels.node }}
+          {{ $labels.priority }} on {{ $labels.node }} in {{ $labels.cluster }}
         description: >
           A Falco rule at priority Critical or above (0 Emergency, 1 Alert,
           2 Critical) matched on this node in the last ten minutes. The value is
@@ -83,7 +86,7 @@ spec:
             intervalMs: 1000
             maxDataPoints: 43200
             expr: >-
-              sum by (rule_name, priority, node) (
+              sum by (cluster, rule_name, priority, node) (
               (increase(falcosecurity_falco_rules_matches_total{namespace="falco",priority=~"[0-2]"}[10m]) > 0)
               or
               (falcosecurity_falco_rules_matches_total{namespace="falco",priority=~"[0-2]"}

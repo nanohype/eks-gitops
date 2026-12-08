@@ -268,6 +268,11 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # their registries, so these tests are the whole of the evidence that it
     # rejects: held at 100, a verdict added without a test fails here.
     "scripts/check-render-determinism.py": (100, 100),
+    # Holds every disruption budget the fleet renders to the disruption
+    # controller's arithmetic. controls.py exempts it, its renders reading charts
+    # from their registries, so these tests are the whole of the evidence that it
+    # rejects: held at 100, a verdict added without a test fails here.
+    "scripts/check-disruption-budgets.py": (100, 100),
     "scripts/gatelib.py": (73, 80),
     # The registry client checks every chart archive against a digest and
     # handles a pull token. That puts it on a security-critical path, the one

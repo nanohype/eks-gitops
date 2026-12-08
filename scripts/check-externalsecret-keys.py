@@ -146,10 +146,16 @@ def delivered_dirs(appset: dict) -> list[str]:
     walk(spec.get("generators"))
 
     if not PATH_TOKEN.search(template_path):
-        return [template_path.strip("/")]
-    return [
-        PATH_TOKEN.sub(str(e["path"]), template_path).strip("/") for e in elements if e.get("path")
-    ]
+        resolved = [template_path.strip("/")]
+    else:
+        resolved = [
+            PATH_TOKEN.sub(str(e["path"]), template_path).strip("/")
+            for e in elements
+            if e.get("path")
+        ]
+    # An overlay builds its addon's base (../../base), so an Application
+    # delivered through overlays/<environment> ships the addon's whole tree.
+    return [path.split("/overlays/", 1)[0] for path in resolved]
 
 
 def patched_paths() -> dict[str, dict[str, set[str]]]:

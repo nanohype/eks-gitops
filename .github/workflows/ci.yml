@@ -1097,6 +1097,13 @@ jobs:
       # object; what differs must be listed, with what removes it.
       - name: Every render of the same tree is the same render
         run: ./scripts/check-render-determinism.py
+      # A node drain, Karpenter's consolidation and a node upgrade evict through
+      # the eviction API, which refuses what a PodDisruptionBudget does not allow.
+      # A budget that allows nothing at the fewest pods it covers stalls every
+      # drain of their node; one that covers no pod protects nothing; and a pod
+      # two budgets cover cannot be evicted at all.
+      - name: Every disruption budget leaves its node drainable
+        run: ./scripts/check-disruption-budgets.py
       # Tag immutability is a fact about the commit under test, so it blocks
       # here. What the image CONTAINS is a separate question with a separate
       # job — image-vulnerabilities — because it has to pull every image and is

@@ -245,6 +245,11 @@ tasks:
     cmds:
       - ./scripts/check-render-determinism.py
 
+  validate:disruption-budgets:
+    desc: "Disruption-budget gate — every PodDisruptionBudget the fleet renders allows an eviction, covers a pod, and shares none"
+    cmds:
+      - ./scripts/check-disruption-budgets.py
+
   validate:label-values:
     desc: "Label-value gate — every k8s label value satisfies the API server's grammar"
     cmds:
@@ -302,7 +307,7 @@ tasks:
   validate:
     desc: >-
       Run every gate this repo can run offline — lint, build, helm-render, schema,
-      sync waves, render determinism, label values, appset render, policy admission,
+      sync waves, render determinism, disruption budgets, label values, appset render, policy admission,
       pod security, the Druid runtime, and the reference/derivation gates
     deps:
       - lint:yaml
@@ -314,6 +319,7 @@ tasks:
       - validate:appset-schema
       - validate:sync-waves
       - validate:render-determinism
+      - validate:disruption-budgets
       - validate:label-values
       - validate:appset-render
       - validate:policy-admission

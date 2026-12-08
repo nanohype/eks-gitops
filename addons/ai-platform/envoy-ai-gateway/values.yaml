@@ -10,6 +10,23 @@
 
 controller:
   replicaCount: 2
+  # Both encryption seeds come from Secrets addons/ai-platform/envoy-ai-gateway-seeds
+  # delivers, not from the chart. Left to the chart, each is generated at render
+  # time and kept only by a lookup that finds nothing under helm template, so
+  # every repo-server render replaced both: a new MCP seed ends every active MCP
+  # session, and a new file-id seed invalidates every file and batch id issued.
+  mcp:
+    sessionEncryption:
+      existingSecret: envoy-ai-gateway-mcp-session-seed
+  fileIDEncryption:
+    existingSecret: envoy-ai-gateway-file-id-seed
+  # The pod mutator's serving certificate comes from cert-manager, for the same
+  # reason: the chart's own is generated with genCA and genSignedCert on every
+  # render, and its CA lands in the webhook's caBundle as a separate object.
+  # cert-manager issues it in the cluster and its cainjector writes the CA.
+  mutatingWebhook:
+    certManager:
+      enable: true
 
 extProc:
   # The routing ledger.
