@@ -109,13 +109,15 @@ eks-gitops/
 │   │              portal-reader}/
 │   ├── networking/{cilium,aws-load-balancer-controller,external-dns}/
 │   ├── security/{kyverno,trivy-operator,falco}/
-│   ├── observability/{loki,tempo,otel-agent,otel-gateway,grafana-operator,
-│   │                  kube-state-metrics,opencost}/
-│   ├── operations/{velero,vpa,goldilocks,descheduler,karpenter,
-│   │               karpenter-resources,keda}/
-│   ├── argo-platform/{argo-rollouts,argo-events,argo-workflows}/
+│   ├── observability/{loki,tempo,otel-agent,otel-gateway,otel-gateway-floor,
+│   │                  grafana-operator,kube-state-metrics,opencost}/
+│   ├── operations/{velero,vpa,goldilocks,goldilocks-resources,descheduler,
+│   │               karpenter,karpenter-resources,keda}/
+│   ├── argo-platform/{argo-rollouts,argo-rollouts-resources,argo-events,
+│   │                  argo-workflows,argo-workflows-resources}/
 │   └── ai-platform/{agent-platform,envoy-gateway,envoy-gateway-crds,
-│                    envoy-ai-gateway,envoy-ai-gateway-crds,operator}/
+│                    envoy-ai-gateway,envoy-ai-gateway-crds,gateway-classes,
+│                    operator}/
 │
 ├── policies/                           # Kyverno policies (pure Kustomize)
 │   └── kyverno/{pod-security-standards,best-practices,networking,
