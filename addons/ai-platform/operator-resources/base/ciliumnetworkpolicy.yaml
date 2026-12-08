@@ -1,0 +1,43 @@
+# The node agent's scrape of the eks-agent-platform operator's metrics, :8080.
+#
+# Operator chart 0.7.6 renders a CiliumNetworkPolicy of its own, and its ingress
+# admits :8080 only from pods in the `monitoring` namespace, a namespace the
+# chart does not take as a value. This catalog scrapes the operator from the node
+# agent instead, the otel-agent pod on the operator's node, whose
+# `eks-agent-platform-operator` job (addons/observability/otel-agent/values.yaml)
+# reads /metrics. Under the chart's policy alone Cilium drops that scrape, the
+# operator's SLO panels read nothing, and OperatorMetricsAbsent pages wherever the
+# platform is enabled.
+#
+# Cilium allows what any policy selecting a pod allows, so this one adds the
+# agent beside the chart's rule and narrows nothing. It selects the operator by
+# the labels the pinned chart renders, and admits only :8080, only from the
+# agent: neither the agent nor the operator runs on the host network, so the
+# agent is matched by its namespace and pod labels. It has no egress section,
+# and the chart's egress rules are untouched.
+#
+# It goes when the operator chart takes the scrape's source as a value, which
+# this catalog then sets to the node agent's.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: eks-agent-platform-operator-metrics
+  namespace: eks-agent-platform
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    app.kubernetes.io/component: operator-resources
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: operator
+      app.kubernetes.io/instance: eks-agent-platform-operator
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: otel-agent
+            app.kubernetes.io/instance: otel-agent
+            component: agent-collector
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
