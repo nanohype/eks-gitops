@@ -73,26 +73,32 @@ graph LR
     A[Wave 0-2: Bootstrap] --> B[Wave 1: Networking]
     B --> C[Wave 5: Karpenter]
     C --> D[Wave 10-12: Security]
-    D --> E[Wave 20-22: Policies]
-    E --> F[Wave 29-34: Observability]
-    F --> G[Wave 40-44: Operations]
+    D --> W[Wave 13: Argo Workflows CRDs]
+    W --> E[Wave 20-23: Policies]
+    E --> F[Wave 29-34: Observability / 30: Gateway API CRDs]
+    F --> G[Wave 40-44: Operations / 21-44: AI Platform]
     G --> H[Wave 50-52: Argo Platform]
+    H --> I[Wave 50-60: Apps]
+    I --> J[Wave 100: Tenants]
 ```
 
 | Wave | Category | Components |
 |------|----------|------------|
 | 0 | Bootstrap | cert-manager, external-secrets, prometheus-operator-crds |
 | 1 | Networking | Cilium, ALB Controller, External DNS |
-| 2 | Bootstrap | metrics-server, reloader, storage-classes, priority-classes |
+| 1 | Bootstrap | Secret stores (the ClusterSecretStores) |
+| 2 | Bootstrap | metrics-server, reloader, storage-classes, priority-classes, portal-reader |
 | 5 | Karpenter | Karpenter (nodes ready before workloads) |
-| 10-12 | Security | Kyverno, Trivy Operator, Falco |
+| 10-12 | Security | Kyverno (10), Trivy Operator (11), Falco (12) |
 | 13 | CRDs | Argo Workflows CRDs (ahead of the operator chart that declares argoproj.io CRs) |
 | 20-23 | Policies | Kyverno PSS (20), Best Practices (21), Supply Chain (22), Networking (23) |
-| 21-44 | AI Platform | agent operator (21), Envoy AI Gateway CRDs + controllers (40-42), agent-platform CRs (44) |
+| 21-44 | AI Platform | agent operator (21), Envoy Gateway and Envoy AI Gateway CRDs (40), Envoy Gateway (41), Envoy AI Gateway and its GatewayClass (42), agent-platform CRs (44) |
 | 30 | CRDs | Gateway API |
-| 29-34 | Observability | kube-state-metrics, Loki, Tempo, OTel agent + gateway, OpenCost, grafana-operator |
-| 40-44 | Operations | Velero, VPA, Goldilocks, Descheduler, Karpenter Resources, KEDA |
-| 50-52 | Argo Platform | Argo Rollouts, Argo Events, Argo Workflows |
+| 29-34 | Observability | kube-state-metrics (29), Loki (30), Tempo (31), OTel agent + gateways (32), OpenCost (33), grafana-operator (34) |
+| 40-44 | Operations | Velero (40), VPA (41), Goldilocks + Goldilocks Resources (42), Karpenter Resources (42), Descheduler (43), KEDA (44) |
+| 50-52 | Argo Platform | Argo Rollouts (50), Argo Events (51), Argo Workflows (52), Argo Rollouts Resources (51), Argo Workflows Resources (52) |
+| 50-60 | Apps | Dashboards (60) |
+| 100 | Tenants | portal-tenants (the tenant boundary manifests the portal commits) |
 
 ## Helm Values Pattern
 
