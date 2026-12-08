@@ -29,7 +29,7 @@
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
 # `customresource_kind`; see addons/observability/kube-state-metrics/values.yaml):
-#   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget
+#   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget | lastReconciled
 #   EvalSuite:    field=lastScore | passThreshold | lastRunAt
 #   SLOPolicy:    field=holdEngagedAt | holdObservedAt | lastEvaluated
 #   Platform:     kube_customresource_condition{condition_type, condition_status},
@@ -725,6 +725,79 @@ spec:
             conditions:
               - type: query
                 evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 8. Budget evaluation stale — TICKET.
+    #    The budget reconciler stamps BudgetPolicy.status.lastReconciled on each
+    #    tick that evaluated the budget, and only then. A tick whose status
+    #    write fails returns the error, which shows only in the operator-wide
+    #    error ratio, where one policy among many rarely lifts it past its
+    #    threshold; a reconciler that has stopped ticking stamps nothing at all.
+    #    Either way the budget goes unevaluated and its kill switch cannot fire.
+    #    Two hours is two of production's 1h ticks.
+    #
+    #    A spend read that fails leaves the stamp where it was too, so this
+    #    follows AgentBudgetSpendUnreadable (agent-budget-read.yaml) two hours
+    #    on; that rule names the cause.
+    #
+    #    Reads the kube-state-metrics projection, which reports the stamp
+    #    whether or not the operator is up. nilIsZero makes a policy that has
+    #    never been evaluated read 0, so it fires too, which is correct. On
+    #    AgentSLOEvaluationStale's pattern.
+    #
+    #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
+    #      BudgetPolicy lastReconciled projection (nilIsZero); eks-agent-platform
+    #      at operator-v0.7.2, budget_reconcile.go (applyBudgetStatus stamps it,
+    #      applyBudgetStatusError does not).
+    - uid: agent-platform-budget-evaluation-stale
+      title: AgentBudgetEvaluationStale
+      condition: B
+      for: 15m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: budget
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.namespace }}/{{ $labels.name }} has not been
+          evaluated for two hours
+        description: >
+          BudgetPolicy.status.lastReconciled has not advanced in two hours, two
+          of production's ticks, so the budget has not been evaluated against its
+          spend and its kill switch cannot fire. Read the policy's
+          BudgetReconciled condition: ReconcileFailed names a failed spend read,
+          which AgentBudgetSpendUnreadable reports as well. With no failed
+          condition, the reconcile is failing at its status write or not running
+          at all: read the operator's logs for the budget reconciler.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/budget-stale.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "time() - max by (namespace, name) (kube_customresource_status_field{customresource_kind=\"BudgetPolicy\",field=\"lastReconciled\"})"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [7200]}
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}

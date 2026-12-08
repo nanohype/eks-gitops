@@ -271,3 +271,26 @@ tests:
         firing: []
       - at: 25m
         firing: []
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy last evaluated at the start files a ticket once two hours have passed and 15m more
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 1x150'
+    alerts:
+      - at: 2h15m
+        firing: []
+      - at: 2h16m
+        firing:
+          - namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy evaluated every hour stays quiet
+    step: 1m
+    series:
+      # Production's 1h tick: stamped at 0, 1h and 2h.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 0x59 3600x59 7200x59'
+    alerts:
+      - at: 2h59m
+        firing: []
