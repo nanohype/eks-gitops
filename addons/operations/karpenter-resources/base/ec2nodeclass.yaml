@@ -3,8 +3,25 @@ kind: EC2NodeClass
 metadata:
   name: default
 spec:
+  # The Bottlerocket release every node this class launches boots, pinned so the
+  # node OS moves only as a commit. With `@latest` it moved on the day AWS
+  # published a release: Karpenter re-reads the alias's SSM parameter and drifts
+  # every node it launched off an image the alias no longer resolves to, so every
+  # environment's nodes were replaced at once and nobody reviewed the change.
+  #
+  # This is production's pin. Development and staging carry their own in their
+  # overlays. Renovate proposes each environment's pin after that environment's
+  # minimumReleaseAge (renovate.json), and scripts/check-node-images.py fails a
+  # change that puts an environment ahead of the one before it (development,
+  # then staging, then production).
+  #
+  # The release must ship a variant for the cluster's Kubernetes minor: Karpenter
+  # reads /aws/service/bottlerocket/aws-k8s-<minor>/<arch>/<release>/image_id.
+  # Before an EKS minor upgrade, move every environment's pin to a release that
+  # ships the new minor's variant, or Karpenter resolves no image and launches no
+  # node (docs/runbooks/troubleshooting.md).
   amiSelectorTerms:
-    - alias: bottlerocket@latest
+    - alias: bottlerocket@v1.71.0
   # The node IAM role, subnet selector, and security-group selector are all keyed
   # to the cluster name. Each overlay carries its environment's primary-cluster
   # value as the render-time default; the addons-operations-kustomize

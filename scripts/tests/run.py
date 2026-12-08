@@ -273,6 +273,11 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # from their registries, so these tests are the whole of the evidence that it
     # rejects: held at 100, a verdict added without a test fails here.
     "scripts/check-disruption-budgets.py": (100, 100),
+    # Holds every EC2NodeClass the fleet renders to a pinned Bottlerocket release
+    # and the promotion order. controls.py exempts it, because it renders the
+    # fleet through the render-determinism gate's renderings(), so its tests are
+    # the whole of the evidence that it rejects: held at 100.
+    "scripts/check-node-images.py": (100, 100),
     "scripts/gatelib.py": (73, 80),
     # The registry client checks every chart archive against a digest and
     # handles a pull token. That puts it on a security-critical path, the one

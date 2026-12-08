@@ -101,6 +101,32 @@ task kustomize:build:env ENVIRONMENT=development
 
 3. In development, backups are disabled — no backup storage location is configured. Ensure you're checking the correct environment.
 
+## Karpenter Launches No Nodes
+
+Pods stay `Pending` and Karpenter creates no NodeClaim, or creates one that never
+launches.
+
+1. Read the EC2NodeClass's status. `AMIsReady` false means Karpenter could not
+   resolve the image its alias names:
+   ```bash
+   kubectl get ec2nodeclass
+   kubectl describe ec2nodeclass default
+   ```
+
+2. Each class boots a pinned Bottlerocket release, `bottlerocket@vX.Y.Z` (production's
+   in `addons/operations/karpenter-resources/base/`, development's and staging's in
+   their overlays). Karpenter resolves it through the SSM parameter
+   `/aws/service/bottlerocket/aws-k8s-<minor>/<arch>/<release>/image_id`, so the
+   release must ship a variant for the cluster's Kubernetes minor. After an EKS minor
+   upgrade, a release older than that minor's first Bottlerocket variant resolves
+   nothing. Bottlerocket's `CHANGELOG.md` names the release that added each
+   `aws-k8s-<minor>` variant.
+
+3. Move the pins to a release that ships the variant, in promotion order:
+   development, then staging, then production. `task validate:node-images` fails a
+   change that puts an environment ahead of the one before it. Do this before the
+   upgrade, not after: until the pin moves, no node launches in that cluster.
+
 ## Falco Issues
 
 1. Check Falco pods for OOMKills (known memory leak in modern-bpf driver):

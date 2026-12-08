@@ -1186,6 +1186,81 @@ def dashboard_families() -> list[Family]:
     ]
 
 
+# A Bottlerocket image as Karpenter's AMI alias names one: the family, then what
+# follows the @. Read wherever it is written, a release or not, so an alias
+# naming no release is a pin this gate reports rather than one it never sees.
+NODE_IMAGE_PIN = re.compile(r"\bbottlerocket@(?P<ver>[^\s\"',\]}]+)")
+# The form an alias pins a release in, and the package such a pin is OF: the
+# repository whose release tags are the versions Karpenter resolves.
+NODE_IMAGE_RELEASE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+NODE_IMAGE_PACKAGE = "bottlerocket-os/bottlerocket"
+
+
+def check_node_image_pins(
+    family: Family, text: str, hits: list[re.Match[str]], managers: list[CustomManager]
+) -> int:
+    """Every Bottlerocket alias names a release, read where it is written.
+
+    An alias naming no release, `latest` among them, is a pin no manager can
+    move: Karpenter resolves it to whatever AWS last published, and the node OS
+    changes with no pull request. A release is matched by the manager that
+    yields it as this package, whose file patterns must then reach the file.
+    """
+    for m in hits:
+        ver = m.group("ver")
+        what = f"{family.label} bottlerocket@{ver}"
+        if not NODE_IMAGE_RELEASE.fullmatch(ver):
+            fail(
+                f"{family.rel}: {what} names no release, so no manager can move it. "
+                f"Karpenter resolves it to the image AWS last published, and every node "
+                f"launched from the one before is replaced with no pull request."
+            )
+            continue
+        cm = next(
+            (
+                cm
+                for cm in managers
+                if any(
+                    hit["dep"] == NODE_IMAGE_PACKAGE and hit["value"] == ver
+                    for hit in catalog_matches(cm, text)
+                )
+            ),
+            None,
+        )
+        if cm is None:
+            fail(
+                f"{family.rel}: {what} is read as {NODE_IMAGE_PACKAGE} by no "
+                f"customManager. Nothing opens a pull request when a release ships."
+            )
+        else:
+            assert_reach(
+                f"custom.regex {cm.where}",
+                FilePatterns(cm.file_patterns, "renovate.json"),
+                family.rel,
+                what,
+            )
+    return len(hits)
+
+
+def node_image_families() -> list[Family]:
+    """One family per file under addons/ or catalog/ naming a Bottlerocket image.
+
+    Derived from the tree rather than listed, so an EC2NodeClass written
+    somewhere new is held to the manager without anyone adding it here.
+    """
+    return [
+        Family(
+            "Bottlerocket node image",
+            path.relative_to(ROOT).as_posix(),
+            NODE_IMAGE_PIN,
+            check_node_image_pins,
+        )
+        for top in ("addons", "catalog")
+        for path in sorted((ROOT / top).rglob("*.yaml"))
+        if NODE_IMAGE_PIN.search(path.read_text())
+    ]
+
+
 # Files that must carry NO version pin. Asserted rather than described: a
 # comment saying a file has no versions cannot fail when one appears, and this
 # can. Both opt-in appsets read their revision from a cluster-Secret annotation,
@@ -1215,7 +1290,14 @@ def check_other_families(managers: list[CustomManager]) -> int:
             "catalog ships them, so finding none means this gate read the wrong tree, "
             "and the coverage claim over their revisions is vacuous."
         )
-    for family in [*OTHER_FAMILIES, *go_modules, *dashboards]:
+    node_images = node_image_families()
+    if not node_images:
+        fail(
+            "no file under addons/ or catalog/ names a Bottlerocket image. This catalog "
+            "launches its nodes from Bottlerocket, so finding none means this gate read "
+            "the wrong tree, and the coverage claim over their releases is vacuous."
+        )
+    for family in [*OTHER_FAMILIES, *go_modules, *dashboards, *node_images]:
         path = ROOT / family.rel
         if not path.exists():
             fail(
@@ -1533,7 +1615,12 @@ def main() -> int:
     # chart at all, so certifying them alongside the pins would claim coverage
     # over a population this never examined.
     bearing = len({p.appset for p in pins})
-    every = [*OTHER_FAMILIES, *go_module_families(), *dashboard_families()]
+    every = [
+        *OTHER_FAMILIES,
+        *go_module_families(),
+        *dashboard_families(),
+        *node_image_families(),
+    ]
     *rest, last = list(dict.fromkeys(f.label for f in every))
     families = f"{', '.join(rest)} and {last}" if rest else last
     print(

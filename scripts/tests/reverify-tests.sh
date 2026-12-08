@@ -78,7 +78,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
   test_druid_runtime test_sync_waves test_render_determinism
-  test_disruption_budgets test_named_things)
+  test_disruption_budgets test_node_images test_named_things)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -5697,6 +5697,179 @@ p.write_text(m)
 PY
 rejects "disruption budgets: pass renders that held no budget" test_disruption_budgets \
   test_renders_holding_no_budget
+res $F
+
+# The node-image gate, reverted at each verdict it reaches, and the Renovate
+# coverage gate's Bottlerocket family, at each of its own.
+F=scripts/check-node-images.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(term, dict) or set(term) != {"alias"}:\n',
+              '    if not isinstance(term, dict) or "alias" not in term:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: read an alias beside another term field as a pin" test_node_images \
+  test_terms_that_pin_no_release
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not isinstance(terms, list) or len(terms) != 1:\n',
+              '    if not isinstance(terms, list) or not terms:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: read the first of two terms as the pin" test_node_images \
+  test_terms_that_pin_no_release
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if r is None:\n',
+              '        if r is None:\n            continue\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: pass a class that pins no release" test_node_images \
+  test_an_unpinned_class_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('newest[later] > newest[earlier]',
+              'newest[later] > newest[later]', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: let a later environment run ahead" test_node_images \
+  test_a_later_environment_ahead_of_an_earlier_one_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if len(by_env[env]) > 1:\n',
+              '        if len(by_env[env]) > 2:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: allow two releases in one environment" test_node_images \
+  test_two_releases_in_one_environment_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if env not in PROMOTION:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: skip an environment outside the order" test_node_images \
+  test_an_environment_outside_the_order_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if env not in present:\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: skip an environment rendering no class" test_node_images \
+  test_an_environment_in_the_order_rendering_none_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not classes:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: pass having read no class" test_node_images \
+  test_renders_holding_no_class
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if failures:\n        print("Cannot run: these did not render, so their node classes',
+              '    if False:\n        print("Cannot run: these did not render, so their node classes', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: carry on past a render that failed" test_node_images \
+  test_a_render_that_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        for target in sorted(envs) if env == rd.EVERY_ENVIRONMENT else [env]:\n',
+              '        for target in [env]:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "node images: keep a source with no overlay out of the environments" test_node_images \
+  test_a_source_with_no_overlay_lands_in_every_environment
+res $F
+F=scripts/check-renovate-coverage.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not NODE_IMAGE_RELEASE.fullmatch(ver):\n',
+              '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "coverage: read an alias naming no release as watched" test_renovate_coverage \
+  test_a_node_image_naming_no_release_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if cm is None:\n            fail(\n                f"{family.rel}: {what} is read as {NODE_IMAGE_PACKAGE} by no "\n',
+              '        if False:\n            fail(\n                f"{family.rel}: {what} is read as {NODE_IMAGE_PACKAGE} by no "\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "coverage: certify a node image no manager reads" test_renovate_coverage \
+  test_a_node_image_needs_the_bottlerocket_manager
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    for family in [*OTHER_FAMILIES, *go_modules, *dashboards, *node_images]:\n',
+              '    for family in [*OTHER_FAMILIES, *go_modules, *dashboards]:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "coverage: leave the node images out of the families" test_renovate_coverage \
+  test_a_node_image_needs_the_bottlerocket_manager
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if not node_images:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "coverage: pass a tree naming no node image" test_renovate_coverage \
+  test_a_tree_naming_no_node_image_is_vacuous_not_clean
 res $F
 
 # scripts/check-workflow-id-masking.py and scripts/mask-aws-ids.py carry no
