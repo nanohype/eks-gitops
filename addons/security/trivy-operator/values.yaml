@@ -37,6 +37,13 @@ tolerations:
   - key: CriticalAddonsOnly
     operator: Exists
 
+# platform-standard (value 100000, addons/bootstrap/priority-classes) for the
+# operator, which runs every scan. At the default, tenant-standard (value 0), a
+# tenant-critical pod (value 10000) could preempt it. The scan Jobs it starts
+# stay at the default (trivyOperator.scanJobPodPriorityClassName is unset): a
+# class that preempts lower priorities would let a scan evict a tenant's pods.
+priorityClassName: platform-standard
+
 # Scanner job resources
 scanJob:
   resources:
