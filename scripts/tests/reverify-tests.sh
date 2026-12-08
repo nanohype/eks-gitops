@@ -77,7 +77,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
   test_hardcoded_org test_catalog test_properties test_pod_security
-  test_druid_runtime test_sync_waves test_render_determinism)
+  test_druid_runtime test_sync_waves test_render_determinism
+  test_disruption_budgets)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -5462,6 +5463,181 @@ p.write_text(m)
 PY
 rejects "render determinism: build without the charts a kustomization inflates" test_render_determinism \
   test_an_overlay_builds_with_helm_enabled
+res $F
+
+# The disruption-budget gate: which pods a budget covers, the controller's
+# arithmetic over the fewest pods they run, and the three verdicts it reaches.
+F=scripts/check-disruption-budgets.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not isinstance(selector, dict):\n        return False\n", "    if not isinstance(selector, dict):\n        return True\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: let an absent selector match every pod" test_disruption_budgets \
+  test_absent_and_empty
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not rd.ra.can_share_a_cluster(self.cluster_labels, other.cluster_labels):\n            return False\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: match across clusters that never meet" test_disruption_budgets \
+  test_sources_that_never_share_a_cluster_are_not_side_by_side \
+  test_two_tiers_that_never_share_a_cluster
+res $F
+
+F=scripts/check-render-determinism.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        unit.namespace,\n        unit.cluster_labels,\n    )\n", "        unit.namespace,\n    )\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "render determinism: drop the clusters a Helm unit lands on" test_render_determinism \
+  test_a_helm_unit_renders_through_render_addons \
+  test_units_overlays_and_catalog_charts_in_every_environment
+res $F
+F=scripts/check-disruption-budgets.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            matched = not (present and labels[key] in values)\n", "            matched = present and labels[key] not in values\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: let NotIn refuse a pod without the label" test_disruption_budgets \
+  test_every_operator
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            return max(1, default if least is None else int(least))\n", "            return default if least is None else int(least)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: count a scaler that can reach zero as no pods" test_disruption_budgets \
+  test_a_scaler_sets_the_floor
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return -(-int(m[1]) * total // 100)\n", "    return int(m[1]) * total // 100\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: round a percentage down" test_disruption_budgets \
+  test_counts_and_percentages
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        must_stay = max(0, pods - unavailable)\n", "        must_stay = unavailable\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: read maxUnavailable as the pods that stay" test_disruption_budgets \
+  test_budgets_that_allow_no_eviction \
+  test_budgets_that_allow_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if pods and pods - must_stay < 1:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: pass a budget that allows no eviction" test_disruption_budgets \
+  test_budgets_that_allow_no_eviction \
+  test_a_budget_that_blocks_drains
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if pods and pods - must_stay < 1:\n", "    if pods - must_stay < 1:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: fail a budget over workloads scaled to nothing" test_disruption_budgets \
+  test_workloads_scaled_to_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if len(over) > 1:\n", "        if len(over) > 2:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: let two budgets cover one pod" test_disruption_budgets \
+  test_a_pod_two_budgets_cover
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if w.beside(budget) and selects(", "            if selects(", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: cover a workload in another namespace" test_disruption_budgets \
+  test_budgets_match_workloads_in_their_own_namespace
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        return self.source == other.source\n", "        return True\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: match unplaced objects across sources" test_disruption_budgets \
+  test_side_by_side
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            namespace = (doc.get("metadata") or {}).get("namespace") or rendering.namespace\n', '            namespace = (doc.get("metadata") or {}).get("namespace") or ""\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: forget a Helm unit's destination namespace" test_disruption_budgets \
+  test_a_render_sorted_into_its_cluster
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for r, manifest in everywhere:\n        for cluster in clusters.values():\n            cluster.add(r, manifest)\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: leave an every-environment source out" test_disruption_budgets \
+  test_every_environment_and_what_did_not_render
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not budgets:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "disruption budgets: pass renders that held no budget" test_disruption_budgets \
+  test_renders_holding_no_budget
 res $F
 
 # scripts/check-workflow-id-masking.py and scripts/mask-aws-ids.py carry no
