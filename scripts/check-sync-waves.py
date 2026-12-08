@@ -256,6 +256,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         {
             "addons-networking.yaml": "aws-load-balancer-controller renders the Issuers and "
             "Certificate for its webhook (enableCertManager)",
+            "addons-ai-platform.yaml": "ai-gateway-helm renders the Issuer and Certificate for "
+            "its pod mutator (controller.mutatingWebhook.certManager.enable)",
         },
     ),
     # The external-secrets chart, a bootstrap element, installs its CRDs.
@@ -266,6 +268,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
             "secret-stores.yaml": "addons/bootstrap/secret-stores renders the ClusterSecretStores, "
             "and secret-stores-managed an ExternalSecret",
             "dashboards.yaml": "dashboards/base renders the Grafana token's ExternalSecret",
+            "addons-ai-platform-kustomize.yaml": "addons/ai-platform/envoy-ai-gateway-seeds "
+            "renders the gateway's two seed ExternalSecrets",
         },
     ),
     CrdEdge(
