@@ -600,6 +600,26 @@ class EachGeneratorPlacesItsOwn(unittest.TestCase):
         doc = appset(LITERAL, [clusters(FULL)])
         self.assertEqual(gate.generator_placements(doc), [(FULL, [])])
 
+    def test_a_generator_carries_its_match_expressions_as_written(self):
+        """Read whole for dashboard_roots, which decides what an entry means,
+        and left out of the placements the share-a-cluster gates read."""
+        hub = {"key": "environment", "operator": "NotIn", "values": ["hub"]}
+        spokes = matrix(FULL, element("addons/o/x"))
+        spokes["matrix"]["generators"][0]["clusters"]["selector"]["matchExpressions"] = [hub]
+        odd = clusters(FLOOR)
+        odd["clusters"]["selector"]["matchExpressions"] = "junk"
+        doc = appset(TEMPLATED, [spokes, odd])
+        self.assertEqual(
+            gate.generators_of(doc),
+            [
+                gate.Generated(FULL, [hub], [element("addons/o/x")]),
+                gate.Generated(FLOOR, ["junk"], []),
+            ],
+        )
+        self.assertEqual(
+            gate.generator_placements(doc), [(FULL, [element("addons/o/x")]), (FLOOR, [])]
+        )
+
     def test_a_generator_selecting_no_clusters_lands_anywhere(self):
         el = element("addons/o/x")
         doc = appset(TEMPLATED, [{"matrix": {"generators": [{"list": {"elements": [el]}}]}}])

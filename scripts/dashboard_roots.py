@@ -4,8 +4,9 @@ Every Grafana CR this catalog ships reaches a cluster through
 applicationsets/dashboards.yaml, which carries one generator per kustomize
 root. dashboards/base goes to every full-tier cluster. A system that runs on
 some clusters only keeps its alert rule groups in a root of its own, delivered
-just there: dashboards/hub to the hub, and dashboards/agent-platform where
-eks-agent-platform is enabled. So a system's absent() page cannot fire on a
+just there: dashboards/hub to the hub, dashboards/agent-platform where
+eks-agent-platform is enabled, and dashboards/falco to every full-tier cluster
+but the hub, which runs no Falco. So a system's absent() page cannot fire on a
 cluster that does not run it.
 
 That ends "every rule reaches every full-tier cluster", which three gates were
@@ -17,14 +18,24 @@ objective is read from, must reach every cluster the rule's own root reaches
 (Root.reaches_wherever).
 
 The roots are the ApplicationSet's, expanded the way the other gates expand an
-ApplicationSet's sources: render-addons.generator_placements for where each
-lands, and check-directory-manifest-size.expand for the path it renders from.
-A root added there is a root every one of the three reads.
+ApplicationSet's sources: render-addons.generators_of for where each lands, and
+check-directory-manifest-size.expand for the path it renders from. A root added
+there is a root every one of the three reads.
+
+Where a root lands is its generator's cluster selector read whole, the way
+Kubernetes reads a label selector: every matchLabels entry and every
+matchExpressions entry is a requirement, and a cluster takes the root when it
+meets them all. The gates reading render-addons.generator_placements leave
+matchExpressions out, which is safe for the question they ask, whether two
+Applications can share a cluster. It is not safe for this one. Read without its
+`environment NotIn [hub]`, a root would look able to reach the hub, and a rule
+relying on it there would pass.
 
 A tree this cannot read, such as an ApplicationSet that is not there, a root it
-names that is not a directory, or a root two generators place differently,
-stops the gate with CANNOT_RUN. Each reading below is about where a root
-lands, and a guess would make every verdict built on it one.
+names that is not a directory, a root two generators place differently, or a
+matchExpressions entry Kubernetes would not read, stops the gate with
+CANNOT_RUN. Each reading below is about where a root lands, and a guess would
+make every verdict built on it one.
 """
 
 from __future__ import annotations
@@ -35,12 +46,18 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 import gatelib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPSET = ROOT / "applicationsets" / "dashboards.yaml"
+
+# The operators a matchExpressions entry may name. In and NotIn take one value
+# or more, and Exists and DoesNotExist none (k8s.io/apimachinery's
+# ValidateLabelSelectorRequirement).
+LISTING = ("In", "NotIn")
+OPERATORS = (*LISTING, "Exists", "DoesNotExist")
 
 
 def _load(name: str, file: str) -> ModuleType:
@@ -67,13 +84,85 @@ def relative(path: pathlib.Path) -> str:
 
 
 @dataclass(frozen=True)
+class Values:
+    """The values a selector lets one cluster label take.
+
+    `listed` alone, or every value but `listed` when `excluded`, and in either
+    case a cluster without the label as well when `absent`. The default is no
+    requirement at all: any value, or none.
+    """
+
+    listed: frozenset[str] = frozenset()
+    excluded: bool = True
+    absent: bool = True
+
+    def meet(self, other: Values) -> Values:
+        """The values both let the label take."""
+        absent = self.absent and other.absent
+        if self.excluded and other.excluded:
+            return Values(self.listed | other.listed, True, absent)
+        if self.excluded:
+            return Values(other.listed - self.listed, False, absent)
+        if other.excluded:
+            return Values(self.listed - other.listed, False, absent)
+        return Values(self.listed & other.listed, False, absent)
+
+    def within(self, other: Values) -> bool:
+        """Whether `other` lets the label take every value this does."""
+        if self.absent and not other.absent:
+            return False
+        if self.excluded:
+            # Every value but a finite few, which only another such set holds.
+            return other.excluded and other.listed <= self.listed
+        if other.excluded:
+            return not self.listed & other.listed
+        return self.listed <= other.listed
+
+    @property
+    def empty(self) -> bool:
+        """Whether no cluster meets it: no value allowed, and the label required."""
+        return not (self.listed or self.excluded or self.absent)
+
+
+class Requirement(NamedTuple):
+    """One matchExpressions entry, as Kubernetes reads it."""
+
+    key: str
+    operator: str
+    values: tuple[str, ...] = ()
+
+    def allows(self) -> Values:
+        """What it lets the label take: NotIn and DoesNotExist hold for a
+        cluster without the label, In and Exists do not (labels.Requirement)."""
+        listed = frozenset(self.values)
+        return {
+            "In": Values(listed, excluded=False, absent=False),
+            "NotIn": Values(listed),
+            "Exists": Values(absent=False),
+            "DoesNotExist": Values(excluded=False),
+        }[self.operator]
+
+    def __str__(self) -> str:
+        """As a label selector string spells it."""
+        listed = ",".join(self.values)
+        return {
+            "In": f"{self.key} in ({listed})",
+            "NotIn": f"{self.key} notin ({listed})",
+            "Exists": self.key,
+            "DoesNotExist": f"!{self.key}",
+        }[self.operator]
+
+
+@dataclass(frozen=True)
 class Root:
     """A kustomize root the ApplicationSet delivers, and where it lands."""
 
     path: pathlib.Path
     # The matchLabels of the generator delivering it, the cluster-Secret marker
-    # every generator carries left out (render-addons.generator_placements).
+    # every generator carries left out (render-addons.generators_of).
     labels: Mapping[str, str] = field(default_factory=dict, hash=False)
+    # The same generator's matchExpressions, each once, in sorted order.
+    expressions: tuple[Requirement, ...] = ()
 
     @property
     def alerting(self) -> pathlib.Path:
@@ -87,25 +176,61 @@ class Root:
 
     def where(self) -> str:
         """The clusters it lands on, as the selector names them."""
-        return ", ".join(f"{k}={v}" for k, v in sorted(self.labels.items())) or "every cluster"
+        named = [f"{k}={v}" for k, v in self.labels.items()] + [str(r) for r in self.expressions]
+        return ", ".join(sorted(named)) or "every cluster"
+
+    def allowed(self) -> dict[str, Values]:
+        """The values the selector lets each label it names take."""
+        out: dict[str, Values] = {}
+        written = [(k, Values(frozenset({v}), False, False)) for k, v in self.labels.items()]
+        for key, values in written + [(r.key, r.allows()) for r in self.expressions]:
+            out[key] = out.get(key, Values()).meet(values)
+        return out
 
     def reaches_wherever(self, other: Root) -> bool:
         """Whether every cluster `other` lands on receives this root as well.
 
-        A cluster matches a selector when it carries every label the selector
-        names. So this root reaches every cluster `other` does exactly when its
-        selector asks for nothing that `other`'s does not. dashboards/base asks
-        for the full tier, and dashboards/hub for the full tier and the hub, so
-        base reaches wherever hub does, and hub does not reach wherever base
-        does.
+        A cluster meets a selector when every label the selector names takes a
+        value the selector allows it, and no requirement ties one label to
+        another. So this root reaches every cluster `other` does exactly when,
+        for each label this selector names, `other` allows it nothing this does
+        not. A label only `other` names is one this allows anything, and a
+        selector no cluster meets lands nowhere, which every root reaches.
+        dashboards/base asks for the full tier, and dashboards/hub for the full
+        tier and the hub, so base reaches wherever hub does, and hub does not
+        reach wherever base does.
         """
-        return set(self.labels.items()) <= set(other.labels.items())
+        theirs = other.allowed()
+        if any(values.empty for values in theirs.values()):
+            return True
+        return all(
+            theirs.get(key, Values()).within(values) for key, values in self.allowed().items()
+        )
 
 
 def refuse(sentence: str) -> NoReturn:
     print(f"Cannot run: {sentence}")
     print("This gate examined nothing, which is not the same as finding nothing.")
     sys.exit(gatelib.CANNOT_RUN)
+
+
+def requirement(entry: object, appset: pathlib.Path) -> Requirement:
+    """A matchExpressions entry, read, or the gate stopped: misread, it moves a root."""
+    if isinstance(entry, dict):
+        key, operator, values = entry.get("key"), entry.get("operator"), entry.get("values") or []
+        if (
+            isinstance(key, str)
+            and key
+            and operator in OPERATORS
+            and isinstance(values, list)
+            and all(isinstance(v, str) for v in values)
+            and bool(values) == (operator in LISTING)
+        ):
+            return Requirement(key, str(operator), tuple(sorted(set(values))))
+    refuse(
+        f"{relative(appset)} selects clusters by {entry!r}, which is not a matchExpressions "
+        "entry Kubernetes reads."
+    )
 
 
 def roots(appset: pathlib.Path = APPSET) -> list[Root]:
@@ -123,21 +248,28 @@ def roots(appset: pathlib.Path = APPSET) -> list[Root]:
         )
     doc = docs[0]
     envs = dms.environments()
-    placed: dict[str, list[dict[str, str]]] = {}
+    placed: dict[str, set[Root]] = {}
     for src in dms.sources_of(doc):
         if "path" not in src or dms.URL_ANNOTATION not in str(src.get("repoURL", "")):
             continue
-        for labels, elements in ra.generator_placements(doc):
-            for expanded in dms.expand(str(src["path"]), elements, envs):
-                placed.setdefault(expanded, []).append(labels)
+        for gen in ra.generators_of(doc):
+            expressions = tuple(sorted({requirement(entry, appset) for entry in gen.expressions}))
+            for expanded in dms.expand(str(src["path"]), gen.elements, envs):
+                placed.setdefault(expanded, set()).add(
+                    Root(ROOT / expanded, dict(gen.labels), expressions)
+                )
     out: list[Root] = []
     for path in sorted(placed):
         if "{{" in path or not (ROOT / path).is_dir():
             refuse(f"{relative(appset)} delivers {path}, which is not a directory in this tree.")
-        placement = ra.one_placement(path, placed[path])
-        if placement.refused:
-            refuse(placement.refused)
-        out.append(Root(ROOT / path, dict(placement.labels)))
+        if len(placed[path]) > 1:
+            named = " | ".join(sorted(root.where() for root in placed[path]))
+            refuse(
+                f"{path} is deployed through generators that select different clusters "
+                f"({named}), and a root here is placed by one selector. Read as any one of "
+                "them, it would hide the clusters the others reach."
+            )
+        out.extend(placed[path])
     if not out:
         refuse(f"{relative(appset)} delivers no kustomize root from this repository.")
     return out

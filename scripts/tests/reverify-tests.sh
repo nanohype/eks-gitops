@@ -599,14 +599,41 @@ F=scripts/render-addons.py
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        labels: dict[str, str] = {}\n        elements: list[dict] = []\n", "        elements: list[dict] = []\n", 1)
-m = m.replace("    placements: list[tuple[dict[str, str], list[dict]]] = []\n", "    placements: list[tuple[dict[str, str], list[dict]]] = []\n    labels: dict[str, str] = {}\n", 1)
+m = s.replace("        labels: dict[str, str] = {}\n        expressions: list[object] = []\n", "        expressions: list[object] = []\n", 1)
+m = m.replace("    generated: list[Generated] = []\n", "    generated: list[Generated] = []\n    labels: dict[str, str] = {}\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "placement: read every generator's selector into each one's" test_render_addons \
   test_each_generator_carries_its_own_selector_and_elements \
   test_each_unit_is_placed_by_the_generator_it_sits_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            expressions += written if isinstance(written, list) else [written]\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: drop a generator's matchExpressions" test_render_addons,test_dashboard_roots \
+  test_a_generator_carries_its_match_expressions_as_written \
+  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "            expressions += written if isinstance(written, list) else [written]\n",
+    "            expressions += written if isinstance(written, list) else []\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: drop matchExpressions that are not a list" test_render_addons \
+  test_a_generator_carries_its_match_expressions_as_written
 res $F
 
 edit $F <<'PY'
@@ -5738,23 +5765,23 @@ rejects "alert-coverage: read the first dashboards root alone" test_alert_covera
 res $F
 
 # The roots the alert gates read and where each lands: which way "reaches every
-# cluster another root does" runs, the in-tree filter, and the two refusals a
-# placement guess would otherwise hide behind.
+# cluster another root does" runs, the in-tree filter, the refusals a placement
+# guess would otherwise hide behind, and each reading of a selector's
+# matchExpressions, which place the root that leaves out the hub.
 F=scripts/dashboard_roots.py
 
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    "        return set(self.labels.items()) <= set(other.labels.items())\n",
-    "        return set(self.labels.items()) >= set(other.labels.items())\n",
+    "            theirs.get(key, Values()).within(values) for key, values in self.allowed().items()\n",
+    "            values.within(theirs.get(key, Values())) for key, values in self.allowed().items()\n",
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "dashboard roots: read reaching every cluster the wrong way round" test_dashboard_roots \
-  test_a_wider_root_reaches_wherever_a_narrower_one_lands \
   test_a_narrower_root_does_not_reach_wherever_a_wider_one_lands \
   test_base_lands_everywhere_the_others_do
 res $F
@@ -5777,12 +5804,13 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        if placement.refused:\n", "        if False:\n", 1)
+m = s.replace("        if len(placed[path]) > 1:\n", "        if False:\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "dashboard roots: place a root two generators place differently" test_dashboard_roots \
-  test_a_root_two_generators_place_differently_is_refused
+  test_a_root_two_generators_place_differently_is_refused \
+  test_a_root_two_generators_place_apart_by_an_expression_alone_is_refused
 res $F
 
 edit $F <<'PY'
@@ -5798,6 +5826,130 @@ p.write_text(m)
 PY
 rejects "dashboard roots: read a root that is not a directory" test_dashboard_roots \
   test_a_root_that_is_not_a_directory_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '                    Root(ROOT / expanded, dict(gen.labels), expressions)\n',
+    '                    Root(ROOT / expanded, dict(gen.labels))\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: place a root by its matchLabels alone" test_dashboard_roots \
+  test_a_generators_match_expressions_place_its_root \
+  test_base_lands_everywhere_the_others_do \
+  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            "NotIn": Values(listed),\n',
+    '            "NotIn": Values(listed, absent=False),\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read NotIn as leaving out a cluster without the label" test_dashboard_roots \
+  test_every_requirement_a_selector_can_make
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            return Values(self.listed | other.listed, True, absent)\n',
+    '            return Values(self.listed & other.listed, True, absent)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: leave out only what two exclusions both name" test_dashboard_roots \
+  test_every_requirement_a_selector_can_make \
+  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            return other.excluded and other.listed <= self.listed\n',
+    '            return other.excluded\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: hold one exclusion within any other" test_dashboard_roots \
+  test_every_requirement_a_selector_can_make \
+  test_base_lands_everywhere_the_others_do
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            return not self.listed & other.listed\n',
+    '            return True\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: hold a listing within an exclusion of its values" test_dashboard_roots \
+  test_every_requirement_a_selector_can_make
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if any(values.empty for values in theirs.values()):\n',
+    '        if False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read a selector no cluster meets as landing somewhere" test_dashboard_roots \
+  test_every_requirement_a_selector_can_make
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            and operator in OPERATORS\n',
+    '            and isinstance(operator, str)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read an operator Kubernetes does not" test_dashboard_roots \
+  test_an_expression_kubernetes_would_not_read_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            and bool(values) == (operator in LISTING)\n',
+    '            and True\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read In without values, or Exists with them" test_dashboard_roots \
+  test_an_expression_kubernetes_would_not_read_is_refused
 res $F
 
 # The routing gate across roots: a rule group is matched against the tree on its

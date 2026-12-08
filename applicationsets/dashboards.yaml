@@ -9,7 +9,7 @@ spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
   # One generator per kustomize root. Every root lands on full-tier clusters
-  # only; each of the last two narrows that to the clusters running the systems
+  # only; each of the last three narrows that to the clusters running the systems
   # whose alert rule groups it holds, so an absent() page for a system cannot
   # fire on a cluster that does not run it. Each root's groups route through the
   # notification policy and contact points in dashboards/base, which reaches
@@ -68,6 +68,26 @@ spec:
                 - appName: dashboards-agent-platform
                   namespace: grafana-operator
                   path: dashboards/agent-platform
+                  syncWave: "60"
+    # Falco runs on every spoke and not on the hub: addons-security.yaml selects
+    # the same clusters by the same expression.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  observability/tier: full
+                matchExpressions:
+                  - key: environment
+                    operator: NotIn
+                    values:
+                      - hub
+          - list:
+              elements:
+                - appName: dashboards-falco
+                  namespace: grafana-operator
+                  path: dashboards/falco
                   syncWave: "60"
   template:
     metadata:
