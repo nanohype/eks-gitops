@@ -16,6 +16,10 @@ description: >-
   Use for: ArgoCD, cert-manager, external-secrets, kyverno, cilium.
 
 ---
+# Goldilocks runs at the default, tenant-standard: chart 11.3.2 reads no
+# priorityClassName and passes no pod spec through, for its controller or its
+# dashboard. It only shows recommendations, so a preempted pod reschedules with
+# nothing lost.
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
@@ -25,7 +29,7 @@ globalDefault: false
 preemptionPolicy: PreemptLowerPriority
 description: >-
   Platform services that tolerate brief disruption.
-  Use for: loki, tempo, velero, goldilocks, opencost, trivy.
+  Use for: loki, tempo, velero, opencost, trivy.
 
 ---
 apiVersion: scheduling.k8s.io/v1
