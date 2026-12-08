@@ -147,7 +147,7 @@ eks-gitops/
 | 20-23 | Kyverno Policies (PSS 20, Best Practices 21, Supply Chain 22, Networking 23) | After Kyverno is ready |
 | 21 | Agent Operator (eks-agent-platform) | Operator + CRDs before the agent platform consumes them |
 | 29-34 | Observability (kube-state-metrics 29, Loki 30, Tempo 31, OTel agent and gateways 32, OpenCost 33, grafana-operator 34); Gateway API CRDs (30) | After security |
-| 40-42 | AI Platform (Envoy Gateway and Envoy AI Gateway CRDs 40, Envoy Gateway 41, Envoy AI Gateway and its GatewayClass 42) | After operator + observability |
+| 40-42 | AI Platform (Envoy Gateway and Envoy AI Gateway CRDs 40, Envoy Gateway 41, Envoy AI Gateway, its GatewayClass and its seed ExternalSecrets 42) | After operator + observability |
 | 40-44 | Operations (Velero 40, VPA 41, Goldilocks 42, Goldilocks Resources 42, Karpenter Resources 42, Descheduler 43, KEDA 44) | After observability |
 | 44 | Agent Platform CRs | After the AI-platform runtime is up |
 | 50-52 | Argo Platform (Rollouts 50, Events 51, Workflows 52, Argo Rollouts Resources 51, Argo Workflows Resources 52) | Application layer |
