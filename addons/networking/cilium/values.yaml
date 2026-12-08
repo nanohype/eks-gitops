@@ -26,6 +26,15 @@ prometheus:
 # Hubble observability (enabled globally)
 hubble:
   enabled: true
+  # Hubble's CA and the server and relay certificates it signs are issued in the
+  # cluster by certgen, the Job and CronJob this method renders. The chart's
+  # default, helm, generates them at render time with genCA and genSignedCert, so
+  # every repo-server render would mint a new CA and self-heal would apply it.
+  # landing-zone's cluster-bootstrap installs a new cluster's Cilium with the same
+  # method, so the cluster starts on certgen's certificates.
+  tls:
+    auto:
+      method: cronJob
   relay:
     enabled: true
     prometheus:
@@ -69,6 +78,18 @@ hubble:
       - port-distribution
       - icmp
       - "httpV2:exemplars=true;labelsContext=source_ip,source_namespace,source_workload,destination_ip,destination_namespace,destination_workload,traffic_direction"
+
+# The one-shot certgen Job syncs in wave 1. On a cluster that has run the helm
+# method under Argo CD, its three certificate Secrets are tracked objects the
+# chart no longer renders, so the first sync prunes them, and a prune runs in its
+# object's wave, 0. Argo CD finishes a wave's prunes before it starts the next,
+# so certgen writes its Secrets after the prune rather than racing it: a Secret
+# certgen updated before the prune reached it would be deleted, and the CronJob
+# runs only every four months.
+certgen:
+  annotations:
+    job:
+      argocd.argoproj.io/sync-wave: "1"
 
 # mTLS encryption
 encryption:

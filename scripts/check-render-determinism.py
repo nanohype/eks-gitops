@@ -136,21 +136,6 @@ NONDETERMINISTIC: dict[str, Known] = {
             "(controller.mutatingWebhook.certManager.enable)"
         ),
     ),
-    "addons/networking/cilium": Known(
-        paths={
-            "v1/Secret/kube-system/cilium-ca": (".data.ca.crt", ".data.ca.key"),
-            "v1/Secret/kube-system/hubble-relay-client-certs": CERT,
-            "v1/Secret/kube-system/hubble-server-certs": CERT,
-        },
-        why=(
-            "Cilium generates the Hubble CA and the server and relay certificates it "
-            "signs with genCA and genSignedCert while hubble.tls.auto.method is helm"
-        ),
-        removed_by=(
-            "hubble.tls.auto.method: cronJob, which has certgen issue them in the "
-            "cluster, matched by landing-zone's bootstrap values"
-        ),
-    ),
 }
 
 Rendered = tuple[bool, str, str]  # (ok, message, manifest), as render-addons.template returns
