@@ -120,7 +120,8 @@ eks-gitops/
 │   │                  argo-workflows,argo-workflows-resources}/
 │   └── ai-platform/{agent-platform,envoy-gateway,envoy-gateway-crds,
 │                    envoy-ai-gateway,envoy-ai-gateway-crds,
-│                    envoy-ai-gateway-seeds,gateway-classes,operator}/
+│                    envoy-ai-gateway-seeds,gateway-classes,operator,
+│                    operator-resources}/
 │
 ├── policies/                           # Kyverno policies (pure Kustomize)
 │   └── kyverno/{pod-security-standards,best-practices,networking,
@@ -155,7 +156,7 @@ eks-gitops/
 | 20-23 | Kyverno policies: `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) | After Kyverno is ready |
 | 21 | The eks-agent-platform operator: `eks-agent-platform-operator` | Operator + CRDs before the agent platform consumes them |
 | 29-34 | Observability: `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34); the Gateway API CRDs: `gateway-api-crds` (30) | After security |
-| 40-42 | AI platform: `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42) | After operator + observability |
+| 40-42 | AI platform: `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42), its seed ExternalSecrets `envoy-ai-gateway-seeds` (42) and the operator's scrape policy `operator-resources` (42) | After operator + observability |
 | 40-44 | Operations: `velero` (40), `vpa` (41), `goldilocks` (42), `goldilocks-resources` (42), `karpenter-resources` (42), `descheduler` (43), `keda` (44) | After observability |
 | 44 | The agent platform's CRs: `agent-platform` | After the AI-platform runtime is up |
 | 50-52 | Argo platform: `argo-rollouts` (50), `argo-events` (51), `argo-rollouts-resources` (51), `argo-workflows` (52), `argo-workflows-resources` (52) | Application layer |
