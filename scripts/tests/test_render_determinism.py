@@ -140,6 +140,7 @@ class TheSources(unittest.TestCase):
             version="1.0.0",
             namespace="x-ns",
             cluster_labels={"observability/tier": "full"},
+            placement_refused="its generators select apart",
         )
         with mock.patch.object(rd.ra, "template", return_value=ok(CONFIG)) as template:
             r = rd.helm_unit(unit, "staging")
@@ -149,11 +150,16 @@ class TheSources(unittest.TestCase):
             (r.source, r.env, r.what, r.namespace), ("addons/a/x", "staging", "x 1.0.0", "x-ns")
         )
         self.assertEqual(r.cluster_labels, {"observability/tier": "full"})
+        self.assertEqual(r.placement_refused, "its generators select apart")
 
     def test_an_overlay_builds_with_helm_enabled(self):
         r = rd.kustomize_source("addons/a/k/overlays/production", {"observability/tier": "floor"})
         self.assertEqual((r.source, r.env), ("addons/a/k", "production"))
-        self.assertEqual(r.cluster_labels, {"observability/tier": "floor"})
+        self.assertEqual(
+            (r.cluster_labels, r.placement_refused), ({"observability/tier": "floor"}, "")
+        )
+        split = rd.kustomize_source("addons/a/k/overlays/production", {}, "its generators split")
+        self.assertEqual(split.placement_refused, "its generators split")
         built = subprocess.CompletedProcess([], 0, CONFIG, "")
         with mock.patch.object(rd.gatelib, "run", return_value=built) as run:
             self.assertEqual(r.render(), ok(CONFIG))
@@ -217,7 +223,7 @@ class TheKustomizeSources(unittest.TestCase):
 
     def placed(
         self, appset_text: str, sources: list[dict], kinds: dict[str, str]
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, Any]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
@@ -270,7 +276,10 @@ class TheKustomizeSources(unittest.TestCase):
         kinds = {"a/overlays/development": "Kustomize", "b/overlays/development": "Kustomize"}
         self.assertEqual(
             self.placed(yaml.safe_dump(doc), sources, kinds),
-            {"a/overlays/development": self.FULL, "b/overlays/development": self.FLOOR},
+            {
+                "a/overlays/development": rd.ra.Placement(self.FULL),
+                "b/overlays/development": rd.ra.Placement(self.FLOOR),
+            },
         )
 
     def test_an_overlay_two_generators_place_apart_is_refused(self):
@@ -279,11 +288,10 @@ class TheKustomizeSources(unittest.TestCase):
             "spec": {"generators": [self.matrix(self.FULL, "a"), self.matrix(self.FLOOR, "a")]},
         }
         sources = [{"repoURL": self.CATALOG, "path": "{{ .path }}/overlays/{{ env }}"}]
-        out = io.StringIO()
-        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(out):
-            self.placed(yaml.safe_dump(doc), sources, {"a/overlays/development": "Kustomize"})
-        self.assertEqual(caught.exception.code, rd.gatelib.CANNOT_RUN)
-        self.assertIn("a/overlays/development is deployed through generators", out.getvalue())
+        found = self.placed(yaml.safe_dump(doc), sources, {"a/overlays/development": "Kustomize"})
+        labels, refused = found["a/overlays/development"]
+        self.assertEqual(labels, {})
+        self.assertIn("a/overlays/development is deployed through generators", refused)
 
     def test_a_document_that_is_not_an_applicationset(self):
         sources = [{"repoURL": self.CATALOG, "path": "k"}]
@@ -295,10 +303,20 @@ class EveryRendering(unittest.TestCase):
         tier = {"observability/tier": "full"}
         floor = {"observability/tier": "floor"}
         unit = types.SimpleNamespace(
-            path="addons/a/x", chart="x", version="1", namespace="x-ns", cluster_labels=tier
+            path="addons/a/x",
+            chart="x",
+            version="1",
+            namespace="x-ns",
+            cluster_labels=tier,
+            placement_refused="",
         )
         skipped = types.SimpleNamespace(
-            path="addons/a/s", chart="s", version="1", namespace="s-ns", cluster_labels={}
+            path="addons/a/s",
+            chart="s",
+            version="1",
+            namespace="s-ns",
+            cluster_labels={},
+            placement_refused="",
         )
         ra = types.SimpleNamespace(
             discover=lambda: [unit, skipped],
@@ -310,7 +328,7 @@ class EveryRendering(unittest.TestCase):
         with (
             mock.patch.object(rd, "ra", ra),
             mock.patch.object(
-                rd, "kustomize_sources", return_value={"k/overlays/development": floor}
+                rd, "kustomize_sources", return_value={"k/overlays/development": (floor, "split")}
             ),
             mock.patch.object(rd.catalog, "discover", return_value=[chart]),
         ):
@@ -328,6 +346,8 @@ class EveryRendering(unittest.TestCase):
         # A Helm unit's renders and an overlay's carry the clusters their
         # generator selects; a catalog chart's carry none.
         self.assertEqual([dict(r.cluster_labels) for r in work], [tier, tier, floor, {}, {}])
+        # And an overlay's refused placement travels with it.
+        self.assertEqual([r.placement_refused for r in work], ["", "", "split", "", ""])
 
 
 class ComparingTwoPasses(unittest.TestCase):
