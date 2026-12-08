@@ -537,6 +537,118 @@ class OwnersThatNeverShareACluster(unittest.TestCase):
         self.assertEqual(units[0].owner, "a.yaml addons/x/eg")
 
 
+FULL = {"observability/tier": "full"}
+FLOOR = {"observability/tier": "floor"}
+TEMPLATED = [
+    {
+        "repoURL": "{{ .chartRepo }}",
+        "chart": "{{ .chart }}",
+        "targetRevision": "{{ .chartVersion }}",
+        "helm": {},
+    }
+]
+LITERAL = [
+    {
+        "repoURL": "https://charts.example",
+        "chart": "c",
+        "targetRevision": "1.0.0",
+        "helm": {"valueFiles": ["$values/addons/x/c/values.yaml"]},
+    }
+]
+
+
+def element(path: str) -> dict:
+    return {
+        "chart": path.rsplit("/", 1)[-1],
+        "chartVersion": "1.0.0",
+        "chartRepo": "https://charts.example",
+        "path": path,
+    }
+
+
+def matrix(labels: dict[str, str], *elements: dict) -> dict:
+    return {
+        "matrix": {
+            "generators": [
+                {"clusters": {"selector": {"matchLabels": labels}}},
+                {"list": {"elements": list(elements)}},
+            ]
+        }
+    }
+
+
+def clusters(labels: dict[str, str]) -> dict:
+    return {"clusters": {"selector": {"matchLabels": labels}}}
+
+
+class EachGeneratorPlacesItsOwn(unittest.TestCase):
+    """An Application lands on the clusters its own generator selects, so each
+    unit is placed by that generator and not by every generator in its file."""
+
+    def discover(self, generators: list, sources: list = TEMPLATED) -> list:
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "a.yaml").write_text(yaml.safe_dump(appset(sources, generators)))
+            with mock.patch.object(gate, "APPSET_DIR", pathlib.Path(tmp)):
+                return gate.discover()
+
+    def refused(self, generators: list, sources: list = TEMPLATED) -> str:
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(out):
+            self.discover(generators, sources)
+        self.assertEqual(caught.exception.code, gate.gatelib.CANNOT_RUN)
+        return out.getvalue()
+
+    def test_each_generator_carries_its_own_selector_and_elements(self):
+        a, b = element("addons/o/full"), element("addons/o/floor")
+        doc = appset(TEMPLATED, [matrix(FULL, a), matrix(FLOOR, b)])
+        self.assertEqual(gate.generator_placements(doc), [(FULL, [a]), (FLOOR, [b])])
+
+    def test_a_bare_clusters_generator_carries_no_elements(self):
+        doc = appset(LITERAL, [clusters(FULL)])
+        self.assertEqual(gate.generator_placements(doc), [(FULL, [])])
+
+    def test_a_generator_selecting_no_clusters_lands_anywhere(self):
+        el = element("addons/o/x")
+        doc = appset(TEMPLATED, [{"matrix": {"generators": [{"list": {"elements": [el]}}]}}])
+        self.assertEqual(gate.generator_placements(doc), [({}, [el])])
+
+    def test_what_is_not_a_generator_or_an_element_is_passed_over(self):
+        el = element("addons/o/x")
+        members = ["junk", {"list": {"elements": ["junk", el]}}]
+        doc = appset(TEMPLATED, ["junk", {"matrix": {"generators": members}}])
+        self.assertEqual(gate.generator_placements(doc), [({}, [el])])
+
+    def test_each_unit_is_placed_by_the_generator_it_sits_in(self):
+        units = self.discover(
+            [matrix(FULL, element("addons/o/full")), matrix(FLOOR, element("addons/o/floor"))]
+        )
+        self.assertEqual(
+            {u.path: u.cluster_labels for u in units},
+            {"addons/o/full": FULL, "addons/o/floor": FLOOR},
+        )
+
+    def test_a_chart_deployed_through_generators_that_select_apart_is_refused(self):
+        said = self.refused([clusters(FULL), clusters(FLOOR)], LITERAL)
+        self.assertIn(
+            "Cannot run: a.yaml addons/x/c is deployed through generators that select "
+            "different clusters (observability/tier=full | observability/tier=floor)",
+            said,
+        )
+
+    def test_an_element_listed_under_two_generators_that_select_apart_is_refused(self):
+        el = element("addons/o/x")
+        said = self.refused([matrix(FULL, el), matrix({}, el)])
+        self.assertIn("a.yaml addons/o/x is deployed through generators", said)
+        self.assertIn("(observability/tier=full | every cluster)", said)
+
+    def test_generators_that_select_alike_place_one_unit_by_their_selector(self):
+        units = self.discover([clusters(FULL), clusters(FULL)], LITERAL)
+        self.assertEqual([u.cluster_labels for u in units], [FULL])
+
+    def test_no_generator_at_all_reads_as_anywhere(self):
+        self.assertEqual(gate.one_placement("a.yaml addons/x/c", []), {})
+
+
 class DirectoryOwnershipRecords(unittest.TestCase):
     """A directory owner is recorded against the source it was read from."""
 
@@ -993,7 +1105,7 @@ class TheDiscoveredCorpus(unittest.TestCase):
             src = gate._chart_source(sources)
             if src is None or not gate._is_template(src.get("chart")):
                 continue
-            elements = [e for e in gate._list_elements(spec) if "chart" in e]
+            elements = [e for e in gate.gatelib.list_elements(doc) if "chart" in e]
             got = [u for u in self.units if u.appset == path.name]
             with self.subTest(appset=path.name):
                 self.assertEqual(

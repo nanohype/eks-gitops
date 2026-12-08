@@ -214,7 +214,13 @@ def expansions(template: str, doc: dict, environments: list[str]) -> list[str]:
     source as one this repository cannot resolve — a source to record as
     unmeasurable, not one to drop.
     """
-    bases = [e["path"] for e in gatelib.list_elements(doc) if isinstance(e.get("path"), str)]
+    return expand(template, gatelib.list_elements(doc), environments)
+
+
+def expand(template: str, elements: list[dict], environments: list[str]) -> list[str]:
+    """The paths a source template resolves to over these list elements, as
+    expansions() does over every element of an ApplicationSet."""
+    bases = [e["path"] for e in elements if isinstance(e.get("path"), str)]
     out = set()
     for base in bases or [None]:
         one = template.replace("{{ .path }}", base) if base else template

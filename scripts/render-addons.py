@@ -267,30 +267,61 @@ def _path_from_valuefiles(helm: dict) -> str | None:
     return None
 
 
-def _list_elements(spec: dict) -> list[dict]:
-    """Every list-generator element, via the shared walk.
+def generator_placements(doc: dict) -> list[tuple[dict[str, str], list[dict]]]:
+    """Each generator's cluster selector, with the list elements it carries.
 
-    This returned on the FIRST list generator, so an appset declaring two had the
-    second one's addons silently absent from the render corpus — and the
-    "Rendered N addon×env combinations" line is computed from the same list, so
-    the undercount reported itself as a full run.
-    """
-    return gatelib.list_elements({"spec": spec})
+    Every generator an ApplicationSet lists makes Applications of its own, and
+    a matrix's land on the clusters its own clusters member selects. So a list
+    element is placed by the generator it sits in; one selector read across all
+    of them would place it by the others' matchLabels as well. A generator with
+    no clusters member carries an empty selector, which reads as anywhere.
 
-
-def _cluster_labels(doc: dict) -> dict[str, str]:
-    """Every matchLabels entry of the ApplicationSet's clusters generators.
+    Every element of every list generator is returned, not the first list's:
+    gatelib.list_elements records how dropping the rest looked like a full run.
 
     matchExpressions are not read: they can only narrow where an Application
     lands, so leaving them out can only make two Applications look able to
     share a cluster, never hide that they can.
     """
-    labels: dict[str, str] = {}
-    for gen in gatelib.matrix_generators(doc):
-        if "clusters" in gen:
-            sel = (gen.get("clusters") or {}).get("selector") or {}
-            labels.update({str(k): str(v) for k, v in (sel.get("matchLabels") or {}).items()})
-    return labels
+    placements: list[tuple[dict[str, str], list[dict]]] = []
+    for gen in (doc.get("spec") or {}).get("generators") or []:
+        if not isinstance(gen, dict):
+            continue
+        members = ((gen.get("matrix") or {}).get("generators") or []) if "matrix" in gen else [gen]
+        labels: dict[str, str] = {}
+        elements: list[dict] = []
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            selector = (member.get("clusters") or {}).get("selector") or {}
+            labels.update({str(k): str(v) for k, v in (selector.get("matchLabels") or {}).items()})
+            items = (member.get("list") or {}).get("elements") or []
+            elements += [el for el in items if isinstance(el, dict)]
+        placements.append((labels, elements))
+    return placements
+
+
+def one_placement(where: str, selectors: list[dict[str, str]]) -> dict[str, str]:
+    """The one selector `where` is placed by, across every generator that deploys it.
+
+    A source deployed through generators that select different clusters lands
+    on all of them, and one selector cannot say that: read as any one of them,
+    it hides the clusters the others reach. That is refused rather than read.
+    No generator at all leaves the empty selector, which reads as anywhere.
+    """
+    distinct = {tuple(sorted(s.items())): s for s in selectors}
+    if len(distinct) > 1:
+        named = " | ".join(
+            ", ".join(f"{k}={v}" for k, v in sorted(s.items())) or "every cluster"
+            for s in distinct.values()
+        )
+        print(
+            f"Cannot run: {where} is deployed through generators that select different "
+            f"clusters ({named}), and a source here is placed by one selector. Read as "
+            "any one of them, it would hide the clusters the others reach."
+        )
+        sys.exit(gatelib.CANNOT_RUN)
+    return next(iter(distinct.values()), {})
 
 
 def can_share_a_cluster(a: dict[str, str], b: dict[str, str]) -> bool:
@@ -312,29 +343,32 @@ def discover() -> list[Unit]:
         helm = chart_src.get("helm", {}) or {}
         params = _synth_params(helm)
         skip_crds = helm.get("skipCrds") is True
-        cluster_labels = _cluster_labels(doc)
+        placements = generator_placements(doc)
         name = appset_file.name
 
         if _is_template(chart_src["chart"]):
-            # Matrix appset — one render unit per list element.
-            for el in _list_elements(spec):
-                if "chart" not in el:
-                    continue
-                units.append(
-                    Unit(
-                        appset=name,
-                        chart=str(el["chart"]),
-                        version=str(el["chartVersion"]),
-                        repo=str(el["chartRepo"]),
-                        path=str(el["path"]),
-                        params=params,
-                        namespace=str(el.get("namespace", "")),
-                        skip_crds=skip_crds,
-                        cluster_labels=cluster_labels,
+            # Matrix appset — one render unit per list element, placed by the
+            # generator the element sits in.
+            for cluster_labels, elements in placements:
+                for el in elements:
+                    if "chart" not in el:
+                        continue
+                    units.append(
+                        Unit(
+                            appset=name,
+                            chart=str(el["chart"]),
+                            version=str(el["chartVersion"]),
+                            repo=str(el["chartRepo"]),
+                            path=str(el["path"]),
+                            params=params,
+                            namespace=str(el.get("namespace", "")),
+                            skip_crds=skip_crds,
+                            cluster_labels=cluster_labels,
+                        )
                     )
-                )
         else:
-            # Single-cluster appset — chart pinned literally on the source.
+            # Single-cluster appset — chart pinned literally on the source, and
+            # deployed through every generator the ApplicationSet lists.
             path = _path_from_valuefiles(helm)
             if path is None:
                 continue
@@ -349,9 +383,17 @@ def discover() -> list[Unit]:
                     params=params,
                     namespace=str(dest.get("namespace", "")),
                     skip_crds=skip_crds,
-                    cluster_labels=cluster_labels,
+                    cluster_labels=one_placement(
+                        f"{name} {path}", [labels for labels, _ in placements]
+                    ),
                 )
             )
+    # An element listed under two generators is one source deployed through both.
+    placed: dict[str, dict[str, str]] = {}
+    for unit in units:
+        if unit.owner in placed:
+            one_placement(unit.owner, [placed[unit.owner], unit.cluster_labels])
+        placed[unit.owner] = unit.cluster_labels
     return units
 
 

@@ -128,9 +128,11 @@ class Rendering:
     # Where an object the render names no namespace for lands: a Helm unit's
     # destination namespace. Empty where the source's destination is not read.
     namespace: str = ""
-    # Which clusters the source lands on: the matchLabels of a Helm unit's
-    # ApplicationSet clusters generators. Empty where they are not read, which
-    # reads as able to land beside anything (render-addons.can_share_a_cluster).
+    # Which clusters the source lands on: the matchLabels of the generator that
+    # deploys it, for a Helm unit or an in-tree overlay
+    # (render-addons.generator_placements). Empty for a catalog chart, whose
+    # placement is not read, which reads as able to land beside anything
+    # (render-addons.can_share_a_cluster).
     cluster_labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
 
@@ -145,8 +147,9 @@ def helm_unit(unit: Any, env: str) -> Rendering:
     )
 
 
-def kustomize_source(path: str) -> Rendering:
-    """The build of one in-tree overlay, as ArgoCD builds it."""
+def kustomize_source(path: str, cluster_labels: Mapping[str, str]) -> Rendering:
+    """The build of one in-tree overlay, as ArgoCD builds it, on the clusters
+    the generator that deploys it selects."""
     source, _, env = path.partition("/overlays/")
 
     def render() -> Rendered:
@@ -159,7 +162,9 @@ def kustomize_source(path: str) -> Rendering:
             return (False, proc.stderr.strip() or proc.stdout.strip(), "")
         return (True, "rendered", proc.stdout)
 
-    return Rendering(source, env or EVERY_ENVIRONMENT, f"kustomize build {path}", render)
+    return Rendering(
+        source, env or EVERY_ENVIRONMENT, f"kustomize build {path}", render, "", cluster_labels
+    )
 
 
 def catalog_chart(chart: catalog.CatalogChart, env: str) -> Rendering:
@@ -172,10 +177,12 @@ def catalog_chart(chart: catalog.CatalogChart, env: str) -> Rendering:
     return Rendering(chart.path, env, f"helm template {chart.path}", render)
 
 
-def kustomize_paths() -> list[str]:
-    """Every in-tree Kustomize source an ApplicationSet names, one per overlay."""
+def kustomize_sources() -> dict[str, dict[str, str]]:
+    """Every in-tree Kustomize source an ApplicationSet names, one per overlay,
+    with the clusters it lands on: the selector of each generator whose
+    elements name it, which must be one (render-addons.one_placement)."""
     envs = dms.environments()
-    paths: set[str] = set()
+    placed: dict[str, list[dict[str, str]]] = {}
     for appset in sorted(APPSET_DIR.glob("*.yaml")):
         for doc in gatelib.read_yaml_all(appset):
             if not isinstance(doc, dict) or doc.get("kind") != "ApplicationSet":
@@ -185,13 +192,14 @@ def kustomize_paths() -> list[str]:
                 # source in another repository is DIRECTORY_OWNERS' to record.
                 if "path" not in src or dms.URL_ANNOTATION not in str(src.get("repoURL", "")):
                     continue
-                for expanded in dms.expansions(str(src["path"]), doc, envs):
-                    local = ROOT / expanded
-                    if "{{" in expanded or not local.is_dir():
-                        continue
-                    if (dms.explicit_type(src) or dms.discovered_type(local)) == "Kustomize":
-                        paths.add(expanded)
-    return sorted(paths)
+                for labels, elements in ra.generator_placements(doc):
+                    for expanded in dms.expand(str(src["path"]), elements, envs):
+                        local = ROOT / expanded
+                        if "{{" in expanded or not local.is_dir():
+                            continue
+                        if (dms.explicit_type(src) or dms.discovered_type(local)) == "Kustomize":
+                            placed.setdefault(expanded, []).append(labels)
+    return {path: ra.one_placement(path, placed[path]) for path in sorted(placed)}
 
 
 def renderings() -> list[Rendering]:
@@ -202,7 +210,7 @@ def renderings() -> list[Rendering]:
         if unit.chart not in ra.SKIP_CHARTS
         for env in ra.ENVIRONMENTS
     ]
-    out += [kustomize_source(path) for path in kustomize_paths()]
+    out += [kustomize_source(path, labels) for path, labels in kustomize_sources().items()]
     out += [catalog_chart(chart, env) for chart in catalog.discover() for env in ra.ENVIRONMENTS]
     return out
 

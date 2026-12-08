@@ -20,6 +20,7 @@ import unittest
 from typing import Any
 from unittest import mock
 
+import yaml
 from gateloader import load
 
 rd = load("check-render-determinism")
@@ -150,8 +151,9 @@ class TheSources(unittest.TestCase):
         self.assertEqual(r.cluster_labels, {"observability/tier": "full"})
 
     def test_an_overlay_builds_with_helm_enabled(self):
-        r = rd.kustomize_source("addons/a/k/overlays/production")
+        r = rd.kustomize_source("addons/a/k/overlays/production", {"observability/tier": "floor"})
         self.assertEqual((r.source, r.env), ("addons/a/k", "production"))
+        self.assertEqual(r.cluster_labels, {"observability/tier": "floor"})
         built = subprocess.CompletedProcess([], 0, CONFIG, "")
         with mock.patch.object(rd.gatelib, "run", return_value=built) as run:
             self.assertEqual(r.render(), ok(CONFIG))
@@ -159,10 +161,10 @@ class TheSources(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], rd.KUSTOMIZE_TIMEOUT)
 
     def test_a_kustomization_with_no_overlays(self):
-        self.assertEqual(rd.kustomize_source("policies/flat").env, "-")
+        self.assertEqual(rd.kustomize_source("policies/flat", {}).env, "-")
 
     def test_a_build_that_fails_says_why(self):
-        r = rd.kustomize_source("addons/a/k/overlays/hub")
+        r = rd.kustomize_source("addons/a/k/overlays/hub", {})
         on_stderr = subprocess.CompletedProcess([], 1, "", "no such resource\n")
         with mock.patch.object(rd.gatelib, "run", return_value=on_stderr):
             self.assertEqual(r.render(), (False, "no such resource", ""))
@@ -182,12 +184,40 @@ class TheSources(unittest.TestCase):
 
 
 class TheKustomizeSources(unittest.TestCase):
-    """kustomize_paths, over a tree of ApplicationSets and stand-ins for the
+    """kustomize_sources, over a tree of ApplicationSets and stand-ins for the
     directory-size gate's source helpers."""
 
     CATALOG = '{{ index .metadata.annotations "gitops/repo-url" }}'
+    FULL = {"observability/tier": "full"}
+    FLOOR = {"observability/tier": "floor"}
+    ONE_GENERATOR = (
+        "kind: ApplicationSet\nspec:\n  generators:\n"
+        "    - clusters: {selector: {matchLabels: {observability/tier: full}}}\n"
+    )
 
-    def paths(self, appset_text: str, sources: list[dict], kinds: dict[str, str]) -> list[str]:
+    @staticmethod
+    def expand(path: str, elements: list[dict], envs: list[str]) -> list[str]:
+        bases = [e["path"] for e in elements] or [None]
+        return [
+            (path.replace("{{ .path }}", base) if base else path).replace("{{ env }}", env)
+            for base in bases
+            for env in envs
+        ]
+
+    @staticmethod
+    def matrix(labels: dict[str, str], *paths: str) -> dict:
+        return {
+            "matrix": {
+                "generators": [
+                    {"clusters": {"selector": {"matchLabels": labels}}},
+                    {"list": {"elements": [{"path": p} for p in paths]}},
+                ]
+            }
+        }
+
+    def placed(
+        self, appset_text: str, sources: list[dict], kinds: dict[str, str]
+    ) -> dict[str, dict[str, str]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
@@ -198,7 +228,7 @@ class TheKustomizeSources(unittest.TestCase):
         dms = types.SimpleNamespace(
             environments=lambda: ["development"],
             sources_of=lambda doc: sources,
-            expansions=lambda path, doc, envs: [path.replace("{{ env }}", e) for e in envs],
+            expand=self.expand,
             explicit_type=lambda src: src.get("type"),
             discovered_type=lambda local: kinds[local.relative_to(root).as_posix()],
             URL_ANNOTATION="gitops/repo-url",
@@ -208,7 +238,10 @@ class TheKustomizeSources(unittest.TestCase):
             mock.patch.object(rd, "APPSET_DIR", root / "applicationsets"),
             mock.patch.object(rd, "dms", dms),
         ):
-            return rd.kustomize_paths()
+            return rd.kustomize_sources()
+
+    def paths(self, appset_text: str, sources: list[dict], kinds: dict[str, str]) -> list[str]:
+        return list(self.placed(appset_text, sources, kinds))
 
     def test_only_in_tree_kustomizations(self):
         sources = [
@@ -221,8 +254,36 @@ class TheKustomizeSources(unittest.TestCase):
             {"repoURL": self.CATALOG, "path": "missing"},  # names no directory
         ]
         kinds = {"k/overlays/development": "Kustomize", "flat": "Directory", "forced": "Directory"}
-        found = self.paths("kind: ApplicationSet\n---\nkind: ConfigMap\n", sources, kinds)
+        found = self.paths(self.ONE_GENERATOR + "---\nkind: ConfigMap\n", sources, kinds)
         self.assertEqual(found, ["forced", "k/overlays/development"])
+
+    def test_an_applicationset_with_no_generator_deploys_nothing(self):
+        sources = [{"repoURL": self.CATALOG, "path": "k"}]
+        self.assertEqual(self.paths("kind: ApplicationSet\n", sources, {"k": "Kustomize"}), [])
+
+    def test_each_overlay_is_placed_by_the_generator_that_names_it(self):
+        doc = {
+            "kind": "ApplicationSet",
+            "spec": {"generators": [self.matrix(self.FULL, "a"), self.matrix(self.FLOOR, "b")]},
+        }
+        sources = [{"repoURL": self.CATALOG, "path": "{{ .path }}/overlays/{{ env }}"}]
+        kinds = {"a/overlays/development": "Kustomize", "b/overlays/development": "Kustomize"}
+        self.assertEqual(
+            self.placed(yaml.safe_dump(doc), sources, kinds),
+            {"a/overlays/development": self.FULL, "b/overlays/development": self.FLOOR},
+        )
+
+    def test_an_overlay_two_generators_place_apart_is_refused(self):
+        doc = {
+            "kind": "ApplicationSet",
+            "spec": {"generators": [self.matrix(self.FULL, "a"), self.matrix(self.FLOOR, "a")]},
+        }
+        sources = [{"repoURL": self.CATALOG, "path": "{{ .path }}/overlays/{{ env }}"}]
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(out):
+            self.placed(yaml.safe_dump(doc), sources, {"a/overlays/development": "Kustomize"})
+        self.assertEqual(caught.exception.code, rd.gatelib.CANNOT_RUN)
+        self.assertIn("a/overlays/development is deployed through generators", out.getvalue())
 
     def test_a_document_that_is_not_an_applicationset(self):
         sources = [{"repoURL": self.CATALOG, "path": "k"}]
@@ -232,6 +293,7 @@ class TheKustomizeSources(unittest.TestCase):
 class EveryRendering(unittest.TestCase):
     def test_units_overlays_and_catalog_charts_in_every_environment(self):
         tier = {"observability/tier": "full"}
+        floor = {"observability/tier": "floor"}
         unit = types.SimpleNamespace(
             path="addons/a/x", chart="x", version="1", namespace="x-ns", cluster_labels=tier
         )
@@ -247,7 +309,9 @@ class EveryRendering(unittest.TestCase):
         chart = types.SimpleNamespace(path="catalog/d/chart")
         with (
             mock.patch.object(rd, "ra", ra),
-            mock.patch.object(rd, "kustomize_paths", return_value=["k/overlays/development"]),
+            mock.patch.object(
+                rd, "kustomize_sources", return_value={"k/overlays/development": floor}
+            ),
             mock.patch.object(rd.catalog, "discover", return_value=[chart]),
         ):
             work = rd.renderings()
@@ -261,9 +325,9 @@ class EveryRendering(unittest.TestCase):
                 ("catalog/d/chart", "hub"),
             ],
         )
-        # A Helm unit's renders carry the clusters its ApplicationSet selects;
-        # an overlay's and a catalog chart's carry none.
-        self.assertEqual([dict(r.cluster_labels) for r in work], [tier, tier, {}, {}, {}])
+        # A Helm unit's renders and an overlay's carry the clusters their
+        # generator selects; a catalog chart's carry none.
+        self.assertEqual([dict(r.cluster_labels) for r in work], [tier, tier, floor, {}, {}])
 
 
 class ComparingTwoPasses(unittest.TestCase):
