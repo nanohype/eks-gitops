@@ -31,8 +31,9 @@ WHAT IS FOLLOWED
     for. The records the page reads:
 
     * Falco: json_output and stdout_output on, each off unless set
-      (userspace/falco/configuration.cpp at 0.45.2), and a DaemonSet container
-      under the name the page selects on;
+      (userspace/falco/configuration.cpp at 0.45.2), a priority floor that
+      admits every priority the page reads, and a DaemonSet container under the
+      name the page selects on;
     * the node agent's one file log receiver: that it reads the path the
       kubelet writes that container's log at, puts the path on each record,
       and parses the record with one container operator, which sets
@@ -41,20 +42,25 @@ WHAT IS FOLLOWED
       v0.166.0); then, on the record's way out, no processor but
       memory_limiter, batch and k8s_attributes, which writes back the name a
       record already carries (addContainerAttributes in
-      processor/k8sattributesprocessor/processor.go);
+      processor/k8sattributesprocessor/processor.go); and on every logs
+      pipeline that takes the receiver, an OTLP gRPC exporter to the floor
+      gateway;
     * the floor gateway's logs pipelines that receive OTLP, under the same
       three processors, and the one awscloudwatchlogs exporter they reach: the
       contract's group, with <cluster> written as CLUSTER_NAME, and raw_log as
       the contract says. With raw_log off the exporter writes each record as
       JSON, its body and its resource under their own keys (logToCWLog in
-      exporter/awscloudwatchlogsexporter/exporter.go).
+      exporter/awscloudwatchlogsexporter/exporter.go), and since no operator
+      but the container parser touches a record, its body is Falco's JSON line
+      as a string: the contract's json-string bodyEncoding.
 
     The counter the ticket reads:
 
     * the node agent's Falco scrape: the labels its relabel rules add to each
       series, that no metric relabel rewrites one, that the processors on its
-      way out leave datapoint attributes alone, and that the receiver keeps the
-      `_total` suffix the contract's name carries;
+      way out leave datapoint attributes alone, that the receiver keeps the
+      `_total` suffix the contract's name carries, and that every metrics
+      pipeline taking the scrape has an OTLP gRPC exporter to the floor gateway;
     * the floor gateway's metrics pipelines that receive OTLP: which ones pass
       the counter, judged by their filter processors, and the awsemf exporter
       it reaches, exactly one;
@@ -70,6 +76,13 @@ WHAT IS FOLLOWED
       targets, what the transforms set, and OTelLib, which awsemf adds for the
       receiver's instrumentation scope.
 
+    An agent's exporter reaches the floor gateway when its endpoint names a
+    Service the gateway's render creates, by a name a pod in the agent's
+    namespace resolves, at a port that lands on an OTLP gRPC receiver the
+    gateway does not bind to loopback. Such a Service counts only when its
+    selector picks the gateway's own pods, and a headless one is reached at the
+    port its target names, since its name resolves to the pods themselves.
+
 WHAT IT DOES NOT READ
     A file log operator other than the container parser, a glob with
     alternation, and a processor on a record's way other than those three are
@@ -77,7 +90,10 @@ WHAT IT DOES NOT READ
     `name == "<metric>"` or `name != "<metric>"`, a transform statement other
     than `set(attributes["<key>"], ...)` at datapoint context, any other
     processor on the counter's way, and any relabel other than a replace, keep
-    or drop. CloudWatch, the filter and the alarms themselves are the
+    or drop. An exporter's endpoint is read as host:port, and a connector is
+    not followed into the pipelines it feeds, so an endpoint written with a
+    scheme and a route through a connector are reported too; neither end's TLS
+    settings are read. CloudWatch, the filter and the alarms themselves are the
     contracts' other half, held in landing-zone.
 
 EXIT STATUS
@@ -88,6 +104,7 @@ EXIT STATUS
 from __future__ import annotations
 
 import importlib.util
+import ipaddress
 import json
 import pathlib
 import re
@@ -149,6 +166,29 @@ LOG_INERT = frozenset({"memory_limiter", "batch", "k8s_attributes", "k8sattribut
 # count. The suffix and the uid stand in for any.
 POD_LOG = "/var/log/pods/{namespace}_{daemonset}-abcde_{uid}/{container}/0.log"
 POD_UID = "00000000-0000-0000-0000-000000000000"
+# The OTLP gRPC exporter as collector v0.166.0 registers it, and its deprecated
+# name (exporter/otlpexporter/metadata.yaml in the core collector).
+OTLP_EXPORTERS = frozenset({"otlp_grpc", "otlp"})
+# Every name a pod resolves a Service by from any namespace, through the search
+# path in its resolv.conf; one in the Service's own namespace also resolves the
+# bare name, SERVICE_HOST_LOCAL.
+SERVICE_HOSTS = (
+    "{name}.{namespace}",
+    "{name}.{namespace}.svc",
+    "{name}.{namespace}.svc.cluster.local",
+)
+SERVICE_HOST_LOCAL = "{name}"
+# The OTLP receiver's gRPC bind when its config names none (newDefaultProtocols
+# in receiver/otlpreceiver/generated_config.go in the core collector at
+# v0.166.0), which answers only its own pod.
+GRPC_DEFAULT = "localhost:4317"
+WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet"})
+# Falco's priority floor when its config sets none: configuration.cpp at 0.45.2
+# reads `priority` with this default, so every rule loads.
+FALCO_DEFAULT_FLOOR = "debug"
+# The one body the page's filter reads: Falco's JSON line, carried as a string
+# in the record the exporter writes, which CloudWatch decodes before matching.
+BODY_ENCODINGS = frozenset({"json-string"})
 
 
 def _load(name: str, file: str) -> ModuleType:
@@ -205,6 +245,8 @@ class PageContract:
     container_attribute: str
     container: str
     json_output: bool
+    priorities: tuple[str, ...]
+    body_encoding: str
 
 
 def load_page_contract(path: pathlib.Path = PAGE_CONTRACT) -> PageContract | str:
@@ -220,12 +262,28 @@ def load_page_contract(path: pathlib.Path = PAGE_CONTRACT) -> PageContract | str
             container_attribute=str(raw["containerAttribute"]),
             container=str(raw["container"]),
             json_output=raw["jsonOutput"],
+            priorities=tuple(str(p) for p in listed(raw["priorities"])),
+            body_encoding=str(raw["bodyEncoding"]),
         )
     except (KeyError, TypeError) as exc:
         return f"{path.name} lacks or misshapes a field the gate reads: {exc}"
     if not isinstance(page.raw_log, bool) or not isinstance(page.json_output, bool):
         return f"{path.name}: rawLog and jsonOutput must be booleans"
+    if page.body_encoding not in BODY_ENCODINGS:
+        return (
+            f"{path.name}: bodyEncoding {page.body_encoding!r} is not one this gate holds "
+            f"({', '.join(sorted(BODY_ENCODINGS))})"
+        )
+    if page.raw_log or not page.json_output:
+        return f"{path.name}: a json-string body needs rawLog false and jsonOutput true"
     return page
+
+
+def listed(value: Any) -> list:
+    """`value` when it is a list; a string or a scalar is not read as one."""
+    if not isinstance(value, list):
+        raise TypeError(f"{value!r} is not a list")
+    return value
 
 
 def collector_config(manifest: str) -> dict | None:
@@ -244,7 +302,7 @@ def kind(component: str) -> str:
     return component.split("/", 1)[0]
 
 
-def agent_route(cfg: dict, metric: str) -> tuple[set[str], list[str]]:
+def agent_route(cfg: dict, metric: str, endpoints: set[str]) -> tuple[set[str], list[str]]:
     """(labels the Falco scrape adds to each series, findings) in the agent's config."""
     findings: list[str] = []
     receivers = cfg.get("receivers") or {}
@@ -292,7 +350,12 @@ def agent_route(cfg: dict, metric: str) -> tuple[set[str], list[str]]:
                     f"the agent's {pipeline_name} pipeline runs {processor} on the scraped "
                     f"counter, which this gate does not follow"
                 )
-    return targets, findings
+    return targets, findings + unexported(cfg, name, endpoints, metric)
+
+
+def falco_floor(falco: Mapping[str, Any]) -> str:
+    """The priority floor Falco loads rules at under the config `falco`."""
+    return str(falco.get("priority", FALCO_DEFAULT_FLOOR))
 
 
 def falco_logs(docs: Iterable[Mapping[str, Any]], namespace: str, container: str) -> list[str]:
@@ -329,6 +392,15 @@ def falco_output(
             "Falco's stdout_output is not enabled, so no event reaches the container log the "
             "node agent reads"
         )
+    floor = falco_floor(falco)
+    for priority in page.priorities:
+        if rulesets.rank(priority) < 0:
+            findings.append(f"the page reads priority {priority!r}, which Falco does not write")
+        elif rulesets.rank(floor) < rulesets.rank(priority):
+            findings.append(
+                f"Falco's priority floor is {floor!r}, so it writes no {priority} event for the "
+                f"page to read"
+            )
     paths = falco_logs(docs, namespace, page.container)
     if not paths:
         findings.append(
@@ -336,6 +408,98 @@ def falco_output(
             f"page selects on"
         )
     return paths, findings
+
+
+def container_port(template: Mapping[str, Any], target: Any) -> str:
+    """The port a Service's targetPort names on a pod template, as a string."""
+    for container in ((template.get("spec") or {}).get("containers")) or []:
+        for port in (container or {}).get("ports") or []:
+            if port.get("name") == target:
+                return str(port.get("containerPort"))
+    return str(target)
+
+
+def loopback(host: str) -> bool:
+    """Whether a receiver bound to `host` answers only its own pod."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def gateway_endpoints(
+    cfg: dict, docs: Iterable[Mapping[str, Any]], namespace: str, client: str
+) -> set[str]:
+    """Every host:port at which a pod in `client` reaches the floor gateway's OTLP gRPC receivers."""
+    ports = set()
+    for name, receiver in (cfg.get("receivers") or {}).items():
+        protocols = (receiver or {}).get("protocols") or {}
+        if kind(name) != "otlp" or "grpc" not in protocols:
+            continue
+        bind = str((protocols["grpc"] or {}).get("endpoint") or GRPC_DEFAULT)
+        host, _, port = bind.rpartition(":")
+        if not loopback(host):
+            ports.add(port)
+    docs = list(docs)
+    templates = [
+        (doc.get("spec") or {}).get("template") or {}
+        for doc in docs
+        if doc.get("kind") in WORKLOADS
+    ]
+    endpoints = set()
+    for doc in docs:
+        spec = doc.get("spec") or {}
+        selector = spec.get("selector") or {}
+        if doc.get("kind") != "Service" or not selector:
+            continue
+        template = next(
+            (
+                t
+                for t in templates
+                if selector.items() <= ((t.get("metadata") or {}).get("labels") or {}).items()
+            ),
+            None,
+        )
+        if template is None:
+            continue
+        meta = doc.get("metadata") or {}
+        where = meta.get("namespace") or namespace
+        hosts = SERVICE_HOSTS + ((SERVICE_HOST_LOCAL,) if where == client else ())
+        headless = spec.get("clusterIP") == "None"
+        for port in spec.get("ports") or []:
+            target = container_port(template, port.get("targetPort", port.get("port")))
+            if target in ports:
+                at = target if headless else port.get("port")
+                endpoints |= {
+                    f"{host.format(name=meta.get('name'), namespace=where)}:{at}" for host in hosts
+                }
+    return endpoints
+
+
+def unexported(cfg: dict, receiver: str, endpoints: set[str], what: str) -> list[str]:
+    """Findings on each pipeline taking `receiver` that exports to no floor gateway.
+
+    The collector refuses a receiver in a pipeline of a signal it does not
+    carry, so the pipelines that take it are all of the one signal it reads.
+    """
+    exporters = cfg.get("exporters") or {}
+    findings = []
+    for pipeline_name, pipeline in ((cfg.get("service") or {}).get("pipelines") or {}).items():
+        if receiver not in (pipeline.get("receivers") or []):
+            continue
+        names = [str(e) for e in pipeline.get("exporters") or []]
+        if not any(
+            kind(e) in OTLP_EXPORTERS
+            and str((exporters.get(e) or {}).get("endpoint", "")) in endpoints
+            for e in names
+        ):
+            findings.append(
+                f"the agent's {pipeline_name} pipeline sends {what} to {', '.join(names)}, none of "
+                f"them an OTLP gRPC exporter to the floor gateway"
+            )
+    return findings
 
 
 def unread(receiver: Mapping[str, Any], path: str) -> str | None:
@@ -354,7 +518,9 @@ def unread(receiver: Mapping[str, Any], path: str) -> str | None:
     return None
 
 
-def agent_log_route(cfg: dict, page: PageContract, paths: Iterable[str]) -> list[str]:
+def agent_log_route(
+    cfg: dict, page: PageContract, paths: Iterable[str], endpoints: set[str]
+) -> list[str]:
     """Findings on how Falco's records leave the node, in the agent's config."""
     receivers = cfg.get("receivers") or {}
     found = [(n, r or {}) for n, r in receivers.items() if kind(n) in LOG_RECEIVERS]
@@ -411,7 +577,7 @@ def agent_log_route(cfg: dict, page: PageContract, paths: Iterable[str]) -> list
                     f"the agent's {pipeline_name} pipeline runs {processor} on Falco's records, "
                     f"which this gate does not follow"
                 )
-    return findings
+    return findings + unexported(cfg, name, endpoints, "Falco's records")
 
 
 def gateway_log_route(cfg: dict, page: PageContract) -> tuple[str, list[str]]:
@@ -645,7 +811,8 @@ def dimensions(rule: Rule, targets: Iterable[str], sets: Iterable[str]) -> int:
     )
 
 
-def render_config(unit: Any, env: str) -> dict:
+def render_unit(unit: Any, env: str) -> tuple[dict, list[dict]]:
+    """A unit's collector config, and every object its render holds."""
     ok, message, manifest = ra.template(unit, env)
     if not ok:
         sys.exit(gatelib.cannot_read(f"the {env} render of {unit.path}", [message]))
@@ -656,7 +823,8 @@ def render_config(unit: Any, env: str) -> dict:
                 f"the {env} render of {unit.path}", ["no ConfigMap carries a `relay` config"]
             )
         )
-    return cfg
+    docs = yaml.load_all(manifest, Loader=ra._ManifestLoader)
+    return cfg, [doc for doc in docs if isinstance(doc, dict)]
 
 
 def main() -> int:
@@ -686,23 +854,31 @@ def main() -> int:
     widest: tuple[int, str, str] = (0, "", "")
     exporter = logs_exporter = ""
     for env in envs:
-        agent_cfg = render_config(units[AGENT], env)
-        gateway_cfg = render_config(units[GATEWAY], env)
+        agent_cfg, _ = render_unit(units[AGENT], env)
+        gateway_cfg, gateway_docs = render_unit(units[GATEWAY], env)
+        endpoints = gateway_endpoints(
+            gateway_cfg, gateway_docs, units[GATEWAY].namespace, units[AGENT].namespace
+        )
+        if not endpoints:
+            findings.append(
+                f"{env}: the floor gateway renders no Service that reaches its OTLP gRPC "
+                f"receiver, so neither route arrives at it"
+            )
         docs = rulesets.manifest(archive, env)
         falco, falcoctl = rulesets.configs(docs, env)
         paths, found = falco_output(falco, docs, page, units[FALCO].namespace)
         findings += [f"{env}: {f}" for f in found]
-        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths)]
+        findings += [f"{env}: {f}" for f in agent_log_route(agent_cfg, page, paths, endpoints)]
         logs_exporter, found = gateway_log_route(gateway_cfg, page)
         findings += [f"{env}: {f}" for f in found]
-        targets, found = agent_route(agent_cfg, contract.metric)
+        targets, found = agent_route(agent_cfg, contract.metric, endpoints)
         findings += [f"{env}: {f}" for f in found]
         route, found = gateway_route(gateway_cfg, contract)
         findings += [f"{env}: {f}" for f in found]
         if route is None:
             continue
         exporter = route.exporter
-        rules = loaded_rules(rule_texts(falco, falcoctl, env), str(falco.get("priority", "")))
+        rules = loaded_rules(rule_texts(falco, falcoctl, env), falco_floor(falco))
         if not rules:
             findings.append(f"{env}: Falco loads no rule, so there is no series to count")
         for name, rule in sorted(rules.items()):

@@ -406,9 +406,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   no Grafana rules. There landing-zone pages on Falco's event records, which
   the floor gateway writes to the cluster's CloudWatch Logs group, and opens a
   ticket from the same counter, which the gateway writes to CloudWatch.
-  `contracts/falco-floor-page.json` records the log group, the form of a record
-  and the container name the page reads, and `contracts/falco-floor-alarm.json`
-  the namespace, name and dimensions the ticket alarm reads.
+  `contracts/falco-floor-page.json` records the log group, the form of a record,
+  the container name and the priorities the page reads, and
+  `contracts/falco-floor-alarm.json` the namespace, name and dimensions the
+  ticket alarm reads.
   `scripts/check-falco-floor-alarm.py` holds the node agent, the floor gateway
   and Falco to both, and the gateway to keeping a series' first value, which for
   this counter is the rule's first match on that node.

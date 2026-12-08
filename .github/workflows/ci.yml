@@ -752,12 +752,14 @@ jobs:
       # opens a ticket from Falco's rule-match counter where the floor gateway
       # writes it (contracts/falco-floor-alarm.json). Each way either breaks is
       # silent. A record lands in another group, raw, or without its container's
-      # name; Falco writes its events as text or not to stdout; the counter
-      # arrives under another name or namespace, without a dimension the alarm
-      # selects on, past CloudWatch's dimension limit, or with a rule's first
-      # match dropped as a baseline. The gate follows Falco's log from the
-      # agent's file receiver, and the counter from its scrape, to the exporter
-      # each reaches, for every rule Falco loads.
+      # name; Falco writes its events as text or not to stdout, or loads no rule
+      # at a priority the page reads; the node agent sends either one somewhere
+      # other than the floor gateway; the counter arrives under another name or
+      # namespace, without a dimension the alarm selects on, past CloudWatch's
+      # dimension limit, or with a rule's first match dropped as a baseline. The
+      # gate follows Falco's log from the agent's file receiver, and the counter
+      # from its scrape, through the gateway to the exporter each reaches, for
+      # every rule Falco loads.
       #
       # It reads Falco's rule sets from ghcr.io through the rule-floor gate's
       # code, so it needs the network and is exempted in scripts/tests/controls.py;
