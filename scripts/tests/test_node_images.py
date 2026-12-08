@@ -2,8 +2,8 @@
 
 An EC2NodeClass that selects an unpinned image moves every environment's nodes
 on the day AWS publishes one; two releases in one environment cannot be promoted
-as one; and a later environment running a release an earlier one has not skips
-the promotion order. Each verdict is held here against renders built in the test.
+as one; and a later environment running a newer release than the one before it
+breaks the promotion order. Each verdict is held here against renders built in the test.
 """
 
 from __future__ import annotations
@@ -150,7 +150,9 @@ class Problems(unittest.TestCase):
                 self.assertIn(
                     f"{later} runs Bottlerocket {versions[later]}, ahead of {earlier}'s", problem
                 )
-                self.assertIn(f"only once {earlier} has run it", problem)
+                self.assertIn(
+                    f"so {later} waits until {earlier} runs {versions[later]} or newer", problem
+                )
 
     def test_two_releases_in_one_environment_are_reported(self):
         classes = [

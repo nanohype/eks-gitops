@@ -47,7 +47,7 @@ patches:
               karpenter.sh/discovery: development-platform
         tags:
           Environment: development
-        # Development's Bottlerocket release: the first environment a new release reaches.
+        # Development's Bottlerocket release: first in the promotion order, so never older than staging's.
         # Every class takes it; see base/ec2nodeclass.yaml.
         amiSelectorTerms:
           - alias: bottlerocket@v1.71.0

@@ -41,7 +41,7 @@ patches:
               karpenter.sh/discovery: staging-platform
         tags:
           Environment: staging
-        # Staging's Bottlerocket release: a release reaches it after development and before production.
+        # Staging's Bottlerocket release: never newer than development's, never older than production's.
         # Every class takes it; see base/ec2nodeclass.yaml.
         amiSelectorTerms:
           - alias: bottlerocket@v1.71.0

@@ -176,8 +176,9 @@ def problems(classes: Sequence[NodeClass]) -> list[str]:
         if earlier in newest and later in newest and newest[later] > newest[earlier]:
             out.append(
                 f"{later} runs Bottlerocket {named(newest[later])}, ahead of {earlier}'s "
-                f"{named(newest[earlier])}. A release reaches {later} only once {earlier} "
-                "has run it."
+                f"{named(newest[earlier])}. No environment runs a release newer than the "
+                f"one before it in the promotion order, so {later} waits until {earlier} "
+                f"runs {named(newest[later])} or newer."
             )
     present = {c.env for c in classes}
     for env in PROMOTION:
