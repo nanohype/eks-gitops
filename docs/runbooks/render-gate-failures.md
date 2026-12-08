@@ -1,6 +1,6 @@
 # Runbook — Render-Gate Failures on PRs
 
-**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders every kustomize root (per environment: development, staging, production, hub) plus the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice.
+**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders every kustomize root (per environment: development, staging, production, hub) plus the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice, and its node-image step, which holds every EC2NodeClass to a pinned release and the promotion order.
 
 ## Symptoms
 
@@ -9,6 +9,7 @@
 - `Rendered images carry no unacknowledged CRITICAL` exits 2 with "these images could not be scanned"
 - `Assume the ECR Public pull role` or `Log in to public.ecr.aws` fails in `Pinned chart archives` or `Rendered images carry no unacknowledged CRITICAL`
 - `Helm-render (every addon × every env)` fails at "Every render of the same tree is the same render"
+- `Helm-render (every addon × every env)` fails at "Every node image is a pinned release, promoted in order"
 - The PR summary comment shows a red row
 
 ## Diagnosis
@@ -63,6 +64,8 @@ The cache is keyed on `applicationsets/*.yaml` and `scripts/registry.py`. The `c
 
 **Render determinism (`helm-render`)** — `scripts/check-render-determinism.py` (`task validate:render-determinism`) renders every Helm unit, in-tree Kustomize source and catalog chart twice per environment and compares the two passes object by object. A line naming an object that "renders differently each time at" some paths is a chart generating a value at render time: under `helm template` its `lookup` finds nothing, so it generates a seed or a certificate on every repo-server render, and self-heal replaces the live one each time. The paths say which fields changed; a listed object fails too when a field its entry does not name changes. A line saying `NONDETERMINISTIC` lists an object that "renders identically every time" or "no longer renders", a path "no render changes", or a source "nothing here renders", is an entry whose fix has landed. A render that names one object twice fails as well, since the API server keeps only one of them. Exit 2 means a render did not complete, and names it.
 
+**Node images (`helm-render`)** — `scripts/check-node-images.py` (`task validate:node-images`) renders the same sources and reads the AMI selector of every EC2NodeClass each environment receives. A line saying a class "selects its image by" something "not by one alias naming a Bottlerocket release" is an unpinned image: `bottlerocket@latest`, another family, or an id, name or tag term. "runs more than one Bottlerocket release" names classes in one environment on different releases. A line saying an environment "runs Bottlerocket vX, ahead of" the one before it is a release that skipped a stage: development, then staging, then production. Exit 2 means a render did not complete, or that no render held an EC2NodeClass at all.
+
 **Image scan (`image-vulnerabilities`)** — `scripts/check-image-vulnerabilities.py` scans each image the production render carries with trivy. An image trivy could not scan exits 2, named with the charts that render it, why, and the end of trivy's stderr. A registry refusing trivy with a 429 or a 5xx (`TOOMANYREQUESTS`, `UNAVAILABLE`, or `unexpected status code <status>` in that stderr), and a transfer cut off before a layer arrived whole (`unexpected EOF`), have already been tried `SCAN_ATTEMPTS` times, each wait printed as "attempt <n> of <attempts> ended with …"; re-run the job. Any other stderr — `DENIED`, `MANIFEST_UNKNOWN`, a 401 or 404 — is a fact about the reference and is reported on the first attempt.
 
 **Misconfiguration gate (trivy config)** — runs over `rendered/`, so every finding reflects post-templating truth with values applied. MEDIUM and above fails the build. The finding ID (`KSV-*`/`AVD-*`) plus the rendered file name tell you which addon and which check.
@@ -91,6 +94,8 @@ The cache is keyed on `applicationsets/*.yaml` and `scripts/registry.py`. The `c
 **A pin the registry ruled out (exit 1): fix the pin.** Move `chartVersion` to a version the source lists, or point the source at where the chart moved. An HTTPS repository whose index publishes no digest for the pinned version cannot be verified, so the pin moves to a version or a source that publishes one.
 
 **A value generated at render time: give the chart the value.** Most charts that generate one take it from outside instead: an `existingSecret` for a seed or a password, cert-manager for a webhook's serving certificate (the chart's cert-manager switch, which also points the webhook's caBundle at the CA cert-manager injects). Listing the object in `NONDETERMINISTIC` is for a chart that offers no such option, and the entry says why it differs and what removes it. An entry whose fix has landed is deleted in the same change: the gate fails while it remains.
+
+**A node image out of order: promote the earlier environment first.** Renovate proposes each environment's Bottlerocket pin in a pull request of its own (`bottlerocket (development)`, `(staging)` and `(production)`), each once the release is old enough for that environment. A staging or production pull request that fails here waits on the earlier environment's, and passes once that one merges and Renovate rebases it. An unpinned class takes the pin its environment's overlay or the base already carries, never `latest`.
 
 **kubeconform skips** follow the same discipline in `DEFAULT_SKIP` in `scripts/kubeconform-scan.sh`: per-kind, commented with the concrete schema/CRD mismatch, nothing broader.
 

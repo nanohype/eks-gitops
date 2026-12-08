@@ -136,6 +136,19 @@
       "datasourceTemplate": "custom.grafana-dashboards",
       "depNameTemplate": "grafana.com/dashboards/{{{packageName}}}",
       "versioningTemplate": "regex:^(?<major>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "The Bottlerocket release every EC2NodeClass selects, written as Karpenter's AMI alias bottlerocket@vX.Y.Z. Each environment has a slot of its own: production's in the karpenter-resources base, development's and staging's in their overlays. Karpenter strips the v and reads that release's image from SSM, so the GitHub release tag is the version.",
+        "check-renovate-coverage.py holds every Bottlerocket alias in the tree to this manager, and check-node-images.py holds the classes the fleet renders to a pinned release and the promotion order."
+      ],
+      "managerFilePatterns": ["/^addons/operations/karpenter-resources/(base|overlays/[^/]+)/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "bottlerocket@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "bottlerocket-os/bottlerocket"
     }
   ],
   "packageRules": [
@@ -363,6 +376,27 @@
       ],
       "matchDatasources": ["custom.grafana-dashboards"],
       "groupName": "grafana.com dashboards"
+    },
+    {
+      "description": [
+        "A Bottlerocket release reaches development first, staging next and production last, each environment's pin in a pull request of its own once the release is old enough for it. A node image change replaces every node Karpenter launched in that environment, so it rides no batch.",
+        "Development keeps the org preset's three-day floor, staging waits a week and production two. check-node-images.py fails a pull request that puts an environment ahead of the one before it, so a staging or production pull request waits until the environment before it has the release."
+      ],
+      "matchDepNames": ["bottlerocket-os/bottlerocket"],
+      "matchFileNames": ["addons/operations/karpenter-resources/overlays/development/**"],
+      "groupName": "bottlerocket (development)"
+    },
+    {
+      "matchDepNames": ["bottlerocket-os/bottlerocket"],
+      "matchFileNames": ["addons/operations/karpenter-resources/overlays/staging/**"],
+      "groupName": "bottlerocket (staging)",
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "matchDepNames": ["bottlerocket-os/bottlerocket"],
+      "matchFileNames": ["addons/operations/karpenter-resources/base/**"],
+      "groupName": "bottlerocket (production)",
+      "minimumReleaseAge": "14 days"
     }
   ]
 }

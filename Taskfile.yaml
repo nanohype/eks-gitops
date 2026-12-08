@@ -245,6 +245,11 @@ tasks:
     cmds:
       - ./scripts/check-render-determinism.py
 
+  validate:node-images:
+    desc: "Node-image gate — every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, promoted development, staging, production"
+    cmds:
+      - ./scripts/check-node-images.py
+
   validate:label-values:
     desc: "Label-value gate — every k8s label value satisfies the API server's grammar"
     cmds:
@@ -302,7 +307,7 @@ tasks:
   validate:
     desc: >-
       Run every gate this repo can run offline — lint, build, helm-render, schema,
-      sync waves, render determinism, label values, appset render, policy admission,
+      sync waves, render determinism, node images, label values, appset render, policy admission,
       pod security, the Druid runtime, and the reference/derivation gates
     deps:
       - lint:yaml
@@ -314,6 +319,7 @@ tasks:
       - validate:appset-schema
       - validate:sync-waves
       - validate:render-determinism
+      - validate:node-images
       - validate:label-values
       - validate:appset-render
       - validate:policy-admission

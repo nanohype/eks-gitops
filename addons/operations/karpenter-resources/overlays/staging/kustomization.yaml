@@ -41,6 +41,10 @@ patches:
               karpenter.sh/discovery: staging-platform
         tags:
           Environment: staging
+        # Staging's Bottlerocket release: a release reaches it after development and before production.
+        # Every class takes it; see base/ec2nodeclass.yaml.
+        amiSelectorTerms:
+          - alias: bottlerocket@v1.71.0
     # Every EC2NodeClass in the base: the default class and the druid class.
     target:
       kind: EC2NodeClass

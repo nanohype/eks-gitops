@@ -1095,6 +1095,12 @@ jobs:
       # object; what differs must be listed, with what removes it.
       - name: Every render of the same tree is the same render
         run: ./scripts/check-render-determinism.py
+      # A node image moves only as a commit, and a release reaches development,
+      # staging and production in that order. Every EC2NodeClass the fleet
+      # renders must name a pinned Bottlerocket release, and no environment may
+      # run one the environment before it has not.
+      - name: Every node image is a pinned release, promoted in order
+        run: ./scripts/check-node-images.py
       # Tag immutability is a fact about the commit under test, so it blocks
       # here. What the image CONTAINS is a separate question with a separate
       # job — image-vulnerabilities — because it has to pull every image and is

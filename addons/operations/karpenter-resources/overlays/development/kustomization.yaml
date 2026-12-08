@@ -47,6 +47,10 @@ patches:
               karpenter.sh/discovery: development-platform
         tags:
           Environment: development
+        # Development's Bottlerocket release: the first environment a new release reaches.
+        # Every class takes it; see base/ec2nodeclass.yaml.
+        amiSelectorTerms:
+          - alias: bottlerocket@v1.71.0
     # Every EC2NodeClass in the base: the default class and the druid class.
     target:
       kind: EC2NodeClass

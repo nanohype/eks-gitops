@@ -1178,7 +1178,14 @@ class TheNonChartPinFamilies(unittest.TestCase):
 
     DASHBOARD = "kind: GrafanaDashboard\nspec:\n  grafanaCom:\n    id: 1860\n    revision: 46\n"
 
-    def workspace(self, cfg, ci=None, crds=None, gomod=None, no_pins=True, dashboard=None):
+    NODECLASS = (
+        "kind: EC2NodeClass\nspec:\n  amiSelectorTerms:\n    - alias: bottlerocket@v1.71.0\n"
+    )
+    NODECLASS_REL = "addons/operations/karpenter-resources/base/ec2nodeclass.yaml"
+
+    def workspace(
+        self, cfg, ci=None, crds=None, gomod=None, no_pins=True, dashboard=None, nodeclass=None
+    ):
         root = pathlib.Path(tempfile.mkdtemp())
         (root / "renovate.json").write_text(json.dumps(cfg))
         for rel, body in (
@@ -1191,6 +1198,7 @@ class TheNonChartPinFamilies(unittest.TestCase):
             ("applicationsets/rendertest/go.mod", gomod if gomod is not None else self.GOMOD),
             ("scripts/kubeconform-scan.sh", self.SCAN),
             ("dashboards/base/board.yaml", dashboard if dashboard is not None else self.DASHBOARD),
+            (self.NODECLASS_REL, nodeclass if nodeclass is not None else self.NODECLASS),
         ):
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1223,10 +1231,10 @@ class TheNonChartPinFamilies(unittest.TestCase):
 
     def test_each_family_is_counted(self):
         """The workspace carries one pin per family, so each family adds one: the
-        listed ones, its one Go module and its one dashboard."""
+        listed ones, its one Go module, its one dashboard and its one node class."""
         seen, failures = self.verdict(self.workspace(self.config()))
         self.assertEqual(failures, [])
-        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 2)
+        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 3)
 
     def test_every_go_module_in_the_tree_is_held_but_a_fixture(self):
         """Derived, not listed: a second module is read without anyone naming it,
@@ -1244,7 +1252,7 @@ class TheNonChartPinFamilies(unittest.TestCase):
         self.assertEqual(rels, ["applicationsets/rendertest/go.mod", "scripts/podsecurity/go.mod"])
         seen, failures = self.verdict(root)
         self.assertEqual(failures, [])
-        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 3)
+        self.assertEqual(seen, len(cov.OTHER_FAMILIES) + 4)
 
     def test_a_tree_with_no_go_module_is_vacuous_not_clean(self):
         root = self.workspace(self.config())
@@ -1306,6 +1314,62 @@ class TheNonChartPinFamilies(unittest.TestCase):
         seen, failures = self.verdict(ROOT)
         self.assertEqual(failures, [])
         self.assertGreaterEqual(seen, len(families))
+
+    def bottlerocket_manager(self, cfg):
+        [manager] = [
+            m for m in cfg["customManagers"] if m.get("depNameTemplate") == cov.NODE_IMAGE_PACKAGE
+        ]
+        return manager
+
+    def test_a_node_image_needs_the_bottlerocket_manager(self):
+        cfg = self.config()
+        cfg["customManagers"].remove(self.bottlerocket_manager(cfg))
+        _, failures = self.verdict(self.workspace(cfg))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            f"{self.NODECLASS_REL}: Bottlerocket node image bottlerocket@v1.71.0 is read as "
+            "bottlerocket-os/bottlerocket by no customManager",
+            failures[0],
+        )
+
+    def test_a_node_image_naming_no_release_is_reported(self):
+        """latest is a pin nothing can move, so it is reported where it is written."""
+        latest = self.NODECLASS.replace("v1.71.0", "latest")
+        _, failures = self.verdict(self.workspace(self.config(), nodeclass=latest))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            f"{self.NODECLASS_REL}: Bottlerocket node image bottlerocket@latest names no "
+            "release, so no manager can move it",
+            failures[0],
+        )
+
+    def test_a_node_image_the_manager_does_not_open_is_reported(self):
+        cfg = self.config()
+        self.bottlerocket_manager(cfg)["managerFilePatterns"] = [
+            "/^addons/operations/karpenter-resources/overlays/.+\\.ya?ml$/"
+        ]
+        _, failures = self.verdict(self.workspace(cfg))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("none of the managerFilePatterns it runs with reaches that file", failures[0])
+
+    def test_a_tree_naming_no_node_image_is_vacuous_not_clean(self):
+        _, failures = self.verdict(self.workspace(self.config(), nodeclass="kind: EC2NodeClass\n"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("no file under addons/ or catalog/ names a Bottlerocket image", failures[0])
+
+    def test_every_shipped_node_image_is_watched(self):
+        families = cov.node_image_families()
+        self.assertEqual(
+            {f.rel for f in families},
+            {
+                "addons/operations/karpenter-resources/base/ec2nodeclass.yaml",
+                "addons/operations/karpenter-resources/base/ec2nodeclass-druid.yaml",
+                "addons/operations/karpenter-resources/overlays/development/kustomization.yaml",
+                "addons/operations/karpenter-resources/overlays/staging/kustomization.yaml",
+            },
+        )
+        _, failures = self.verdict(ROOT)
+        self.assertEqual(failures, [])
 
     def test_a_family_whose_file_is_gone_is_reported(self):
         root = self.workspace(self.config())
