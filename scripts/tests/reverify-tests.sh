@@ -4461,6 +4461,59 @@ rejects "policy: admit before Kyverno reports the policy ready" test_digest_rewr
   test_a_policy_never_reported_ready_cannot_run
 res $F
 
+# Kyverno's values name a PriorityClass the catalog installs before it. Without
+# the class the API server refuses every Kyverno pod, so the classes are read
+# from the element that installs them, at the overlay the values are read for,
+# applied first, and a refusal of them ends the run.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("create_cluster\ninstall_priority_classes\ninstall_kyverno\n",
+              "create_cluster\ninstall_kyverno\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "priority classes: install Kyverno without them" test_digest_rewrite_run \
+  test_every_overlay_holding_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    || cannot_run "the API server refused the PriorityClasses',
+              '    || : "the API server refused the PriorityClasses', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "priority classes: install Kyverno past a refusal of them" test_digest_rewrite \
+  test_priority_classes_the_api_server_refused_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('PRIORITY_CLASSES="$ROOT/$PRIORITY_PATH/overlays/production"',
+              'PRIORITY_CLASSES="$ROOT/$PRIORITY_PATH/overlays/development"', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "priority classes: apply another environment's overlay" test_digest_rewrite_run \
+  test_every_overlay_holding_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if n.get("appName") == "priority-classes" and n.get("path"):',
+              'if n.get("path"):', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "priority classes: take the first element's path" test_digest_rewrite_run \
+  test_every_overlay_holding_passes \
+  test_an_appset_with_no_priority_classes_element_refuses
+res $F
+
 # The configuration gates, each reverted at the decision its verdict rests on.
 F=scripts/check-ai-config.py
 
