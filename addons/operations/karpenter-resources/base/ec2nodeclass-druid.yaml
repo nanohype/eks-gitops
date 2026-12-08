@@ -11,8 +11,9 @@ metadata:
   # see.
   name: druid
 spec:
+  # The same release as the default class, moved with it; see ec2nodeclass.yaml.
   amiSelectorTerms:
-    - alias: bottlerocket@latest
+    - alias: bottlerocket@v1.71.0
   # Template defaults, always overridden, as in ec2nodeclass.yaml.
   role: "${CLUSTER_NAME}-karpenter-node"
   subnetSelectorTerms:
