@@ -12,12 +12,16 @@ import (
 )
 
 // The dashboards ApplicationSet sets AgentBudgetSpendUnreadable's severity from
-// the cluster Secret's environment label: page in production, where an unread
-// budget guards live spend, and ticket on every other cluster. The patch replaces
-// the severity of the first rule in the agent-platform-budget-read group, so it
-// is right only while that group holds that one rule. These tests render the
-// committed patch the way the ApplicationSet controller does, for every
-// environment, and hold the group to the rule the patch names.
+// the cluster Secret's environment label: ticket on hub, development and staging,
+// where BudgetPolicies may run with no cost pipeline by design, and page on every
+// other cluster, production and any cluster whose label is missing, empty or
+// unknown. `index` reads a missing label as "", which missingkey=error does not
+// catch, so a template that named production alone would ticket on all of those.
+// The patch replaces the severity of the first rule in the
+// agent-platform-budget-read group, so it is right only while that group holds
+// that one rule. These tests render the committed patch the way the
+// ApplicationSet controller does, for every environment and for labels that
+// drifted, and hold the group to the rule the patch names.
 
 const (
 	budgetReadGroup    = "agent-platform-budget-read"
@@ -27,20 +31,34 @@ const (
 
 func TestBudgetReadSeverityFollowsTheEnvironment(t *testing.T) {
 	patch := loadDashboardsPatch(t, "GrafanaAlertRuleGroup", budgetReadGroup)
-	for env, want := range map[string]string{
-		"production":  "page",
-		"staging":     "ticket",
-		"development": "ticket",
-		"hub":         "ticket",
+	for _, tc := range []struct {
+		name     string
+		env      string
+		labelled bool
+		want     string
+	}{
+		{"production", "production", true, "page"},
+		{"staging", "staging", true, "ticket"},
+		{"development", "development", true, "ticket"},
+		{"hub", "hub", true, "ticket"},
+		// A label that drifted pages: an unread budget is better paged than missed.
+		{"no environment label", "", false, "page"},
+		{"an empty environment label", "", true, "page"},
+		{"prod", "prod", true, "page"},
+		{"Production", "Production", true, "page"},
+		{"an unknown environment", "sandbox", true, "page"},
 	} {
-		t.Run(env, func(t *testing.T) {
-			labels := map[string]string{"environment": env, "cluster_name": "alpha", "region": "us-west-2"}
+		t.Run(tc.name, func(t *testing.T) {
+			labels := map[string]string{"cluster_name": "alpha", "region": "us-west-2"}
+			if tc.labelled {
+				labels["environment"] = tc.env
+			}
 			ops := renderPatch(t, patch, labels, map[string]string{})
 			if len(ops) != 1 || ops[0].Op != "replace" || ops[0].Path != budgetReadSeverity {
 				t.Fatalf("the patch renders %+v, want one replace of %s", ops, budgetReadSeverity)
 			}
-			if ops[0].Value != want {
-				t.Fatalf("on a %s cluster the patch sets severity %v, want %s", env, ops[0].Value, want)
+			if ops[0].Value != tc.want {
+				t.Fatalf("with %s the patch sets severity %v, want %s", tc.name, ops[0].Value, tc.want)
 			}
 		})
 	}
@@ -75,7 +93,7 @@ func TestBudgetReadGroupHoldsOnlyTheRuleThePatchNames(t *testing.T) {
 			budgetReadGroup, len(group.Spec.Rules), budgetReadRule)
 	}
 	if got := group.Spec.Rules[0].Labels["severity"]; got != "page" {
-		t.Fatalf("the rule's written severity is %q, want production's, page", got)
+		t.Fatalf("the rule's written severity is %q, want page, which every cluster keeps but hub, development and staging", got)
 	}
 }
 

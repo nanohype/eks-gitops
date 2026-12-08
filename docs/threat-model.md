@@ -313,8 +313,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`dashboards/base/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
   when a budget breaches its hard cap
   (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
-  in production when a budget cannot read its spend, so it is not evaluated and
-  its kill-switch cannot fire, which opens a ticket on every other cluster
+  when a budget cannot read its spend, so it is not evaluated and its
+  kill-switch cannot fire, on every cluster but hub, development and staging,
+  where that opens a ticket
   (`dashboards/base/alerting/agent-budget-read.yaml:"title: AgentBudgetSpendUnreadable"`),
   and when evals regress
   (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
