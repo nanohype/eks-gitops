@@ -101,32 +101,66 @@ _suite() {
 # the unit test on the decision and the gate test on the run it changes, so a
 # probe may name several modules, comma-separated. A test id is matched by its
 # name alone, so the ids a probe names are distinct across its modules.
+#
+# The verdict reads the named tests and nothing else, so they are what runs:
+# each id selects the test methods of that name in the modules the probe names,
+# and they must reject the mutant on their own, not only after other tests have
+# run. A probe that misses runs its modules whole, so the report says what it
+# always has: whether any test rejected the mutant, and which ones did.
 rejects() {
-  local label="$1" modules=()
+  local label="$1" modules=() only=() t rc alone whole
   IFS=, read -ra modules <<<"$2"
   shift 2
-  _suite "${modules[@]}"
-  local rc=$?
-  if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
-    printf "  HARNESS %-56s rc=%s — python did not run; not a verdict\n" "$label" "$rc"
-    fail=$((fail+1)); return
+  # An identifier carries no glob or regex metacharacter, so the selection
+  # below and the FAIL: lines read after it both match the name exactly.
+  for t in "$@"; do
+    if ! [[ "$t" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      printf "  HARNESS %-56s %s is not a test method's name\n" "$label" "$t"
+      fail=$((fail+1)); return
+    fi
+    only+=(-k "*.$t")
+  done
+  _suite "${only[@]}" "${modules[@]}"
+  rc=$?
+  _python_ran "$label" "$rc" || return
+  alone="$(_unrejected "$@")"
+  if [ "$rc" -ne 0 ] && [ -z "$alone" ]; then
+    printf "  ok    %-56s\n" "$label"
+    for t in "$@"; do printf "          %s\n" "$(grep -m1 -E "^(FAIL|ERROR): ${t} " "$OUT")"; done
+    pass=$((pass+1)); return
   fi
+  _suite "${modules[@]}"
+  rc=$?
+  _python_ran "$label" "$rc" || return
+  fail=$((fail+1))
   if [ "$rc" -eq 0 ]; then
     printf "  MISS  %-56s the suite passed the mutant\n" "$label"
-    fail=$((fail+1)); return
+    return
   fi
-  local missing=() t
+  whole="$(_unrejected "$@")"
+  if [ -n "$whole" ]; then
+    printf "  MISS  %-56s rejected, but not by %s\n" "$label" "$whole"
+  else
+    printf "  MISS  %-56s rejected by %s only after other tests have run\n" "$label" "$alone"
+  fi
+  grep -E "^(FAIL|ERROR): " "$OUT" | sed 's/^/          /'
+}
+
+# A run python never started is no verdict on the mutant either way.
+_python_ran() {
+  if [ "$2" -eq 126 ] || [ "$2" -eq 127 ]; then
+    printf "  HARNESS %-56s rc=%s — python did not run; not a verdict\n" "$1" "$2"
+    fail=$((fail+1)); return 1
+  fi
+}
+
+# The named ids that no FAIL: or ERROR: line of the last run names.
+_unrejected() {
+  local t missing=()
   for t in "$@"; do
     grep -qE "^(FAIL|ERROR): ${t} " "$OUT" || missing+=("$t")
   done
-  if [ "${#missing[@]}" -ne 0 ]; then
-    printf "  MISS  %-56s rejected, but not by %s\n" "$label" "${missing[*]}"
-    grep -E "^(FAIL|ERROR): " "$OUT" | sed 's/^/          /'
-    fail=$((fail+1)); return
-  fi
-  printf "  ok    %-56s\n" "$label"
-  for t in "$@"; do printf "          %s\n" "$(grep -m1 -E "^(FAIL|ERROR): ${t} " "$OUT")"; done
-  pass=$((pass+1))
+  printf '%s' "${missing[*]:-}"
 }
 
 # edit <file> <<'PY' … PY
