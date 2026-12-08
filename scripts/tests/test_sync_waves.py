@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import math
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -588,6 +590,134 @@ class FleetEdges(unittest.TestCase):
         self.assertIn("no render shows it", problems[1])
 
 
+class KindsNothingServes(unittest.TestCase):
+    """A rendered kind that is neither built in nor installed by an Application."""
+
+    BUILTIN = frozenset(
+        {
+            ("", "ConfigMap"),
+            ("apps", "Deployment"),
+            ("apiextensions.k8s.io", "CustomResourceDefinition"),
+        }
+    )
+
+    def test_only_kinds_with_no_server_are_named(self):
+        fleet = sw.Fleet()
+        fleet.add(("p.yaml", "addons/a/p"), FleetEdges.CRD)
+        fleet.add(
+            ("c.yaml", "addons/a/c"),
+            "apiVersion: v1\nkind: ConfigMap\n---\n"
+            + FleetEdges.CR
+            + "---\n"
+            + FleetEdges.OTHERS
+            + "---\napiVersion: x.io/v1\nkind: X\n",
+        )
+        fleet.add(("d.yaml", "addons/a/d"), "apiVersion: x.io/v1\nkind: X\n")
+        fleet.add(("e.yaml", "addons/a/e"), "apiVersion: apps/v1\nkind: Deploymnet\n")
+        fleet.group_owners["h.io"] = {("h.yaml", "dir")}
+        fleet.named_owners[("w.io", "workflows")] = {("w.yaml", "dir")}
+        self.assertEqual(
+            fleet.unserved(self.BUILTIN),
+            {
+                ("x.io", "X"): {("c.yaml", "addons/a/c"), ("d.yaml", "addons/a/d")},
+                ("apps", "Deploymnet"): {("e.yaml", "addons/a/e")},
+            },
+        )
+
+    def test_a_custom_group_and_a_builtin_one_are_told_apart(self):
+        problems = sw.unserved_problems(
+            {
+                ("x.io", "X"): {("d.yaml", "addons/a/d"), ("c.yaml", "addons/a/c")},
+                ("apps", "Deploymnet"): {("e.yaml", "addons/a/e")},
+                ("", "Secrett"): {("f.yaml", "addons/a/f")},
+            },
+            self.BUILTIN,
+        )
+        self.assertEqual(len(problems), 3)
+        self.assertIn("f.yaml (addons/a/f) renders Secrett in the built-in core group", problems[0])
+        self.assertIn(
+            "e.yaml (addons/a/e) renders Deploymnet in the built-in apps group", problems[1]
+        )
+        self.assertIn("correct the manifest's kind or apiVersion", problems[1])
+        self.assertIn(
+            "c.yaml (addons/a/c), d.yaml (addons/a/d) renders X (x.io), which the API server "
+            "serves only once a CRD defines it",
+            problems[2],
+        )
+        self.assertIn("record the edge in CRD_PRECEDENCE", problems[2])
+
+
+class BuiltinKinds(unittest.TestCase):
+    """What scripts/builtinkinds answers, and every way the gate refuses it."""
+
+    ANSWER = json.dumps(
+        {
+            "library": "v0.37.3",
+            "kinds": [{"group": "", "kind": "ConfigMap"}, {"group": "apps", "kind": "Deployment"}],
+        }
+    )
+
+    def ask(self, *results: subprocess.CompletedProcess) -> tuple[Any, mock.MagicMock]:
+        with mock.patch.object(sw.gatelib, "run", side_effect=list(results)) as run:
+            return quiet(sw.builtin_kinds), run
+
+    def test_the_program_is_built_and_asked(self):
+        (answer, _, _), run = self.ask(
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 0, self.ANSWER, ""),
+        )
+        self.assertEqual(
+            answer, ("v0.37.3", frozenset({("", "ConfigMap"), ("apps", "Deployment")}))
+        )
+        build, call = run.call_args_list
+        self.assertEqual(build.args[0][:2], ["go", "build"])
+        self.assertEqual(build.kwargs["cwd"], sw.BUILTIN_PROGRAM_DIR)
+        self.assertEqual(call.args[0], [build.args[0][3]])
+
+    def test_a_program_that_does_not_build_or_answer(self):
+        for results, said in (
+            ((subprocess.CompletedProcess([], 1, "", "undefined: scheme\n"),), "does not build"),
+            (
+                (
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 2, "", "usage\n"),
+                ),
+                "builtinkinds exited 2",
+            ),
+        ):
+            with self.subTest(said=said):
+                out = io.StringIO()
+                with (
+                    mock.patch.object(sw.gatelib, "run", side_effect=list(results)),
+                    contextlib.redirect_stdout(out),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    sw.builtin_kinds()
+                self.assertEqual(raised.exception.code, sw.gatelib.CANNOT_RUN)
+                self.assertIn(said, out.getvalue())
+
+    def test_answers_that_name_no_kind(self):
+        for stdout, said in (
+            ("kinds:", "no JSON"),
+            ("[]", "list, not an object"),
+            ("{}", "named no kind"),
+            ('{"kinds": []}', "named no kind"),
+            ('{"kinds": ["Pod"]}', "'Pod', which names no kind"),
+            ('{"kinds": [{"group": "apps", "kind": ""}]}', "which names no kind"),
+            ('{"kinds": [{"kind": "Pod"}]}', "which names no kind"),
+        ):
+            with self.subTest(stdout=stdout):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+                    sw.read_builtin(stdout)
+                self.assertEqual(raised.exception.code, sw.gatelib.CANNOT_RUN)
+                self.assertIn(said, out.getvalue())
+
+    def test_an_answer_naming_no_library(self):
+        library, kinds = sw.read_builtin('{"kinds": [{"group": "", "kind": "Pod"}]}')
+        self.assertEqual((library, kinds), ("unknown", frozenset({("", "Pod")})))
+
+
 class RenderSource(unittest.TestCase):
     """One ApplicationSet source, as `--rendered` reads it."""
 
@@ -726,16 +856,39 @@ class RenderFleet(unittest.TestCase):
 
 class CheckRendered(unittest.TestCase):
     EDGES = {("policies.kyverno.io", "addons-security.yaml", "kyverno-policies.yaml")}
+    BUILTIN = ("v0.37.3", frozenset({("", "ConfigMap")}))
 
     def run_with(self, fleet: Any, failures: list[str]) -> tuple[int, str, str]:
-        with mock.patch.object(sw, "render_fleet", return_value=(fleet, failures)):
+        with (
+            mock.patch.object(sw, "builtin_kinds", return_value=self.BUILTIN),
+            mock.patch.object(sw, "render_fleet", return_value=(fleet, failures)),
+        ):
             return quiet(sw.check_rendered)
 
     @staticmethod
-    def fleet(edges: set[tuple[str, str, str]], renders: bool = True) -> Any:
+    def fleet(
+        edges: set[tuple[str, str, str]],
+        renders: bool = True,
+        unserved: dict[tuple[str, str], set[tuple[str, str]]] | None = None,
+    ) -> Any:
         return types.SimpleNamespace(
-            renders={("a", "b"): set()} if renders else {}, edges=lambda: edges
+            renders={("a", "b"): set()} if renders else {},
+            edges=lambda: edges,
+            unserved=lambda builtin: unserved or {},
         )
+
+    def test_a_program_that_cannot_answer_renders_nothing(self):
+        def refuse():
+            sys.exit(sw.gatelib.CANNOT_RUN)
+
+        with (
+            mock.patch.object(sw, "builtin_kinds", side_effect=refuse),
+            mock.patch.object(sw, "render_fleet") as render,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            sw.check_rendered()
+        self.assertEqual(raised.exception.code, sw.gatelib.CANNOT_RUN)
+        render.assert_not_called()
 
     def test_a_fleet_that_did_not_render(self):
         code, out, _ = self.run_with(self.fleet(set()), ["c@1 (development) did not render: x"])
@@ -752,13 +905,25 @@ class CheckRendered(unittest.TestCase):
         code, out, err = self.run_with(self.fleet(self.EDGES | {("g.io", "p.yaml", "c.yaml")}), [])
         self.assertEqual(code, 1)
         self.assertIn("UNRECORDED", out)
-        self.assertIn("difference(s) between the renders and CRD_PRECEDENCE", err)
+        self.assertIn("difference(s) between the renders, CRD_PRECEDENCE and the kinds", err)
+
+    def test_a_kind_nothing_serves_fails(self):
+        recorded = sw.recorded_edges(sw.CRD_PRECEDENCE)
+        unserved = {("x.io", "X"): {("c.yaml", "addons/a/c"), ("d.yaml", "addons/a/d")}}
+        code, out, err = self.run_with(self.fleet(recorded, unserved=unserved), [])
+        self.assertEqual(code, 1)
+        self.assertIn("UNSERVED   X (x.io) <- c.yaml, d.yaml", out)
+        self.assertIn("1 difference(s)", err)
+        self.assertIn("serves only once a CRD defines it", err)
 
     def test_the_record_and_the_renders_agree(self):
         code, out, _ = self.run_with(self.fleet(sw.recorded_edges(sw.CRD_PRECEDENCE)), [])
         self.assertEqual(code, 0)
         self.assertIn("Every CRD edge the fleet renders is in CRD_PRECEDENCE", out)
+        self.assertIn("every kind rendered is built in or installed by an Application", out)
+        self.assertIn("1 kinds are built in (client-go v0.37.3)", out)
         self.assertIn("recorded   portal-tenants.yaml", out)
+        self.assertNotIn("UNSERVED", out)
 
 
 class Main(unittest.TestCase):

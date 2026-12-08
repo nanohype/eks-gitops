@@ -60,24 +60,33 @@ THE RECORD AGAINST THE RENDERS
     render-addons.py records as CRD owners, and the groups the record says a
     controller registers at runtime. An edge one of the two has and the other
     lacks fails, so a chart bump that starts rendering, say, a ServiceMonitor
-    cannot reach a cluster without the protections above. A kind whose CRD no
-    Application installs and the record does not name looks built-in to this
-    derivation. It needs the chart cache, helm and kustomize, so CI runs it in
-    the helm-render job; the rest of this gate is offline.
+    cannot reach a cluster without the protections above.
+
+    Every kind the fleet renders must also be one the API server will serve:
+    built in, or defined by a CRD an Application installs or the record says a
+    controller registers. scripts/builtinkinds names the built-in kinds from the
+    API server's own registration, at the version its go.mod pins. A custom
+    resource nothing installs would otherwise sync into "no matches for kind" on
+    every cluster, and no schema check catches it: kubeconform reads the CRDs
+    catalog, not the cluster. This half needs the chart cache, helm, kustomize
+    and Go, so CI runs it in the helm-render job; the rest of this gate is
+    offline.
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import math
 import pathlib
 import re
 import sys
-from collections.abc import Iterable, Mapping
+import tempfile
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any
+from typing import Any, NoReturn
 
 import gatelib
 import yaml
@@ -768,8 +777,15 @@ def check_offline() -> int:
 # Seconds one kustomize build may run before the gate gives up on it.
 KUSTOMIZE_TIMEOUT = 300
 
+# The program that names every kind the API server serves without a CRD, and the
+# seconds building it and asking it may take.
+BUILTIN_PROGRAM_DIR = REPO_ROOT / "scripts" / "builtinkinds"
+GO_BUILD_TIMEOUT = 600
+GO_CALL_TIMEOUT = 120
+
 Edge = tuple[str, str, str]  # (group, provider ApplicationSet, consumer ApplicationSet)
 App = tuple[str, str]  # (ApplicationSet, the Application's source path)
+Kind = tuple[str, str]  # (group, kind); the core group is ""
 
 
 def _load(name: str, file: str) -> ModuleType:
@@ -845,6 +861,16 @@ class Fleet:
                 for provider in self.providers(group, kind):
                     if provider != app:
                         out.add((group, provider[0], app[0]))
+        return out
+
+    def unserved(self, builtin: Set[Kind]) -> dict[Kind, set[App]]:
+        """Each kind an Application renders that is not built in and that no
+        Application installs, with every Application that renders it."""
+        out: dict[Kind, set[App]] = {}
+        for app, kinds in self.renders.items():
+            for group, kind in kinds:
+                if (group, kind) not in builtin and not self.providers(group, kind):
+                    out.setdefault((group, kind), set()).add(app)
         return out
 
 
@@ -937,6 +963,79 @@ def _render_source(
     return failures
 
 
+def cannot_run(message: str) -> NoReturn:
+    print(f"Cannot run: {message}")
+    sys.exit(gatelib.CANNOT_RUN)
+
+
+def builtin_kinds() -> tuple[str, frozenset[Kind]]:
+    """(the client-go version that answered, every (group, kind) the API server
+    serves without a CRD), from scripts/builtinkinds. A program that does not
+    build or does not answer stops the gate."""
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = pathlib.Path(tmp) / "builtinkinds"
+        built = gatelib.run(
+            ["go", "build", "-o", str(binary), "."],
+            timeout=GO_BUILD_TIMEOUT,
+            what="go build of scripts/builtinkinds",
+            cwd=BUILTIN_PROGRAM_DIR,
+        )
+        if built.returncode != 0:
+            cannot_run(f"scripts/builtinkinds does not build:\n{built.stderr.strip()}")
+        asked = gatelib.run([str(binary)], timeout=GO_CALL_TIMEOUT, what="builtinkinds")
+    if asked.returncode != 0:
+        cannot_run(f"builtinkinds exited {asked.returncode}:\n{asked.stderr.strip()}")
+    return read_builtin(asked.stdout)
+
+
+def read_builtin(stdout: str) -> tuple[str, frozenset[Kind]]:
+    """The library version and the kinds an answer from builtinkinds names. An
+    answer naming no kind stops the gate: with nothing built in, every object
+    the fleet renders would read as a custom resource."""
+    try:
+        answer = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        cannot_run(f"builtinkinds answered with no JSON: {exc}")
+    if not isinstance(answer, dict):
+        cannot_run(f"builtinkinds answered {type(answer).__name__}, not an object")
+    named = answer.get("kinds")
+    if not isinstance(named, list) or not named:
+        cannot_run("builtinkinds named no kind, so every rendered object would read as custom")
+    kinds: set[Kind] = set()
+    for entry in named:
+        fields = entry if isinstance(entry, dict) else {}
+        group, kind = fields.get("group"), fields.get("kind")
+        if not isinstance(group, str) or not isinstance(kind, str) or not kind:
+            cannot_run(f"builtinkinds answered {entry!r}, which names no kind")
+        kinds.add((group, kind))
+    library = answer.get("library")
+    return (library if isinstance(library, str) else "unknown"), frozenset(kinds)
+
+
+def unserved_problems(unserved: Mapping[Kind, Set[App]], builtin: Set[Kind]) -> list[str]:
+    """A finding for each kind an Application renders that the API server will
+    not serve: no CRD an Application installs defines it, and it is not built
+    in, either because its group is a custom one or because a built-in group
+    has no such kind."""
+    builtin_groups = {group for group, _ in builtin}
+    problems = []
+    for (group, kind), apps in sorted(unserved.items()):
+        who = ", ".join(f"{appset} ({path})" for appset, path in sorted(apps))
+        if group in builtin_groups:
+            problems.append(
+                f"{who} renders {kind} in the built-in {group or 'core'} group, which the "
+                f"API server serves without a {kind}: correct the manifest's kind or apiVersion"
+            )
+        else:
+            problems.append(
+                f"{who} renders {kind} ({group}), which the API server serves only once a CRD "
+                f"defines it, and no Application installs that CRD: install it through an "
+                f"Application and record the edge in CRD_PRECEDENCE, or record the controller "
+                f"that registers it when it starts"
+            )
+    return problems
+
+
 def recorded_edges(edges: Iterable[CrdEdge]) -> set[Edge]:
     """The record's edges a render can show: every one but an UNRENDERED consumer's."""
     return {
@@ -963,6 +1062,7 @@ def edge_drift(derived: set[Edge], recorded: set[Edge]) -> list[str]:
 
 
 def check_rendered() -> int:
+    library, builtin = builtin_kinds()
     fleet, failures = render_fleet(CRD_PRECEDENCE)
     if failures:
         print("Cannot run: the fleet did not render, so its CRD edges cannot be derived:")
@@ -984,17 +1084,25 @@ def check_rendered() -> int:
         print(f"  {mark:10} {group:28} {provider} -> {consumer}")
     for consumer, reason in sorted(UNRENDERED.items()):
         print(f"  recorded   {consumer}: not rendered, because {reason}")
-    problems = edge_drift(derived, recorded)
+    unserved = fleet.unserved(builtin)
+    print(f"{len(builtin)} kinds are built in (client-go {library}).")
+    for (group, kind), apps in sorted(unserved.items()):
+        print(
+            f"  UNSERVED   {kind} ({group or 'core'}) <- {', '.join(sorted({a for a, _ in apps}))}"
+        )
+    problems = edge_drift(derived, recorded) + unserved_problems(unserved, builtin)
     if problems:
         print(
-            f"\n{len(problems)} difference(s) between the renders and CRD_PRECEDENCE:",
+            f"\n{len(problems)} difference(s) between the renders, CRD_PRECEDENCE and the kinds "
+            f"the API server serves:",
             file=sys.stderr,
         )
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
     print(
-        "\nEvery CRD edge the fleet renders is in CRD_PRECEDENCE, and every recorded edge renders."
+        "\nEvery CRD edge the fleet renders is in CRD_PRECEDENCE, every recorded edge renders, "
+        "and every kind rendered is built in or installed by an Application."
     )
     return 0
 
@@ -1006,8 +1114,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--rendered",
         action="store_true",
-        help="derive the CRD edges from the fleet's renders and compare them with CRD_PRECEDENCE "
-        "(needs the chart cache, helm and kustomize)",
+        help="derive the CRD edges from the fleet's renders and compare them with CRD_PRECEDENCE, "
+        "and fail a rendered kind that is neither built in nor installed (needs the chart "
+        "cache, helm, kustomize and Go)",
     )
     args = ap.parse_args(argv)
     return check_rendered() if args.rendered else check_offline()

@@ -157,7 +157,8 @@ Application can sync before the one that installs the CRDs it renders. Each such
 recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
 `SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and ten retries (5s
 doubling to a 3m cap, about 17 minutes) for the provider to install them. The gate holds
-both, and holds the record to what the fleet renders.
+both, holds the record to what the fleet renders, and fails a rendered kind that is
+neither built into Kubernetes nor defined by a CRD some Application installs.
 
 ## Environment Differences
 

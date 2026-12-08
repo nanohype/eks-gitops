@@ -1055,6 +1055,12 @@ jobs:
         with:
           kustomize-version: ${{ env.KUSTOMIZE_VERSION }} # zizmor: ignore[unpinned-tools]
 
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: scripts/builtinkinds/go.mod
+          cache-dependency-path: scripts/builtinkinds/go.sum
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -1067,14 +1073,20 @@ jobs:
 
       - name: Render every addon across every environment
         run: ./scripts/render-addons.py
+      - name: Test the built-in kinds lister
+        working-directory: scripts/builtinkinds
+        run: go test ./...
       # The sync-wave gate records which Applications render a kind whose CRD
       # another Application installs, and its offline half (the appsets job)
       # holds each to SkipDryRunOnMissingResource and the consumer retry. This
       # half derives the same edges from every Helm unit and in-tree source the
       # fleet renders and fails on any the record lacks or overstates, so a chart
       # bump that starts rendering a ServiceMonitor cannot ship unprotected. It
-      # needs the chart cache, helm and kustomize, which is this job.
-      - name: Every CRD consumer the fleet renders is recorded
+      # also fails a rendered kind that is neither built in, as
+      # scripts/builtinkinds names those, nor defined by a CRD an Application
+      # installs. It needs the chart cache, helm, kustomize and Go, which is this
+      # job.
+      - name: Every CRD consumer the fleet renders is recorded, and every kind it renders is served
         run: ./scripts/check-sync-waves.py --rendered
       # The repo-server renders again on every manifest-cache miss, and a chart
       # that generates a seed or a certificate at render time generates a new
