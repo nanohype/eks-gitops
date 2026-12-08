@@ -1,5 +1,14 @@
 # Kyverno - Kubernetes Native Policy Management
 
+# platform-critical (value 1000000, addons/bootstrap/priority-classes), through
+# the chart's global value, which each of the four controllers reads unless it
+# sets its own. The admission controller is why: it runs every Deny-tier policy
+# with failurePolicy: Fail, so while it is down the API server refuses every
+# write those policies match. At the default, tenant-standard (value 0), a
+# tenant-critical pod (value 10000) could preempt it.
+global:
+  priorityClassName: platform-critical
+
 admissionController:
   replicas: 3
   # The admission controller reads its container's resources from
