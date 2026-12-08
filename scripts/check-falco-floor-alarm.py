@@ -8,11 +8,11 @@ WHY
     pages from Falco's event records in CloudWatch Logs instead, and backs the
     page with a ticket from an alarm that reads Falco's rule-match counter where
     this catalog's floor gateway writes it (contracts/falco-floor-alarm.json).
-    Every way that alarm breaks here is
-    silent. A counter written under another name or into another namespace,
-    without a dimension the alarm selects on, with more dimensions than
-    CloudWatch extracts, or with a new series' first value dropped, is a counter
-    the alarm never sees, and an alarm that sees nothing never fires.
+    Every way that alarm breaks here is silent. A counter written under another
+    name or into another namespace, without a dimension the alarm selects on,
+    with more dimensions than CloudWatch extracts, or with a new series' first
+    value dropped, is a counter the alarm never sees, and an alarm that sees
+    nothing never fires.
 
     The last of those is awsemf's default. It writes a counter as the
     difference from the last value it saw for the series, so a series' first
