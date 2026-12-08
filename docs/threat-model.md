@@ -312,7 +312,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Grafana alerts **page** the instant the kill-switch stamps
   (`dashboards/base/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
   when a budget breaches its hard cap
-  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`)
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
+  when a budget cannot read its spend, so it is not evaluated and its
+  kill-switch cannot fire
+  (`dashboards/base/alerting/agent-platform.yaml:"title: AgentBudgetSpendUnreadable"`),
   and when evals regress
   (`dashboards/base/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
   They open a **ticket** when spend crosses an alert threshold
