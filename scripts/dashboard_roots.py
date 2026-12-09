@@ -21,6 +21,13 @@ ApplicationSet's sources: render-addons.generator_placements for where each
 lands, and check-directory-manifest-size.expand for the path it renders from.
 A root added there is a root every one of the three reads.
 
+And every kustomize root under dashboards/ is held to the ApplicationSet the
+other way. Delete a generator, and its root reaches no cluster while every gate
+reading the roots reads one fewer and still passes: with the hub's generator
+gone, the severity-route gate stopped reading the portal's and the vend
+pipeline's rule groups and passed, and their objectives reached no cluster. So
+a root in the tree that no generator delivers is refused with the rest.
+
 A tree this cannot read, such as an ApplicationSet that is not there, a root it
 names that is not a directory, or a root two generators place differently,
 stops the gate with CANNOT_RUN. Each reading below is about where a root
@@ -140,4 +147,12 @@ def roots(appset: pathlib.Path = APPSET) -> list[Root]:
         out.append(Root(ROOT / path, dict(placement.labels)))
     if not out:
         refuse(f"{relative(appset)} delivers no kustomize root from this repository.")
+    delivered = {root.path for root in out}
+    for kustomization in sorted((ROOT / "dashboards").glob("*/kustomization.yaml")):
+        if kustomization.parent not in delivered:
+            refuse(
+                f"{relative(kustomization.parent)} is a kustomize root no generator in "
+                f"{relative(appset)} delivers, so what it holds reaches no cluster, and "
+                f"every gate reading the roots would pass without it."
+            )
     return out

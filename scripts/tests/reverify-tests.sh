@@ -5799,6 +5799,17 @@ rejects "dashboard roots: read a root that is not a directory" test_dashboard_ro
   test_a_root_that_is_not_a_directory_is_refused
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if kustomization.parent not in delivered:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: read past a root in the tree no generator delivers" test_dashboard_roots \
+  test_a_root_in_the_tree_no_generator_delivers_is_refused
+res $F
+
 # The routing gate across roots: a rule group is matched against the tree on its
 # own cluster, and a route against the contact points there.
 F=scripts/check-alert-severity-routes.py

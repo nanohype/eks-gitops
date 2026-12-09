@@ -405,6 +405,51 @@ run nonzero "alert-severity-routes: a root of rules lands where the routing tree
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# Each root reaches clusters only through its own generator, and the tree's roots
+# are held to the generators: one deleted takes its root off every cluster, and
+# the gates reading the roots refuse rather than read one fewer.
+F=applicationsets/dashboards.yaml; mut $F
+python3 - "$F" <<'PYD'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gone=doc["spec"]["generators"].pop(0)
+path=gone["matrix"]["generators"][1]["list"]["elements"][0]["path"]
+assert path=="dashboards/base", f"generator 0 delivers {path}, not dashboards/base"
+p.write_text(yaml.safe_dump(doc))
+print("   deleted the generator delivering dashboards/base")
+PYD
+run nonzero "dashboard roots: the generator delivering dashboards/base is deleted" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
+F=applicationsets/dashboards.yaml; mut $F
+python3 - "$F" <<'PYD'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gone=doc["spec"]["generators"].pop(1)
+path=gone["matrix"]["generators"][1]["list"]["elements"][0]["path"]
+assert path=="dashboards/hub", f"generator 1 delivers {path}, not dashboards/hub"
+p.write_text(yaml.safe_dump(doc))
+print("   deleted the generator delivering dashboards/hub")
+PYD
+run nonzero "dashboard roots: the generator delivering dashboards/hub is deleted" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
+F=applicationsets/dashboards.yaml; mut $F
+python3 - "$F" <<'PYD'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gone=doc["spec"]["generators"].pop(2)
+path=gone["matrix"]["generators"][1]["list"]["elements"][0]["path"]
+assert path=="dashboards/agent-platform", f"generator 2 delivers {path}, not dashboards/agent-platform"
+p.write_text(yaml.safe_dump(doc))
+print("   deleted the generator delivering dashboards/agent-platform")
+PYD
+run nonzero "dashboard roots: the generator delivering dashboards/agent-platform is deleted" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
