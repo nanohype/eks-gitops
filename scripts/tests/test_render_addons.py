@@ -184,6 +184,8 @@ class WhatARenderIsHanded(unittest.TestCase):
         stdout="",
         skip_crds=False,
         objects=None,
+        release="karpenter",
+        release_refused="",
     ):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -201,6 +203,8 @@ class WhatARenderIsHanded(unittest.TestCase):
             params=[("clusterName", "ci-cluster")],
             namespace="kube-system",
             skip_crds=skip_crds,
+            release=release,
+            release_refused=release_refused,
         )
         archive = root / "karpenter-1.15.1.tgz"
         ran = mock.Mock(return_value=mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr))
@@ -281,6 +285,41 @@ class WhatARenderIsHanded(unittest.TestCase):
         result, _, _, _, _ = self.render(stdout="a: [unclosed\n", objects={})
         self.assertFalse(result[0])
         self.assertIn("not YAML", result[1])
+
+    def test_the_chart_renders_under_the_release_argo_cd_names(self):
+        """A chart builds its names and its instance label from the release, so
+        a render under the chart's own name carries names no cluster runs."""
+        result, _, ran, archive, _ = self.render(release="node-autoscaler")
+        self.assertEqual(result, (True, "rendered"))
+        self.assertEqual(
+            ran.call_args.args[0][:4], ["helm", "template", "node-autoscaler", str(archive)]
+        )
+
+    def test_a_unit_whose_release_cannot_be_read_is_refused_before_anything_is_fetched(self):
+        result, fetch, ran, _, _ = self.render(release="", release_refused="the reason")
+        self.assertEqual(
+            result,
+            (
+                False,
+                "a.yaml addons/x/y cannot be rendered under the release Argo CD gives it: "
+                "the reason",
+            ),
+        )
+        fetch.assert_not_called()
+        ran.assert_not_called()
+
+    def test_a_unit_built_without_a_release_is_refused_the_same_way(self):
+        result, fetch, ran, _, _ = self.render(release="")
+        self.assertEqual(
+            result,
+            (
+                False,
+                "a.yaml addons/x/y cannot be rendered under the release Argo CD gives it: "
+                "it carries no release name",
+            ),
+        )
+        fetch.assert_not_called()
+        ran.assert_not_called()
 
 
 def discovered(source_helm):
@@ -581,6 +620,123 @@ def clusters(labels: dict[str, str]) -> dict:
     return {"clusters": {"selector": {"matchLabels": labels}}}
 
 
+class TheReleaseArgoCDInstalls(unittest.TestCase):
+    """A unit is named the release Argo CD installs: the source's
+    helm.releaseName, else the Application's name, each filled in from the
+    parameters the ApplicationSet controller hands the template."""
+
+    def discover(self, helm, generators, metadata=None, sources=None):
+        doc = appset(sources or [{**TEMPLATED[0], "helm": helm}], generators)
+        if metadata is not None:
+            doc["spec"]["template"]["metadata"] = metadata
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "a.yaml").write_text(yaml.safe_dump(doc))
+            with mock.patch.object(gate, "APPSET_DIR", pathlib.Path(tmp)):
+                return [(u.release, u.release_refused) for u in gate.discover()]
+
+    def refused(self, raw, comes_to):
+        return (
+            "",
+            f"its release name {raw!r} comes to {comes_to!r}, which reads more than its "
+            f"list element's own fields, so it can name a different release on each cluster",
+        )
+
+    def test_a_release_name_reading_an_element_field_takes_its_value(self):
+        el = {**element("addons/o/x"), "appName": "envoy-gateway"}
+        self.assertEqual(
+            self.discover({"releaseName": "{{ .appName }}"}, [matrix(FULL, el)]),
+            [("envoy-gateway", "")],
+        )
+
+    def test_a_literal_release_name_is_taken_as_written(self):
+        self.assertEqual(
+            self.discover({"releaseName": "otel-gateway"}, [matrix(FULL, element("addons/o/x"))]),
+            [("otel-gateway", "")],
+        )
+
+    def test_without_one_the_release_is_the_application_name(self):
+        el = {**element("addons/o/x"), "appName": "loki"}
+        self.assertEqual(
+            self.discover({}, [matrix(FULL, el)], metadata={"name": "{{- .appName -}}"}),
+            [("loki", "")],
+        )
+
+    def test_a_trim_marker_takes_the_white_space_beside_it_and_no_more(self):
+        """text/template's `{{- ` and ` -}}`: a release named with them is the
+        name the controller fills in, not one with the white space left in."""
+        el = {**element("addons/o/x"), "appName": "loki", "prefix": "eks-"}
+        for raw, release in (
+            ("{{ .prefix }} {{- .appName -}} \n", "eks-loki"),
+            ("{{ .prefix }}{{.appName}}", "eks-loki"),
+            ("{{ .prefix }} {{ .appName }}", "eks- loki"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    self.discover({"releaseName": raw}, [matrix(FULL, el)]), [(release, "")]
+                )
+
+    def test_a_template_naming_neither_is_refused(self):
+        self.assertEqual(
+            self.discover({}, [matrix(FULL, element("addons/o/x"))]),
+            [("", "the template names neither a release nor an Application")],
+        )
+
+    def test_a_name_reading_anything_but_the_element_is_refused(self):
+        el = {**element("addons/o/x"), "appName": "loki"}
+        for raw in (
+            "{{ .server }}",
+            '{{ index .metadata.labels "environment" }}-loki',
+            "{{ .appName | lower }}",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    self.discover({"releaseName": raw}, [matrix(FULL, el)]),
+                    [self.refused(raw, raw)],
+                )
+
+    def test_an_element_field_that_is_itself_a_template_is_refused(self):
+        """A matrix fills its second member in from the first's parameters, so
+        an element can carry a cluster's name into the release."""
+        el = {**element("addons/o/x"), "appName": "{{ .name }}-gateway"}
+        self.assertEqual(
+            self.discover({"releaseName": "{{ .appName }}"}, [matrix(FULL, el)]),
+            [self.refused("{{ .appName }}", "{{ .name }}-gateway")],
+        )
+
+    def test_an_element_field_a_clusters_member_ahead_of_it_sets_is_the_clusters(self):
+        """A matrix merges its second member's parameters under its first's, so
+        an element's own `name` reaches the template only when its list leads."""
+        el = {**element("addons/o/x"), "name": "mine"}
+        clusters_first = matrix(FULL, el)
+        list_first = {"matrix": {"generators": clusters_first["matrix"]["generators"][::-1]}}
+        helm = {"releaseName": "{{ .name }}"}
+        self.assertEqual(
+            self.discover(helm, [clusters_first]), [self.refused("{{ .name }}", "{{ .name }}")]
+        )
+        self.assertEqual(self.discover(helm, [list_first]), [("mine", "")])
+
+    def test_a_clusters_member_sets_values_only_when_it_lists_some(self):
+        el = {**element("addons/o/x"), "values": "mine"}
+        helm = {"releaseName": "{{ .values }}"}
+        self.assertEqual(self.discover(helm, [matrix(FULL, el)]), [("mine", "")])
+        listing = matrix(FULL, el)
+        listing["matrix"]["generators"][0]["clusters"]["values"] = {"tier": "full"}
+        self.assertEqual(
+            self.discover(helm, [listing]), [self.refused("{{ .values }}", "{{ .values }}")]
+        )
+
+    def test_a_chart_pinned_on_the_source_reads_no_element(self):
+        def pinned(release: str) -> list[dict]:
+            values = ["$values/addons/x/c/values.yaml"]
+            return [{**LITERAL[0], "helm": {"releaseName": release, "valueFiles": values}}]
+
+        self.assertEqual(
+            self.discover({}, [clusters(FULL)], sources=pinned("{{ .name }}")),
+            [self.refused("{{ .name }}", "{{ .name }}")],
+        )
+        self.assertEqual(self.discover({}, [clusters(FULL)], sources=pinned("c")), [("c", "")])
+
+
 class EachGeneratorPlacesItsOwn(unittest.TestCase):
     """An Application lands on the clusters its own generator selects, so each
     unit is placed by that generator and not by every generator in its file."""
@@ -612,8 +768,8 @@ class EachGeneratorPlacesItsOwn(unittest.TestCase):
         self.assertEqual(
             gate.generators_of(doc),
             [
-                gate.Generated(FULL, [hub], [element("addons/o/x")]),
-                gate.Generated(FLOOR, ["junk"], []),
+                gate.Generated(FULL, [hub], [element("addons/o/x")], gate.CLUSTER_PARAMS),
+                gate.Generated(FLOOR, ["junk"], [], gate.CLUSTER_PARAMS),
             ],
         )
         self.assertEqual(
@@ -1362,7 +1518,10 @@ class TheGateRunWhole(unittest.TestCase):
                 "repoURL": "{{ .chartRepo }}",
                 "chart": "{{ .chart }}",
                 "targetRevision": "{{ .chartVersion }}",
-                "helm": {"valueFiles": ["$values/{{ .path }}/values.yaml"]},
+                "helm": {
+                    "releaseName": "{{ .appName }}",
+                    "valueFiles": ["$values/{{ .path }}/values.yaml"],
+                },
             },
             {"repoURL": "https://git.example/eks-gitops", "ref": "values"},
         ]
