@@ -6364,7 +6364,11 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("    elif backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n", "    elif False:\n", 1)
+m = s.replace(
+    "    elif isinstance(retry, Mapping) and backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n",
+    "    elif False:\n",
+    1,
+)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -6375,8 +6379,11 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("    elif backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n",
-              '    elif retry["backoff"] != CONSUMER_RETRY["backoff"]:\n', 1)
+m = s.replace(
+    "and backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n",
+    'and retry["backoff"] != CONSUMER_RETRY["backoff"]:\n',
+    1,
+)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY

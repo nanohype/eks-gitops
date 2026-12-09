@@ -590,7 +590,7 @@ def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
             f"retries until its provider has installed the CRD (limit "
             f"{CONSUMER_RETRY['limit']}, refresh, backoff {CONSUMER_RETRY['backoff']})"
         )
-    elif backoff_of(retry) != backoff_of(CONSUMER_RETRY):
+    elif isinstance(retry, Mapping) and backoff_of(retry) != backoff_of(CONSUMER_RETRY):
         problems.append(
             f"{name}: retries without end on the backoff {retry['backoff']}, not the "
             f"consumer backoff {CONSUMER_RETRY['backoff']}. Once the waits reach the cap, "
