@@ -419,7 +419,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`, `policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -671,6 +671,34 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   hold that such an update is sent to Kyverno while the controller's
   annotation is not
   (`policies/kyverno/tests/tenant-pod-service-accounts/match-conditions.yaml`).
+- **Elevation of privilege — a tenant handing its grants to a subject outside
+  its namespace.** eks-agent-platform's tenant sync role grants RoleBindings, so
+  that a tenant can bind its own Roles to its own accounts, and RBAC cannot hold
+  a binding's subjects to the namespace. A tenant Application could bind its
+  grants, or the tenant sync role itself, to `system:authenticated`, a User or
+  another namespace's ServiceAccount, which would then write in the tenant's
+  namespace as its syncs do. Mitigated: a ValidatingPolicy denies, on every
+  environment, in a tenant namespace, a create or update of a RoleBinding naming
+  a User, a Group other than the namespace's own
+  `system:serviceaccounts:<namespace>`, or a ServiceAccount of another
+  namespace, whoever writes it, as eks-agent-platform's ADR 0003 specifies
+  (`policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml:"- name: reaches-outside-the-namespace"`).
+  A ServiceAccount named without a namespace is the binding's own, as RBAC reads
+  it. The test is a match condition, so a binding within the namespace, the
+  operator's `argocd-sync` among them, never waits on Kyverno. The Kyverno suite
+  runs the policy as the tenant's sync identity, Argo CD's application
+  controller and the operator, over every kind of subject, one of them outside
+  beside the namespace's own (`policies/kyverno/tests/tenant-role-bindings/`).
+- **Residual** — a binding written before the policy landed keeps its subjects
+  until it is changed or deleted (`docs/runbooks/troubleshooting.md`, item 14);
+  the policy evaluates admission alone, since a background scan would need
+  Kyverno's reports controller to read every RoleBinding. It holds who a
+  binding names, not what it grants: until Argo CD syncs a tenant's
+  Applications as the tenant's own ServiceAccount, one can bind its own
+  accounts any namespaced role, as ADR 0003 records. While Kyverno cannot
+  answer, no binding that reaches outside is written in a tenant namespace,
+  once Kyverno has registered the condition on the policy's own webhook
+  (`docs/runbooks/troubleshooting.md`, item 11).
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
