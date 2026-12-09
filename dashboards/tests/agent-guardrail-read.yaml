@@ -1,0 +1,83 @@
+# Tests for dashboards/agent-platform/alerting/agent-guardrail-read.yaml, run by
+# scripts/check-alert-rule-tests.py. The operator's counter arrives with the
+# scrape's `namespace` and `pod` target labels and the gateway's `cluster`
+# external label, and the operator counts at most one read every five minutes.
+# The group evaluates every minute.
+tests:
+  - rule: agent-platform-baseline-guardrail-unreadable
+    name: a failed read tickets the evaluation it is counted on, and clears once the window has passed it
+    step: 1m
+    series:
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-a",reason="read_failed"} 0x20 1x40'
+    alerts:
+      - at: 20m
+        firing: []
+      - at: 21m
+        firing:
+          - cluster: alpha
+            reason: read_failed
+      - at: 34m
+        firing:
+          - cluster: alpha
+            reason: read_failed
+      - at: 35m
+        firing: []
+
+  - rule: agent-platform-baseline-guardrail-unreadable
+    name: SSM holding no numbered version tickets at the first read that finds it, until reads stop finding it
+    step: 1m
+    series:
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-a",reason="read_failed"} 0x80'
+      # Counted on every read from 31m to 51m, then SSM holds a numbered version again.
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-a",reason="not_applicable"} 0x30 1x4 2x4 3x4 4x4 5x30'
+    alerts:
+      - at: 30m
+        firing: []
+      - at: 31m
+        firing:
+          - cluster: alpha
+            reason: not_applicable
+      # The window is left-open, so the last count, at 51m, leaves it at 65m.
+      - at: 64m
+        firing:
+          - cluster: alpha
+            reason: not_applicable
+      - at: 65m
+        firing: []
+
+  - rule: agent-platform-baseline-guardrail-unreadable
+    name: a reason first seen above zero tickets, though increase() cannot see its first count
+    step: 1m
+    series:
+      # A restarted operator whose first read failed before its first scrape.
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-b",reason="read_failed"} _x10 1x30'
+    alerts:
+      - at: 10m
+        firing:
+          - cluster: alpha
+            reason: read_failed
+      # Still newer than the window: offset 15m reads 9m, before its first sample.
+      - at: 24m
+        firing:
+          - cluster: alpha
+            reason: read_failed
+      # The count has not moved, and offset 15m finds its first sample.
+      - at: 25m
+        firing: []
+
+  - rule: agent-platform-baseline-guardrail-unreadable
+    name: reasons held at zero stay quiet, a restarted operator's new series included
+    step: 1m
+    series:
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-a",reason="read_failed"} 0x30'
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-a",reason="not_applicable"} 0x30'
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-b",reason="read_failed"} _x31 0x30'
+      - 'agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform",cluster="alpha",pod="operator-b",reason="not_applicable"} _x31 0x30'
+    alerts:
+      # Each series is newer than the window here, and in the second half's answer at zero.
+      - at: 5m
+        firing: []
+      - at: 35m
+        firing: []
+      - at: 60m
+        firing: []
