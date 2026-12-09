@@ -13,12 +13,13 @@
 # But a test loads the series its author names, so a wrong metric name or label
 # selector, copied into the test, still yields an alert that silently NEVER
 # fires while CI stays green. Correctness therefore rests ENTIRELY on every
-# metric+label selector matching the series kube-state-metrics actually emits. Each expr below is copied from a dashboard
-# query that already renders that exact series (or, for passThreshold — which no
-# dashboard queries — from the KSM emission config's field-label name verbatim).
-# The `derived_from:` note on each rule cites the source. AgentBudgetSpendUnreadable,
-# which reads the operator's own counter instead, is in agent-budget-read.yaml: a
-# group of its own, so its severity can follow the cluster's environment.
+# metric+label selector matching the series kube-state-metrics actually emits.
+# Each expr below is copied from a dashboard query that already renders that
+# exact series (or, for passThreshold — which no dashboard queries — from the
+# KSM emission config's field-label name verbatim). The `derived_from:` note on
+# each rule cites the source. AgentBudgetSpendUnreadable, which reads the
+# operator's own counter instead, is in agent-budget-read.yaml: a group of its
+# own, so its severity can follow the cluster's environment.
 #
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
