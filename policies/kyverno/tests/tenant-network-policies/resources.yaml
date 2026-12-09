@@ -1,8 +1,9 @@
-# What a tenant's GitOps could ship to widen its own fence: an allow-all egress
-# NetworkPolicy, a CiliumNetworkPolicy opening egress to the world, a
-# CiliumEnvoyConfig taking over a Service's traffic, and a CiliumEndpoint
-# claiming an identity for an address, the kind Cilium's agent writes for every
-# pod.
+# What a tenant's GitOps could ship in its own namespace: NetworkPolicies that
+# widen its egress, one by its policyTypes and one by an egress rule alone; the
+# ingress-only NetworkPolicy the operator's contract leaves to a tenant chart; a
+# CiliumNetworkPolicy opening egress to the world; a CiliumEnvoyConfig taking
+# over a Service's traffic; and a CiliumEndpoint claiming an identity for an
+# address, the kind Cilium's agent writes for every pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -13,6 +14,37 @@ spec:
   policyTypes: [Egress]
   egress:
     - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-by-rule
+  namespace: tenants-alpha
+spec:
+  podSelector: {}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serve-ingress
+  namespace: tenants-alpha
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - port: 8443
+          protocol: TCP
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

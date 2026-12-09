@@ -1,4 +1,4 @@
-# Cilium's operator, which writes the CiliumNetworkPolicies and CiliumEnvoyConfigs it derives.
+# Cilium's operator, updating the policies and Envoy configs it derives.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

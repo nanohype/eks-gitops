@@ -1,4 +1,5 @@
-# Cilium's agent, which creates and patches a CiliumEndpoint for every pod.
+# Cilium's agent, whose cilium.io writes are left alone, and which is no more
+# than a tenant for a NetworkPolicy.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

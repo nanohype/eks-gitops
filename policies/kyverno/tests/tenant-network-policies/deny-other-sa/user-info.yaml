@@ -1,4 +1,5 @@
-# A ServiceAccount the tenant named after the operator's, in its own namespace: the namespace is part of the identity.
+# A ServiceAccount the tenant named after the operator's, in its own namespace:
+# the namespace is part of the identity.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

@@ -9,25 +9,52 @@ resources:
 clusterResources:
   - ../cluster-resources.yaml
 userinfo: user-info.yaml
-variables: values.yaml
 results:
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
+    operation: CREATE
     kind: NetworkPolicy
     resources: [allow-all-egress]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
+    operation: CREATE
+    kind: NetworkPolicy
+    resources: [serve-ingress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [allow-all-egress]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [egress-by-rule]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
     kind: CiliumNetworkPolicy
     resources: [allow-world-egress]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
+    operation: UPDATE
     kind: CiliumEnvoyConfig
     resources: [redirect-model-gateway]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
+    operation: UPDATE
     kind: CiliumEndpoint
     resources: [agent-0]
     result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [serve-ingress]
+    result: pass

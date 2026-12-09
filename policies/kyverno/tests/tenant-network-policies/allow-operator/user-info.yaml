@@ -1,4 +1,5 @@
-# The eks-agent-platform operator: the ServiceAccount the operator chart creates in the namespace addons-agent-operator installs it into.
+# The eks-agent-platform operator, which writes every policy that fences a
+# tenant.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

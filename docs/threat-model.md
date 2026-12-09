@@ -390,35 +390,46 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   carry the pod IP for peons. `scripts/check-druid-runtime.py` fails a render
   that turns it on before then.
 
-- **Tampering / elevation of privilege — a tenant widening its own network
-  fence.** An agent-platform tenant's namespace is fenced by the NetworkPolicies
-  and CiliumNetworkPolicies the eks-agent-platform operator writes into it. A
-  tenant that writes its own, through its GitOps or any other way it reaches the
-  API server, widens the fence from inside it: an allow-all egress, a
+- **Tampering / elevation of privilege — a tenant widening its own egress.** An
+  agent-platform tenant's egress is fenced by the policies the eks-agent-platform
+  operator writes into its namespace, so a model call leaves through the tenant's
+  gateway and the instance metadata endpoint stays out of reach. Network policies
+  are additive allow-lists, so one the tenant writes, through its GitOps or any
+  other way it reaches the API server, can only widen that fence: an allow-all
+  egress NetworkPolicy, a CiliumNetworkPolicy opening egress to the world, a
   CiliumEnvoyConfig taking over a Service's traffic, a CiliumEndpoint claiming an
   identity for an address. Mitigated: a ValidatingPolicy denies, on every
-  environment, a create or update of a NetworkPolicy or of any namespaced
-  `cilium.io` kind in a namespace carrying the operator's tenant labels, by
-  anyone but the operator
-  (`policies/kyverno/networking/base/restrict-tenant-network-policies.yaml:"'system:serviceaccount:eks-agent-platform:operator',"`)
-  and Cilium, whose agent writes a CiliumEndpoint for every pod. It does not rest
-  on the tenant's AppProject refusing those kinds, which eks-agent-platform
-  owns. The Kyverno suite runs it as the operator, Cilium's agent and operator, a
-  tenant's workload, a tenant ServiceAccount named like the operator's, and Argo
-  CD's application controller overwriting the operator's objects
+  environment, in a namespace carrying the operator's tenant labels, a create or
+  update of a NetworkPolicy that declares egress, or of any namespaced `cilium.io`
+  object, by anyone but the operator
+  (`policies/kyverno/networking/base/restrict-tenant-network-policies.yaml:"request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'"`),
+  with Cilium's agent and operator admitted for the `cilium.io` kinds they write.
+  A NetworkPolicy declaring ingress alone stays the tenant's, since the operator's
+  contract has a tenant chart ship one for what its application serves. It does
+  not rest on the tenant's AppProject, which eks-agent-platform owns. The Kyverno
+  suite runs it as the operator, Cilium's agent and operator, a tenant's workload,
+  a tenant ServiceAccount named like the operator's, and Argo CD's application
+  controller creating and overwriting
   (`policies/kyverno/tests/tenant-network-policies/`), and the policy-admission
   gate fails an overlay that renders it at anything but Deny
   (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking"]"`).
-- **Residual** — the policy reads the namespace's labels and the writer's
-  username, and covers creates and updates. Deleting the operator's own policies
-  is left to RBAC and the tenant's project, and a CiliumClusterwideNetworkPolicy,
-  which belongs to no namespace, to RBAC alone. The exempt usernames are the
-  ServiceAccounts the operator and cilium charts create as this catalog installs
-  them; a release that renames one is refused here in every environment until
-  the list moves with it, and the operator stops reconciling tenants' fences or
-  Cilium stops publishing tenant pods' endpoints in the meantime. The policy
-  fails closed, so while Kyverno cannot answer nobody writes these kinds in a
-  tenant's namespace, Cilium's endpoint updates for tenant pods included.
+- **Residual** — the policy reads the namespace's labels, the writer's username
+  and the policy's declared directions. It covers creates and updates. Deleting
+  the operator's own egress policy is left to RBAC and the tenant's project, and a
+  CiliumClusterwideNetworkPolicy, which belongs to no namespace, to RBAC alone. An
+  update is refused when the object it replaces declared egress, so it cannot
+  strip the operator's, but the Kyverno CLI hands an update one object twice, so
+  no case shows that half. A tenant's ingress policy can admit any caller to its
+  own pods, which is the contract. The exempt usernames are the ServiceAccounts
+  the operator and cilium charts create as this catalog installs them; a release
+  that renames one is refused here in every environment until the list moves
+  with it. The policy fails closed, so while Kyverno cannot answer nobody writes
+  these kinds in a tenant's namespace, Cilium's endpoint updates for tenant pods
+  included. Until Argo CD syncs a tenant's Applications as a ServiceAccount of the
+  tenant's own (sync impersonation, which landing-zone's Argo CD settings turn
+  on), they write as the application controller, which holds every verb, so a
+  tenant Application can bind itself any namespaced role; this policy holds the
+  network kinds whoever writes them.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

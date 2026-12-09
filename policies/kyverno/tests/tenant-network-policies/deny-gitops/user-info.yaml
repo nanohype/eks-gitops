@@ -1,4 +1,5 @@
-# Argo CD's application controller, the identity a tenant's GitOps writes as, overwriting an object the operator made.
+# Argo CD's application controller, the identity a tenant's GitOps writes as,
+# creating and overwriting.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

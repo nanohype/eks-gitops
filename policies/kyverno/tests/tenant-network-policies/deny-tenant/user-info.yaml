@@ -1,4 +1,5 @@
-# A tenant's own workload.
+# A tenant's own workload: its ingress policy passes, and nothing that widens
+# its egress does.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

@@ -8,12 +8,15 @@ metadata:
     policies.kyverno.io/severity: high
     policies.kyverno.io/subject: NetworkPolicy, CiliumNetworkPolicy
     policies.kyverno.io/description: >-
-      An agent-platform tenant's namespace is fenced by the NetworkPolicies and
-      CiliumNetworkPolicies the eks-agent-platform operator writes into it. A
-      tenant that writes its own, through its GitOps or anything else that
-      reaches the API server, widens that fence from inside it. Only the
-      operator and Cilium may create or update a NetworkPolicy or any
-      namespaced cilium.io object in a tenant's namespace.
+      An agent-platform tenant's egress is fenced by the policies the
+      eks-agent-platform operator writes into its namespace, so that a model call
+      leaves through the tenant's gateway and the instance metadata endpoint stays
+      out of reach. Network policies are additive allow-lists, so a policy the
+      tenant writes can only widen that fence. In a tenant's namespace, only the
+      operator may write a NetworkPolicy that declares egress, and only the
+      operator and Cilium may write a namespaced cilium.io object. A NetworkPolicy
+      declaring ingress alone stays the tenant's: the operator's contract has a
+      tenant chart ship one for whatever its application serves.
 spec:
   # Deny on every environment. The other ValidatingPolicies hold a practice and
   # audit in development; this one holds a boundary, and a development
@@ -43,31 +46,52 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [networkpolicies]
-      # Every kind in the group, not the two policy kinds: a CiliumEnvoyConfig
+      # Every kind in the group, not the policy kind alone: a CiliumEnvoyConfig
       # or CiliumLocalRedirectPolicy redirects a Service's traffic, and a
       # CiliumEndpoint claims an identity for an address, so each moves the
-      # fence as surely as a policy does. A namespaceSelector never skips a
-      # cluster-scoped object, so the scope keeps this to the namespaced kinds;
-      # without it the policy would refuse every CiliumClusterwideNetworkPolicy
-      # or address pool anyone but Cilium writes, anywhere in the cluster.
+      # fence as surely as a policy does. No tenant contract names a Cilium kind.
+      # A namespaceSelector never skips a cluster-scoped object, so the scope
+      # keeps this to the namespaced kinds; without it the policy would refuse
+      # every CiliumClusterwideNetworkPolicy or address pool anyone but Cilium
+      # writes, anywhere in the cluster.
       - apiGroups: [cilium.io]
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: ["*"]
         scope: Namespaced
-  validations:
-    # The operator writes the tenant's fence. Cilium's agent creates and patches
-    # a CiliumEndpoint for every pod, a tenant's included, and its operator
-    # writes the CiliumNetworkPolicies and CiliumEnvoyConfigs it derives; both
-    # are the ServiceAccounts the cilium chart creates in kube-system. The
-    # operator's is the operator chart's serviceAccount.name in the namespace
+  variables:
+    # The operator chart's serviceAccount.name, in the namespace
     # applicationsets/addons-agent-operator.yaml installs it into.
-    - expression: >-
+    - name: operator
+      expression: request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'
+    # The cilium chart's agent and operator ServiceAccounts. The agent creates
+    # and patches a CiliumEndpoint for every pod, a tenant's included, and the
+    # operator writes the policies and Envoy configs it derives.
+    - name: cilium
+      expression: >-
         request.userInfo.username in [
-          'system:serviceaccount:eks-agent-platform:operator',
           'system:serviceaccount:kube-system:cilium',
           'system:serviceaccount:kube-system:cilium-operator'
         ]
+    - name: networkPolicy
+      expression: request.kind.group == 'networking.k8s.io'
+    # A NetworkPolicy declares egress through its policyTypes or by carrying an
+    # egress rule, which puts Egress in its policyTypes when they are left
+    # unset. The object an update replaces is read too, so an update cannot
+    # strip the egress from the operator's own policy. The CLI hands an update
+    # the same object twice, so that half has no row in the Kyverno suite.
+    - name: declaresEgress
+      expression: >-
+        'Egress' in object.?spec.?policyTypes.orValue([]) ||
+        size(object.?spec.?egress.orValue([])) > 0 ||
+        (oldObject != null && has(oldObject.kind) &&
+          ('Egress' in oldObject.?spec.?policyTypes.orValue([]) ||
+          size(oldObject.?spec.?egress.orValue([])) > 0))
+  validations:
+    - expression: >-
+        variables.operator ||
+        (variables.networkPolicy ? !variables.declaresEgress : variables.cilium)
       messageExpression: >-
-        'only the eks-agent-platform operator and Cilium write ' + request.kind.kind +
-        ' in a tenant namespace; ' + request.userInfo.username + ' may not'
+        variables.networkPolicy
+          ? 'a NetworkPolicy in a tenant namespace may declare ingress alone: only the eks-agent-platform operator writes one that declares egress, and ' + request.userInfo.username + ' may not'
+          : 'only the eks-agent-platform operator and Cilium write ' + request.kind.kind + ' in a tenant namespace; ' + request.userInfo.username + ' may not'
