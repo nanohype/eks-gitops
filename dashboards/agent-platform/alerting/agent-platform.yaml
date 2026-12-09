@@ -56,7 +56,7 @@ spec:
     #    the instant it is observed. Fires per-policy so the alert names the
     #    BudgetPolicy. This is the ONE signal that also works in log-only mode,
     #    where nothing is suspended but killSwitchFiredAt is still set.
-    #    derived_from: dashboards/base/platform/agent-kill-switch.yaml line 128 —
+    #    derived_from: dashboards/agent-platform/platform/agent-kill-switch.yaml line 128 —
     #      count(kube_customresource_status_field{customresource_kind="BudgetPolicy",field="killSwitchFiredAt"} != 0)
     #      (inner selector reused verbatim; per-policy instead of count()).
     - uid: agent-platform-killswitch-fired
@@ -211,7 +211,7 @@ spec:
     #     from the two dashboard-proven BudgetPolicy gauges (no dashboard queries
     #     BudgetPolicy.percentOfBudget directly), matched with ignoring(field) since
     #     the two series differ only by the `field` label.
-    #     derived_from: dashboards/base/platform/agent-finance.yaml lines 85 & 89 —
+    #     derived_from: dashboards/agent-platform/platform/agent-finance.yaml lines 85 & 89 —
     #       currentSpendUsd and monthlyUsd BudgetPolicy selectors reused verbatim.
     - uid: agent-platform-budget-threshold-crossed
       title: AgentBudgetThresholdCrossed
@@ -267,7 +267,7 @@ spec:
     #     dashboard-proven expr as 2a with the 120 evaluator; a shorter `for` since
     #     it is materially more urgent. Overlaps 2a above 120% by design (defense in
     #     depth — page wins routing).
-    #     derived_from: dashboards/base/platform/agent-finance.yaml lines 85 & 89
+    #     derived_from: dashboards/agent-platform/platform/agent-finance.yaml lines 85 & 89
     #       (currentSpendUsd / monthlyUsd); hard-cap value 120 from
     #       docs/runbooks/ai-platform-budget-killswitch.md ("hard 120%").
     - uid: agent-platform-budget-hardcap-breached
@@ -325,7 +325,7 @@ spec:
     #    a suite has actually run, so never-run suites do not false-fire here (they
     #    are caught by AgentEvalStale instead). `for` spans a couple of eval ticks so
     #    a single transient bad run does not page.
-    #    derived_from: dashboards/base/platform/agent-eval-quality.yaml line 108
+    #    derived_from: dashboards/agent-platform/platform/agent-eval-quality.yaml line 108
     #      (lastScore selector, verbatim) + passThreshold field label from
     #      addons/observability/kube-state-metrics/values.yaml lines 355-363
     #      (EvalSuite field="passThreshold"; no dashboard queries it).
@@ -384,7 +384,7 @@ spec:
     #    different condition than "stopped running"). 48h window: evals run far less
     #    frequently than the 1h budget tick, so a >2-day gap unambiguously means
     #    they stopped rather than a skipped cycle.
-    #    derived_from: dashboards/base/platform/agent-finance.yaml line 107
+    #    derived_from: dashboards/agent-platform/platform/agent-finance.yaml line 107
     #      (max(time() - kube_customresource_status_field{...field="lastReconciled"}))
     #      pattern + portal.yaml line 141 (max(time() - ...) as an ALERT expr),
     #      retargeted to EvalSuite field="lastRunAt"

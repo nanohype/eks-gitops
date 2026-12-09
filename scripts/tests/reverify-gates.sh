@@ -515,7 +515,7 @@ res $F
 # kustomization's resources. The rules ship and burn, the panel measuring what
 # they burn against does not, and every figure is then anchored to a document no
 # cluster receives.
-F=dashboards/base/kustomization.yaml; mut $F
+F=dashboards/agent-platform/kustomization.yaml; mut $F
 plant "$F" <<'PYZ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()

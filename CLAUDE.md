@@ -92,7 +92,7 @@ See `docs/configuration/adding-addons.md` for full guide.
 3. Overlay patches set `validationActions` per environment (`[Audit]` development, `[Deny]` staging/production)
 
 ### Adding an alert rule group
-`applicationsets/dashboards.yaml` delivers one kustomize root per generator. A group for a system every full-tier cluster runs goes in `dashboards/base/alerting/`. A group for a system that runs on some clusters only goes in that system's root, which lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, and `dashboards/falco/` for Falco, which runs on every spoke and not on the hub. Elsewhere, an `absent()` rule would page for a system that is not there. The alert gates read every root, and fail one that lands where the routing tree in `dashboards/base` does not.
+`applicationsets/dashboards.yaml` delivers one kustomize root per generator. A group for a system every full-tier cluster runs goes in `dashboards/base/alerting/`. A group for a system that runs on some clusters only goes in that system's root, which lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, and `dashboards/falco/` for Falco, which runs on every spoke and not on the hub. Elsewhere, an `absent()` rule would page for a system that is not there. The alert gates read every root, and fail one that lands where the routing tree in `dashboards/base` does not. A system's dashboards sit in its root too, under `platform/`, so its boards land where its rules do.
 
 ## Validation Commands
 
