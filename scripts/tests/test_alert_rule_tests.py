@@ -38,6 +38,7 @@ def rule(**changes):
         "title": "R",
         "for": "5m",
         "noDataState": "OK",
+        "execErrState": "Error",
         "condition": "B",
         "data": [
             {
@@ -191,6 +192,13 @@ class TheShapeItRuns(unittest.TestCase):
 
     def test_any_other_no_data_state(self):
         self.assertNotRun(rule(noDataState="NoData"), "noDataState 'NoData'")
+
+    def test_any_other_exec_err_state(self):
+        for state in ("Alerting", "OK", "KeepLast"):
+            self.assertNotRun(rule(execErrState=state), f"execErrState {state!r}")
+        raw = rule()
+        del raw["execErrState"]
+        self.assertNotRun(raw, "execErrState None")
 
     def test_data_that_is_not_one_query_and_one_threshold(self):
         two = rule()["data"]

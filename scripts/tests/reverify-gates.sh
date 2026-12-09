@@ -592,6 +592,39 @@ run nonzero "burn-rate-budgets: the panel measuring the objective stops shipping
   ./scripts/check-burn-rate-budgets.py
 res $F
 
+# The two states a rule takes when its query cannot be judged. Each is one word
+# on the rule, every query and threshold around it unchanged, so the rule still
+# fires in each of its tests; what moves is what an empty or a failed query does
+# on a cluster. The rule-test gate models the one state of each that the tests
+# speak for, and refuses the rest.
+F=dashboards/falco/alerting/falco.yaml; mut $F
+plant "$F" <<'PYN'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+i=s.index("title: FalcoMetricsAbsent"); j=s.index("noDataState: OK", i)
+m=s[:j]+"noDataState: Alerting"+s[j+len("noDataState: OK"):]
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   FalcoMetricsAbsent fires on a query with no series")
+PYN
+run nonzero "alert rule tests: a rule an empty query fires" \
+  ./scripts/check-alert-rule-tests.py
+res $F
+
+F=dashboards/falco/alerting/falco.yaml; mut $F
+plant "$F" <<'PYE'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+i=s.index("title: FalcoMetricsAbsent"); j=s.index("execErrState: Error", i)
+m=s[:j]+"execErrState: OK"+s[j+len("execErrState: Error"):]
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   FalcoMetricsAbsent clears on a query that fails")
+PYE
+run nonzero "alert rule tests: a rule a failed query clears" \
+  ./scripts/check-alert-rule-tests.py
+res $F
+
 # The store is renamed and the eight references that name it are not. Nothing
 # else in this tree sees it: helm renders, kustomize builds, kubeconform passes,
 # and the ExternalSecrets record SecretSyncedError on an object nothing in the

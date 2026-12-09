@@ -33,11 +33,16 @@ condition.
     hold.
   - A query that returns no series leaves the rule Normal, as `noDataState: OK`
     says.
+  - A query that fails sets the rule's state to Error, as `execErrState: Error`
+    says, rather than firing it or clearing it. Every test runs queries that
+    succeed, so a rule that fires or clears on a failed query does so where no
+    test can say.
 A test names an alert by its series' labels, `__name__` aside.
 
 A rule of any other shape is a finding, not a skip: two queries, a reduce or math
-step, a range query, another evaluator or another noDataState is a rule this gate
-cannot say how Grafana judges, and certifying it would be certifying a guess.
+step, a range query, another evaluator, another noDataState or another
+execErrState is a rule this gate cannot say how Grafana judges, and certifying
+it would be certifying a guess.
 Model the shape here, with Grafana's behaviour cited, in the change that ships
 it.
 
@@ -79,6 +84,7 @@ RULE_GROUP = "GrafanaAlertRuleGroup"
 # The datasource uid Grafana gives its server-side expressions.
 EXPRESSION = "__expr__"
 NO_DATA = "OK"
+EXEC_ERR = "Error"
 EVALUATORS = {"gt": float.__gt__, "lt": float.__lt__}
 
 RENDER_TIMEOUT = 300
@@ -165,6 +171,11 @@ def shape(where: str, interval: int | None, rule: Mapping[str, Any]) -> Rule | s
         return (
             f"{where}: noDataState {rule.get('noDataState')!r}. This gate models {NO_DATA}, "
             f"under which a query with no series leaves the rule Normal"
+        )
+    if rule.get("execErrState") != EXEC_ERR:
+        return (
+            f"{where}: execErrState {rule.get('execErrState')!r}. This gate models {EXEC_ERR}, "
+            f"under which a query that fails neither fires the rule nor clears it"
         )
     data = rule.get("data")
     if not isinstance(data, list) or len(data) != 2 or not all(isinstance(d, dict) for d in data):

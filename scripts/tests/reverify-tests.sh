@@ -8505,6 +8505,17 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if rule.get("execErrState") != EXEC_ERR:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: run a rule whose failed query Grafana judges otherwise" test_alert_rule_tests \
+  test_any_other_exec_err_state
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace('    if asked.get("instant") is not True or asked.get("range"):\n',
               '    if asked.get("instant") is not True:\n', 1)
 assert m != s, "mutation did not land"
