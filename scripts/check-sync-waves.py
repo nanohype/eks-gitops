@@ -20,7 +20,7 @@ WHAT A SYNC WAVE ORDERS
     retry a revision whose last sync failed (Argo CD's auto_sync.md), so a
     consumer whose retries run out stays failed until the next commit.
 
-Five assertions:
+Seven assertions:
 
   A. CATEGORY ORDERING. The primary addon categories are created in the
      documented sequence: bootstrap, networking, security, observability,
@@ -59,6 +59,14 @@ Five assertions:
      the revision that failed, so the commit that fixes it is never tried. With
      it, each attempt syncs the newest revision (argo-cd v3.6.4,
      controller/appcontroller.go).
+
+  F. WAVE TABLES. The README's and the architecture overview's sync-wave
+     tables name every Application, as Argo CD names it, at the wave it syncs
+     at, and nothing else.
+
+  G. THE BANDS, RESTATED. Every document that states the bands again for a
+     reader (BAND_STATEMENTS) states each band and exception once, at the range
+     BANDS and EXCEPTIONS give it, and nothing else.
 
 THE RECORD AGAINST THE RENDERS
     `--rendered` derives C's edges from what the fleet renders: every Helm unit
@@ -105,7 +113,7 @@ import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 import gatelib
 import yaml
@@ -984,6 +992,124 @@ def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int
     return problems
 
 
+# BANDS is the one statement of the bands this gate reads, and four documents
+# state them again for a reader who never opens this script: CLAUDE.md's Sync
+# Waves section, the validator agent's checklist, the add-addon command and the
+# architecture overview's diagram. Stated by hand, they drifted: when
+# bootstrap's band opened at -1, two of them went on saying 0-2. So each is held
+# to BANDS and EXCEPTIONS both ways. A band or exception it leaves out, a name
+# that is neither, a name it states twice and a range other than the one here
+# all fail, and so does a statement this check can no longer find, which would
+# otherwise pass by asserting nothing.
+BAND_RANGE = r"(?P<lo>-?\d+)(?:(?: to |-)(?P<hi>-?\d+))?"
+
+
+class BandStatement(NamedTuple):
+    """Where a document states the bands, and how it writes each one."""
+
+    doc: pathlib.Path
+    # How a reader knows the statement, for the message saying it is gone.
+    what: str
+    # The statement, in the first group.
+    region: re.Pattern[str]
+    # Each band in it: the whole match, or the first group where there is one.
+    items: re.Pattern[str]
+    # One band, read whole: its name, and the first and last wave it spans.
+    band: re.Pattern[str]
+
+
+BAND_STATEMENTS = (
+    BandStatement(
+        REPO_ROOT / "CLAUDE.md",
+        "the creation order in its Sync Waves section",
+        re.compile(r"^Applications are created in order: (.+)\.$", re.M),
+        re.compile(r"[^→/]+"),
+        re.compile(rf"\s*(?P<name>.+?) \({BAND_RANGE}\)\s*"),
+    ),
+    BandStatement(
+        REPO_ROOT / ".claude" / "agents" / "validator.md",
+        "the list under '### 7. Sync Wave Ordering'",
+        re.compile(r"^### 7\. Sync Wave Ordering\n.*?\n((?:- [^\n]*\n)+)", re.M | re.S),
+        re.compile(r"^- .*$", re.M),
+        re.compile(rf"- (?P<name>[^:]+): {BAND_RANGE}(?: \(.*\))?"),
+    ),
+    BandStatement(
+        REPO_ROOT / ".claude" / "commands" / "add-addon.md",
+        "the list in its sync-wave step",
+        re.compile(r"\*\*Sync wave\*\*: the ArgoCD sync wave number \(([^)]*)\)"),
+        re.compile(r"[^,]+"),
+        re.compile(rf"\s*(?P<name>[^:]+): {BAND_RANGE}\s*"),
+    ),
+    BandStatement(
+        OVERVIEW,
+        f"the diagram under '{WAVE_TABLE_HEADING}'",
+        re.compile(rf"^{WAVE_TABLE_HEADING}\n.*?^```mermaid\n(.*?)^```", re.M | re.S),
+        re.compile(r"(?:\[Wave |/ )([^/\]]+?)(?=\s*/|\])"),
+        re.compile(rf"\s*{BAND_RANGE}: (?P<name>.+?)\s*"),
+    ),
+)
+
+# A band's name as the documents write it, lowercased with its spaces as
+# hyphens and any note in parentheses dropped, where that is not its key here.
+BAND_ALIASES = {
+    "argo-workflows-crds": "workflow-crds",
+    "gateway-api-crds": "gateway-crds",
+}
+
+
+def band_key(name: str) -> str:
+    """The key a stated band's name reads as: `Argo Workflows CRDs` is
+    workflow-crds, and `apps (dashboards)` is apps."""
+    key = re.sub(r"\s+", "-", re.sub(r"\s*\(.*\)$", "", name.strip()).lower())
+    return BAND_ALIASES.get(key, key)
+
+
+def _band_text(band: tuple[int, int]) -> str:
+    lo, hi = band
+    return str(lo) if lo == hi else f"{lo} to {hi}"
+
+
+def band_statement_problems(statement: BandStatement) -> list[str]:
+    """Why `statement` differs from BANDS and EXCEPTIONS; empty when it states
+    each band and exception once, at its range, and nothing else."""
+    label = _shown(statement.doc)
+    if not statement.doc.is_file():
+        return [f"{label} does not exist, so its bands cannot be checked"]
+    found = statement.region.search(statement.doc.read_text(encoding="utf-8"))
+    if found is None:
+        return [f"{label} no longer holds {statement.what}, so this check asserts nothing about it"]
+    expected = {name: (band, "BANDS") for name, band in BANDS.items()}
+    expected |= {addon: ((wave, wave), "EXCEPTIONS") for _, addon, wave in sorted(EXCEPTIONS)}
+    problems: list[str] = []
+    stated: dict[str, tuple[int, int]] = {}
+    for item in statement.items.finditer(found.group(1)):
+        text = item.group(1) if statement.items.groups else item.group(0)
+        band = statement.band.fullmatch(text)
+        if band is None:
+            problems.append(f"{label}: '{text.strip()}' in {statement.what} is not a band")
+            continue
+        key, lo = band_key(band["name"]), int(band["lo"])
+        hi = lo if band["hi"] is None else int(band["hi"])
+        if key not in expected:
+            problems.append(
+                f"{label} states a band for '{band['name'].strip()}', which is neither a "
+                f"category in BANDS nor a documented exception"
+            )
+        elif key in stated:
+            problems.append(f"{label} states {key} twice")
+        else:
+            stated[key] = (lo, hi)
+    for key, (actual, source) in expected.items():
+        if key not in stated:
+            problems.append(f"{label} leaves out {key} ({_band_text(actual)})")
+        elif stated[key] != actual:
+            problems.append(
+                f"{label} gives {key} {_band_text(stated[key])}, where {source} gives "
+                f"{_band_text(actual)}"
+            )
+    return problems
+
+
 @dataclass
 class Catalog:
     """What the offline assertions read out of applicationsets/."""
@@ -1112,6 +1238,13 @@ def check_offline() -> int:
         names = len({name for name, _ in cat.applications})
         state = "CONFLICT" if table_problems else "ok"
         print(f"  {state:9} {_shown(doc)} ({names} Applications)")
+
+    print("\nThe bands, as each document states them:")
+    for statement in BAND_STATEMENTS:
+        stated_problems = band_statement_problems(statement)
+        errors.extend(stated_problems)
+        state = "CONFLICT" if stated_problems else "ok"
+        print(f"  {state:9} {_shown(statement.doc)}: {statement.what}")
 
     print("\nChart locks (a controller and its CRD chart at one version):")
     lock_problems = chart_locks()
