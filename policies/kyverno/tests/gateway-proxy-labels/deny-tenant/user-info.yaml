@@ -1,0 +1,8 @@
+# A tenant's own workload: what it runs is its own, and a proxy's labels are
+# not.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant
+userInfo:
+  username: system:serviceaccount:tenants-alpha:default

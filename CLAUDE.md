@@ -206,7 +206,12 @@ necessary but not sufficient:
   `scripts/check-image-verification.py` (CI job `kyverno`). The harness refuses
   a test that names one object under two operations before the suite runs: a
   row on an operation its policy stopped matching passes as Excluded beside a
-  row that evaluated the same object. The verify-images
+  row that evaluated the same object. After the run it fails a pair its policy
+  only ever printed as Excluded, since the CLI passes such a row whatever it
+  expected. The exception is a pair the test lists in an excluded.yaml beside
+  it (`policies/kyverno/tests/tenant-external-secrets/deny-tenant/excluded.yaml`),
+  which asserts the policy does not see the object: a listed pair the policy
+  evaluated, or one no row printed, fails. The verify-images
   cases verify real signatures, so the suite needs the network, and a run that
   meets a transport failure on every attempt exits 2 rather than 1. Each run is
   bounded with GNU `timeout` (`gtimeout` from Homebrew's coreutils on macOS),

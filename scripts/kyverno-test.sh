@@ -189,12 +189,34 @@ fi
 # An autogen expectation prints one Excluded row for the Pod rule beside the
 # controller's real one, so the check is per (test, policy, resource): a pair
 # whose every row is Excluded was never evaluated.
+#
+# A test can still assert that its policy does not see an object, which is how
+# a selector is shown to read what it is meant to and nothing else. It lists
+# the pair in an excluded.yaml beside its kyverno-test.yaml, and the pair must
+# then print as Excluded and as nothing else. One the policy evaluated, or one
+# no row printed, fails like an unlisted Excluded pair, so the listing is an
+# assertion and never a way to quiet one.
 if ! scan="$(printf '%s\n' "$out" | python3 -c '
+import pathlib
 import sys
-test, seen, rows = "", {}, 0
+
+import yaml
+
+test, seen, rows, listed = "", {}, 0, {}
 for line in sys.stdin:
     if line.startswith("Loading test "):
         test = line.split("(")[0][len("Loading test "):].strip()
+        source = line.partition("(")[2].rpartition(")")[0].strip()
+        sidecar = pathlib.Path(source).parent / "excluded.yaml"
+        if source and sidecar.is_file():
+            entries = yaml.safe_load(sidecar.read_text())
+            if not isinstance(entries, list) or not entries or not all(
+                isinstance(e, dict) and isinstance(e.get("policy"), str)
+                and isinstance(e.get("resource"), str) for e in entries
+            ):
+                sys.exit(f"{sidecar} is not a list of policy and resource pairs")
+            for e in entries:
+                listed[(test, e["policy"], e["resource"])] = sidecar
         continue
     cells = [c.strip() for c in line.strip().strip("│").split("│")]
     if len(cells) < 7 or not cells[0].isdigit():
@@ -203,21 +225,32 @@ for line in sys.stdin:
     seen[key] = seen.get(key, True) and cells[5] == "Excluded"
     rows += cells[5] == "Excluded"
 print(rows)
-for (test, policy, resource), excluded in sorted(seen.items()):
-    if excluded:
+unseen = [k for k, excluded in sorted(seen.items()) if excluded and k not in listed]
+evaluated = [k for k in sorted(listed) if k in seen and not seen[k]]
+unprinted = [k for k in sorted(listed) if k not in seen]
+if unseen:
+    print("FAIL  a row asserted a result against a resource its policy does not match.")
+    print("      The CLI reports those as passes whatever they expected:")
+    for test, policy, resource in unseen:
         print(f"      {test}: {policy} never evaluated {resource}")
+if evaluated:
+    print("FAIL  a policy evaluated a resource its test lists in excluded.yaml:")
+    for test, policy, resource in evaluated:
+        print(f"      {test}: {policy} evaluated {resource}")
+if unprinted:
+    print("FAIL  excluded.yaml lists a pair no row printed, so nothing showed it excluded:")
+    for test, policy, resource in unprinted:
+        print(f"      {test}: {policy} and {resource}")
 ')"; then
   echo "Cannot run: the excluded-row scan did not complete."
   exit 2
 fi
-# The scan prints the number of Excluded rows first, then any unseen pair.
+# The scan prints the number of Excluded rows first, then what it failed.
 excluded_rows="$(printf '%s\n' "$scan" | head -1)"
 require_count "the excluded-row scan" "$excluded_rows"
-unseen="$(printf '%s\n' "$scan" | sed -n '2,$p')"
-if [ -n "$unseen" ]; then
-  echo "FAIL  a row asserted a result against a resource its policy does not match."
-  echo "      The CLI reports those as passes whatever they expected:"
-  printf '%s\n' "$unseen"
+found="$(printf '%s\n' "$scan" | sed -n '2,$p')"
+if [ -n "$found" ]; then
+  printf '%s\n' "$found"
   exit 1
 fi
 

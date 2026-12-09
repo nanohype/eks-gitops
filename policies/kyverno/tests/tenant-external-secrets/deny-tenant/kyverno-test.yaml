@@ -100,3 +100,18 @@ results:
     kind: ConfigMap
     resources: [settings]
     result: skip
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Widget
+    resources: [invented]
+    result: fail
+  # In a namespace without the tenant labels. The CLI prints a row its policy
+  # does not match as Excluded whatever it expects, so excluded.yaml lists the
+  # pair and scripts/kyverno-test.sh holds it to being excluded.
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ExternalSecret
+    resources: [in-an-unlabelled-namespace]
+    result: skip

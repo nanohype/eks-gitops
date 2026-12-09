@@ -5464,7 +5464,7 @@ F=scripts/kyverno-test.sh
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('if [ -n "$unseen" ]; then\n', "if false; then\n", 1)
+m = s.replace('if [ -n "$found" ]; then\n', "if false; then\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -5482,6 +5482,63 @@ p.write_text(m)
 PY
 rejects "excluded rows: let another test file's row stand in" test_kyverno_test \
   test_a_pair_evaluated_only_in_another_test_still_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if source and sidecar.is_file():\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "excluded listing: read no test's excluded.yaml" test_kyverno_test \
+  test_a_listed_pair_the_policy_did_not_evaluate_passes \
+  test_a_listed_pair_the_policy_evaluated_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("evaluated = [k for k in sorted(listed) if k in seen and not seen[k]]\n", "evaluated = []\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "excluded listing: let a listed pair its policy evaluated pass" test_kyverno_test \
+  test_a_listed_pair_the_policy_evaluated_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("unprinted = [k for k in sorted(listed) if k not in seen]\n", "unprinted = []\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "excluded listing: let a listed pair no row printed pass" test_kyverno_test \
+  test_a_listed_pair_no_row_printed_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if excluded and k not in listed]\n", "if excluded and not listed]\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "excluded listing: let one listing quiet every Excluded pair" test_kyverno_test \
+  test_an_unlisted_excluded_pair_still_fails_beside_a_listed_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if not isinstance(entries, list) or not entries or not all(\n", "            if False and not all(\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "excluded listing: read a listing that is not a list of pairs" test_kyverno_test \
+  test_a_listing_that_is_not_a_list_of_pairs_cannot_run \
+  test_an_empty_listing_cannot_run
 res $F
 
 edit $F <<'PY'

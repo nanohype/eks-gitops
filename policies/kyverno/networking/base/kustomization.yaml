@@ -3,4 +3,5 @@ kind: Kustomization
 
 resources:
   - inject-adopt-lb-subnets.yaml
+  - restrict-gateway-proxy-labels.yaml
   - restrict-tenant-network-policies.yaml

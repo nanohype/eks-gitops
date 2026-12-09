@@ -15,6 +15,7 @@ spec:
     - ../crds/webhooks.yaml
     - ../crds/passwords.yaml
     - ../crds/generatorstates.yaml
+    - ../crds/widgets.yaml
   resources:
     - apiVersion: v1
       kind: Namespace
@@ -26,3 +27,9 @@ spec:
           app.kubernetes.io/part-of: eks-agent-platform
           platform.nanohype.dev/platform: alpha
           platform.nanohype.dev/tenant: alpha
+    # Named like a tenant's namespace and carrying none of its labels. The
+    # policy selects by the labels, so it must not see an object written here.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenants-beta

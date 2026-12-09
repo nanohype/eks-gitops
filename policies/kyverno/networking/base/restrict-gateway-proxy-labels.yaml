@@ -1,0 +1,111 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-gateway-proxy-labels
+  annotations:
+    policies.kyverno.io/title: Restrict Gateway Proxy Labels
+    policies.kyverno.io/category: Networking
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Deployment, ReplicaSet, Pod
+    policies.kyverno.io/description: >-
+      The eks-agent-platform operator's gateway-egress policy opens TCP 443 to
+      any address for the pods carrying Envoy Gateway's three proxy labels, which
+      is what makes a tenant's gateway the one route to a model. The proxies run
+      in the tenant's namespace, beside its workloads, so a tenant pod carrying
+      the same labels takes the same egress, and a direct path to Bedrock past
+      the gateway's guardrail and attribution. In a tenant's namespace, as
+      eks-agent-platform's ADR 0003 specifies, a Deployment carrying those
+      labels, on itself or in its pod template, comes only from Envoy Gateway, a
+      ReplicaSet only from the deployment controller, and a Pod only from the
+      ReplicaSet controller.
+spec:
+  # Deny on every environment, as the networking group's other boundary does.
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  # The Pod rule names the ReplicaSet controller, and no pod controller's
+  # template may be held to it, Envoy Gateway's own Deployment among them.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    # The labels the operator puts on every namespace it creates for a tenant
+    # (labelsForPlatform in eks-agent-platform's
+    # operators/internal/controller/platform_reconcile.go). Envoy Gateway runs
+    # a Gateway's proxies in the Gateway's own namespace (deploy type
+    # GatewayNamespace, addons/ai-platform/envoy-gateway/values.yaml).
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: eks-agent-platform
+        app.kubernetes.io/component: tenant
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, replicasets]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # Only a write carrying the three labels gateway-egress selects on, all of
+  # them in one set, since a pod missing one is not selected. The label sets
+  # the ADR holds are an object's own and, for a Deployment or ReplicaSet, the
+  # ones its pods will carry: a selector reads an object's own labels too, so a
+  # ReplicaSet wearing them could be taken for the proxy's. Kyverno registers a
+  # match condition on the policy's webhook, so the API server calls Kyverno
+  # for these writes alone, and while Kyverno cannot answer, every other write
+  # in a tenant namespace goes on.
+  #
+  # A StatefulSet, DaemonSet, Job, CronJob or PodTemplate carrying the labels in
+  # its template is not matched: no proxy is made that way here, and a pod its
+  # controller makes carries the labels to the Pod rule, where only the
+  # ReplicaSet controller is admitted, so it is refused there.
+  #
+  # Envoy AI Gateway's controller annotates the proxy's Pods and its
+  # Deployment's pod template as an extproc config or its sidecar changes
+  # (annotateGatewayPods in internal/controller/gateway.go, ai-gateway v1.3.0),
+  # under the ai-gateway-helm chart's controller ServiceAccount, in the
+  # namespace applicationsets/addons-ai-platform.yaml installs it into. Its
+  # updates of a Pod or a Deployment that keep the three labels as they were,
+  # on the object and in its pod template, are skipped before the call, as the
+  # External Secrets controller's are; a create from it, or an update that
+  # adds or changes one of them, is refused with everyone's.
+  matchConditions:
+    - name: carries-the-proxy-labels
+      expression: >-
+        (object.kind == 'Pod'
+          ? [object.metadata.?labels.orValue({})]
+          : [object.metadata.?labels.orValue({}), object.spec.?template.?metadata.?labels.orValue({})]
+        ).exists(l,
+          l[?'app.kubernetes.io/name'].orValue('') == 'envoy' &&
+          l[?'app.kubernetes.io/component'].orValue('') == 'proxy' &&
+          l[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway')
+    - name: not-ai-gateways-annotation
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&
+          request.kind.kind in ['Pod', 'Deployment'] &&
+          ['app.kubernetes.io/name', 'app.kubernetes.io/component', 'app.kubernetes.io/managed-by'].all(k,
+            object.metadata.?labels[?k] == oldObject.metadata.?labels[?k] &&
+            object.spec.?template.?metadata.?labels[?k] == oldObject.spec.?template.?metadata.?labels[?k]))
+  variables:
+    # Envoy Gateway's ServiceAccount, which the gateway-helm chart names
+    # envoy-gateway, in the namespace applicationsets/addons-ai-platform.yaml
+    # installs it into; and the controller manager's deployment and ReplicaSet
+    # controllers, each writing as its own ServiceAccount.
+    - name: maker
+      expression: >-
+        object.kind == 'Deployment'
+          ? 'system:serviceaccount:envoy-gateway-system:envoy-gateway'
+          : object.kind == 'ReplicaSet'
+            ? 'system:serviceaccount:kube-system:deployment-controller'
+            : 'system:serviceaccount:kube-system:replicaset-controller'
+  validations:
+    - expression: "request.userInfo.username == variables.maker"
+      messageExpression: >-
+        'a ' + object.kind + ' carrying the Envoy Gateway proxy labels, on itself or its pods, comes only from ' +
+        variables.maker + ' in a tenant namespace; ' + request.userInfo.username + ' may not write one'

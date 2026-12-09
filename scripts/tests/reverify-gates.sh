@@ -1314,6 +1314,33 @@ run 1 "kyverno: the operator writes an ExternalSecret into a tenant's namespace"
   ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.kind.group.endsWith('.external-secrets.io')", "request.kind.group == 'generators.external-secrets.io'")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   named today's two groups rather than every group under external-secrets.io")
+PYQ
+run 1 "kyverno: a kind in a group a later release adds goes unrefused" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
+F=policies/kyverno/tests/tenant-external-secrets/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: an object in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
 # tier is held on the rendered overlay. A development patch the tiered groups
 # carry, applied to the boundary group.
@@ -1363,6 +1390,183 @@ print("   set the tenant External Secrets refusal to Audit in development")
 PYQ
 run nonzero "policy admission: the tenant External Secrets refusal only audits in development" \
   ./scripts/check-policy-admission.py
+res $F
+
+# The gateway's proxy labels. Each planting leaves a policy that still refuses
+# some writer, so only the suite's chain of identities tells it from the real one.
+GP=policies/kyverno/tests/gateway-proxy-labels
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace(" &&\n          l[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway')", ")")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read two of the three labels gateway-egress selects on")
+PYQ
+run 1 "kyverno: a tenant pod carrying two of the proxy labels is refused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            ? 'system:serviceaccount:kube-system:deployment-controller'", "            ? 'system:serviceaccount:kube-system:replicaset-controller'")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   named the ReplicaSet controller as the maker of ReplicaSets")
+PYQ
+run 1 "kyverno: the proxy's ReplicaSet is refused to the deployment controller" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          : [object.metadata.?labels.orValue({}), object.spec.?template.?metadata.?labels.orValue({})]",
+            "          : [object.metadata.?labels.orValue({})]")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read a Deployment's own labels rather than its pods'")
+PYQ
+run 1 "kyverno: a tenant Deployment whose pods carry the proxy labels goes unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          : [object.metadata.?labels.orValue({}), object.spec.?template.?metadata.?labels.orValue({})]",
+            "          : [object.spec.?template.?metadata.?labels.orValue({})]")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read a Deployment's and ReplicaSet's pods' labels alone, not their own")
+PYQ
+run 1 "kyverno: a tenant ReplicaSet wearing the proxy labels on itself goes unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('"request.userInfo.username == variables.maker"',
+            '"request.userInfo.username == variables.maker || request.userInfo.username.startsWith(\'system:serviceaccount:kube-system:\')"')
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted every controller in kube-system for every kind")
+PYQ
+run 1 "kyverno: a StatefulSet's pods carry the proxy labels unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n")
+assert s.count("        operations: [CREATE, UPDATE]\n")==2, "mutation did not land"
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone, in both rules")
+PYQ
+run 1 "kyverno: Argo CD relabels the proxy's Deployment unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"\n  matchConditions:\n(?:    .*\n|      .*\n|        .*\n|          .*\n)+", "\n", s)
+assert m!=s and "matchConditions" not in m, "mutation did not land"
+p.write_text(m)
+print("   judged every write in a tenant namespace, not only the labelled ones")
+PYQ
+run 1 "kyverno: a tenant's own Deployment and pods are skipped, not refused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('      - apiGroups: [""]\n        apiVersions: [v1]\n        operations: [CREATE, UPDATE]\n        resources: [pods]\n', '      - apiGroups: [""]\n        apiVersions: [v1]\n        operations: [CREATE]\n        resources: [pods]\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone in the Pod rule")
+PYQ
+run 1 "kyverno: a tenant relabels a Pod in its namespace to the proxy's labels unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('        operations: [CREATE, UPDATE]\n        resources: [deployments, replicasets]\n', '        operations: [CREATE]\n        resources: [deployments, replicasets]\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone in the Deployment and ReplicaSet rule")
+PYQ
+run 1 "kyverno: a tenant relabels a ReplicaSet in its namespace to the proxy's labels unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.operation == 'UPDATE' &&\n          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", "        !(request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every operation")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller creates a proxy Pod unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          request.kind.kind in ['Pod', 'Deployment'] &&\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every kind")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller updates a proxy ReplicaSet unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&", "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':ai-gateway-controller' &&", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read Envoy AI Gateway's controller in the request's namespace")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's annotation of the proxy is refused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/tests/gateway-proxy-labels/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: a proxy object in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$GP"
 res $F
 
 # The policy stops reading an input the controller still decides on. Renamed

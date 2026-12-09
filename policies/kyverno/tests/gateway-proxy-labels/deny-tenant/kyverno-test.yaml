@@ -1,0 +1,78 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: gateway-proxy-labels-deny-tenant
+policies:
+  - ../../../networking/base/restrict-gateway-proxy-labels.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [envoy-tenants-alpha-gateway]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [envoy-tenants-alpha-gateway-7d9f]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [envoy-tenants-alpha-gateway-7d9f-x2k8q]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [chat]
+    result: skip
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [chat-0]
+    result: skip
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [two-of-three]
+    result: skip
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [relabelled-on-itself]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [relabelled-on-itself-5c4b]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Pod
+    resources: [relabelled-pod]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: ReplicaSet
+    resources: [relabelled-replicaset]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [in-an-unlabelled-namespace]
+    result: skip
