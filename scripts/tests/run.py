@@ -279,6 +279,11 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # from their registries, so these tests are the whole of the evidence that it
     # rejects: held at 100, a verdict added without a test fails here.
     "scripts/check-disruption-budgets.py": (100, 100),
+    # Holds every CiliumNetworkPolicy the catalog writes to the pods the fleet
+    # renders. controls.py exempts it, because it renders every pinned chart, so
+    # these tests are the whole of the evidence that it rejects: held at 100, a
+    # verdict added without a test fails here.
+    "scripts/check-cilium-policies.py": (100, 100),
     # Holds every EC2NodeClass the fleet renders to a pinned Bottlerocket release
     # and the promotion order. controls.py exempts it, because it renders the
     # fleet through the render-determinism gate's renderings(), so its tests are

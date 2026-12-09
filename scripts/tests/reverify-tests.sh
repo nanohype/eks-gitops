@@ -81,7 +81,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
-  test_alert_rule_tests test_values_keys)
+  test_alert_rule_tests test_values_keys test_cilium_policies)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -8505,6 +8505,17 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if rule.get("execErrState") != EXEC_ERR:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert rule tests: run a rule whose failed query Grafana judges otherwise" test_alert_rule_tests \
+  test_any_other_exec_err_state
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace('    if asked.get("instant") is not True or asked.get("range"):\n',
               '    if asked.get("instant") is not True:\n', 1)
 assert m != s, "mutation did not land"
@@ -9052,6 +9063,348 @@ p.write_text(m)
 PY
 rejects "values keys: pass over a chart whose archive cannot be read" test_values_keys \
   test_a_chart_archive_that_cannot_be_read
+res $F
+
+# The Cilium policy gate: how a selector is read and scoped, which entity,
+# source and port a rule may name, and how each reaches the verdict.
+F=scripts/check-cilium-policies.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('ENTITIES = frozenset({"host"})\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('ENTITIES = frozenset({"host"})\n',
+              'ENTITIES = frozenset({"host", "all"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit an entity past the node" test_cilium_policies \
+  test_an_entity_past_the_node_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        return pod.namespace == self.namespace and db.selects(self.match, pod.labels)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        return pod.namespace == self.namespace and db.selects(self.match, pod.labels)\n',
+              '        return db.selects(self.match, pod.labels)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: select across namespaces" test_cilium_policies \
+  test_a_selector_selects_by_namespace_and_labels test_a_peer_no_pod_carries_admits_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            namespace = str(value)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            namespace = str(value)\n',
+              '            pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: drop the namespace a selector names" test_cilium_policies \
+  test_a_selector_is_scoped_to_its_namespace_unless_it_names_another test_falcos_two_rules_admit_the_node_and_the_agent test_falcos_policy_holds
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if source not in SOURCES:\n            return None\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if source not in SOURCES:\n            return None\n',
+              '        if source not in SOURCES:\n            pass\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read any label source as a pod's" test_cilium_policies \
+  test_another_source_or_a_cilium_key_names_no_pod_label test_what_this_gate_cannot_read_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    return None if key.startswith("io.cilium.") else key\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    return None if key.startswith("io.cilium.") else key\n',
+              '    return key\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read Cilium's own keys as pod labels" test_cilium_policies \
+  test_another_source_or_a_cilium_key_names_no_pod_label test_what_this_gate_cannot_read_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if port.isdigit() and int(port) == 0:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if port.isdigit() and int(port) == 0:\n',
+              '    if port.isdigit() and int(port) < 0:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: open port 0" test_cilium_policies \
+  test_port_0_a_missing_port_and_no_port_are_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if port.isdigit() and int(port) > HIGHEST_PORT:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if port.isdigit() and int(port) > HIGHEST_PORT:\n',
+              '    if port.isdigit() and int(port) > 2 * HIGHEST_PORT:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: open a port past 65535" test_cilium_policies \
+  test_port_0_a_missing_port_and_no_port_are_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not port:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not port:\n',
+              '    if port is None:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a port entry with no port" test_cilium_policies \
+  test_port_0_a_missing_port_and_no_port_are_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if protocol not in PROTOCOLS:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if protocol not in PROTOCOLS:\n',
+              '    if protocol and protocol not in PROTOCOLS:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a missing protocol" test_cilium_policies \
+  test_a_protocol_must_be_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    unread = sorted(set(item) - PORT_KEYS)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    unread = sorted(set(item) - PORT_KEYS)\n',
+              '    unread = sorted(set(item) - PORT_KEYS - {"endPort"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take an endPort" test_cilium_policies \
+  test_a_range_and_an_entry_that_is_not_one_are_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if not pod.serves(port, protocol):\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if not pod.serves(port, protocol):\n',
+              '        if not pod.serves(port, protocol) and not selected:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: open a port the pods do not serve" test_cilium_policies \
+  test_a_port_a_selected_pod_does_not_serve_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('                if str(declared.get("protocol") or "TCP") != protocol:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('                if str(declared.get("protocol") or "TCP") != protocol:\n',
+              '                if str(declared.get("protocol")) != protocol:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read an undeclared protocol as unset" test_cilium_policies \
+  test_an_undeclared_protocol_is_tcp_and_a_container_without_ports_serves_none
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not isinstance(to_ports, list) or not to_ports:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not isinstance(to_ports, list) or not to_ports:\n',
+              '    if not isinstance(to_ports, list):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a rule naming no port" test_cilium_policies \
+  test_a_rule_without_ports_admits_every_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if not isinstance(listed, list) or not listed:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if not isinstance(listed, list) or not listed:\n',
+              '        if not isinstance(listed, list):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a toPorts entry naming no port" test_cilium_policies \
+  test_a_rule_without_ports_admits_every_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not entities and not peers:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not entities and not peers:\n',
+              '    if not entities and not peers and not body:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a rule naming no source" test_cilium_policies \
+  test_a_rule_naming_no_source_admits_every_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        if not admitted:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('        if not admitted:\n',
+              '        if admitted is None:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a peer no pod carries" test_cilium_policies \
+  test_a_peer_no_pod_carries_admits_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not selected:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not selected:\n',
+              '    if selected is None:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a selector no pod carries" test_cilium_policies \
+  test_a_selector_no_pod_carries_holds_nothing test_a_pod_on_clusters_the_policy_cannot_share_is_not_selected
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    beside = [p for p in pods if rd.ra.can_share_a_cluster(policy.cluster_labels, p.cluster_labels)]\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    beside = [p for p in pods if rd.ra.can_share_a_cluster(policy.cluster_labels, p.cluster_labels)]\n',
+              '    beside = list(pods)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: select pods on clusters the policy cannot share" test_cilium_policies \
+  test_a_pod_on_clusters_the_policy_cannot_share_is_not_selected
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    unread = sorted(set(policy.spec) - SPEC_KEYS)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    unread = sorted(set(policy.spec) - SPEC_KEYS)\n',
+              '    unread = sorted(set(policy.spec) - SPEC_KEYS - {"egress"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: pass a policy setting what the gate does not hold" test_cilium_policies \
+  test_an_unreadable_endpoint_selector_stops_the_reading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    unread = sorted(set(body) - RULE_KEYS)\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    unread = sorted(set(body) - RULE_KEYS)\n',
+              '    unread = sorted(set(body) - RULE_KEYS - {"fromCIDR"})\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: pass a rule setting what the gate does not hold" test_cilium_policies \
+  test_what_a_rule_sets_beyond_this_gate_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not isinstance(rules, list) or not rules:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not isinstance(rules, list) or not rules:\n',
+              '    if not isinstance(rules, list):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a policy with no ingress rule" test_cilium_policies \
+  test_a_policy_without_ingress_holds_no_caller
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            if written and doc.get("kind") == KIND:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('            if written and doc.get("kind") == KIND:\n',
+              '            if doc.get("kind") == KIND:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: hold a chart's own policy" test_cilium_policies \
+  test_a_chart_policy_is_the_charts_and_its_pods_are_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('            yield from pod_templates(value)\n    elif') == 1, "the mutant's anchor is not unique"
+m = s.replace('            yield from pod_templates(value)\n    elif',
+              '            pass\n    elif', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read only a template at the top of an object" test_cilium_policies \
+  test_a_workload_a_cronjob_a_pod_and_a_list_are_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    return [(r, (r.source, r.env) in written) for r in rd.renderings()]\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    return [(r, (r.source, r.env) in written) for r in rd.renderings()]\n',
+              '    return [(r, True) for r in rd.renderings()]\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read every source as the catalog's" test_cilium_policies \
+  test_an_in_tree_overlay_is_written_and_a_chart_is_not
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not policies:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not policies:\n',
+              '    if policies < 0:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: pass a run that read no policy" test_cilium_policies \
+  test_what_cannot_be_read_is_a_refusal_not_a_verdict
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('        return 1\n    print(\n        f"\\nEvery one of') == 1, "the mutant's anchor is not unique"
+m = s.replace('        return 1\n    print(\n        f"\\nEvery one of',
+              '        return 0\n    print(\n        f"\\nEvery one of', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: report a finding and pass the run" test_cilium_policies \
+  test_a_finding_fails_the_run_and_names_the_environment
 res $F
 
 echo

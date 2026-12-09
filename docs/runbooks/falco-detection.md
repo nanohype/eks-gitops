@@ -1,6 +1,6 @@
 # Runbook — Falco critical detection
 
-**Severity**: page. **Alerts**: `FalcoCriticalDetection`, and `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
+**Severity**: page, and a ticket for one node's scrape or for nodes with no Falco target. **Alerts**: `FalcoCriticalDetection`, `FalcoMetricsAbsent` ([below](#falco-reports-nothing)), `FalcoScrapeFailing` ([below](#one-nodes-scrape-fails)) and `FalcoNodesUnscraped` ([below](#nodes-with-no-falco-target)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
 
 ## What fired
 
@@ -79,7 +79,7 @@ A ticket with no page beside it is one of these. The event is the earlier one, a
    ```
 
    Pods crash-looping or pending on every node mean Falco itself is down. Read `kubectl logs -n falco <pod> -c falco` for a driver or rules load failure.
-2. **Can the node agent reach it?** `addons/security/falco-resources/` admits `:8765` to the kubelet's probes and the node agent's `falco` job only. A Falco that is up and ready while the series is absent points at that policy, or at the agent:
+2. **Can the node agent reach it?** `addons/security/falco-resources/` admits `:8765` from the node the pod runs on, which is Cilium's `host` entity (the kubelet's probes, and any process or pod on the node's host network), and from the node agent's `falco` job, and from nothing else. A Falco that is up and ready while the series is absent points at that policy, or at the agent:
 
    ```bash
    kubectl get ciliumnetworkpolicy -n falco
@@ -90,11 +90,31 @@ A ticket with no page beside it is one of these. The event is the earlier one, a
 
 The alert resolves on its own once any Falco pod's series reaches AMP again. A Critical match during the gap is still in Loki, and in the Falco pod's own log if Loki missed it: read it back once the cause is fixed.
 
+## One node's scrape fails
+
+`FalcoScrapeFailing` opens a ticket for one target, a node's Falco pod, whose scrape has failed for ten minutes: the node agent's `up` series for its `falco` job reads 0. Falco there still matches and logs, but `FalcoCriticalDetection` reads the counter this scrape carries, so a Critical match on that node pages nobody until it is read again. The ticket names the node, the pod and the cluster.
+
+1. **Is that node's Falco serving?** `kubectl get pod -n falco <pod> -o wide`, then `kubectl logs -n falco <pod> -c falco`. A pod crash-looping, or not ready, is a Falco to fix.
+2. **Is the node agent refused?** A Falco that is up and ready while the scrape fails points at the policy on `:8765`, which admits the node agent by its namespace and labels: compare `kubectl get ciliumnetworkpolicy -n falco falco -o yaml` with the labels on the node agent's pod on that node. `scripts/check-cilium-policies.py` holds the policy to the labels the charts render, so a drift between them is a label set on the cluster by hand, or a chart that moved without its policy.
+3. **Is it the agent?** The agent pod on that node logs every failed scrape of its `falco` job, with the error.
+
+The ticket clears once a scrape of that target succeeds. Read the matches Falco logged during the gap back from Loki.
+
+## Nodes with no Falco target
+
+`FalcoNodesUnscraped` opens a ticket for the cluster when Falco's DaemonSet should run on more nodes than the node agents have a Falco target on, and has for fifteen minutes. The DaemonSet's count is kube-state-metrics' `kube_daemonset_status_desired_number_scheduled`, so a node Falco is not meant to run on is never counted. Each node agent finds the Falco pod on its own node, so a node with no target has no running Falco pod, or no node agent. A Critical match there pages nobody. The ticket names the cluster and not the node, because neither count carries one.
+
+1. **Which nodes?** In the cluster's Grafana, Explore against its AMP: `kube_node_info unless on(node) up{job="falco",namespace="falco"}` lists the nodes with no Falco target. On the cluster, `kubectl get daemonset -n falco falco` shows the desired and ready counts, and `kubectl get pods -n falco -o wide` where the pods run.
+2. **Is Falco's pod there?** A node with no Falco pod, or one pending or not running, is the DaemonSet's to fix: `kubectl describe pod -n falco <pod>` for its events, or `kubectl describe daemonset -n falco falco` when no pod was created.
+3. **Is the node agent there?** A node whose Falco runs while it has no target points at the agent: `kubectl get pods -n otel-agent -o wide` for that node.
+
+The ticket clears once every node Falco should run on has a target again. A target whose scrape fails is `FalcoScrapeFailing`'s, not this ticket's.
+
 ## What this alert does not cover
 
 - **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
 - **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone pages from Falco's event records instead: `<cluster>-falco-critical-event` alarms on a metric filter that counts records from the `falco` container at Emergency, Alert or Critical in the cluster's CloudWatch Logs group, `/aws/otel/<cluster>/logs`, where `contracts/falco-floor-page.json` says the floor gateway writes them. A second alarm, `<cluster>-falco-critical-count`, reads Falco's rule-match counter where `contracts/falco-floor-alarm.json` says the gateway writes it, and opens a ticket as a backup. `scripts/check-falco-floor-alarm.py` holds the node agent, the gateway and Falco to both contracts. landing-zone creates both only where its cluster alarms are on (`enable_cluster_alarms`); a floor-tier cluster with them off has no Falco page and no ticket. Answer the page with the steps above, reading the event from the log group rather than from Loki.
-- **One node's Falco, or a Falco not keeping up.** `FalcoMetricsAbsent` pages when no Falco on the cluster reports. A node whose Falco pod is down while the others report, or whose kernel ring buffer drops events, produces no matches and no page.
+- **Which node has no Falco target, or a Falco not keeping up.** `FalcoMetricsAbsent` pages when no Falco on the cluster reports, `FalcoScrapeFailing` tickets a node whose Falco pod is there and unscraped, and `FalcoNodesUnscraped` tickets the cluster when nodes Falco should run on have no target, without naming them. A kernel ring buffer that drops events produces no matches and no page.
 
 ## Related
 

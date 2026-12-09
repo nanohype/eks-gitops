@@ -1,10 +1,11 @@
 # Falco's webserver, :8765, serves its health checks and its /metrics, which
 # include each rule's match counter. The chart (9.2.2) can carry no
 # NetworkPolicy, so without this any pod that can route to a Falco pod can read
-# which rules are firing on that node. This holds the port to the two callers it
+# which rules are firing on that node. This holds the port to the two sources it
 # exists for:
-#   - the kubelet, whose startup, liveness and readiness probes all GET /healthz
-#     on it, and which Cilium identifies as the `host` entity;
+#   - the node the pod runs on, Cilium's `host` entity: the kubelet, whose
+#     startup, liveness and readiness probes all GET /healthz on it, and any
+#     other process or pod on that node's host network;
 #   - the node agent's `falco` scrape job (addons/observability/otel-agent/
 #     values.yaml), which reads /metrics from the otel-agent pod on the same
 #     node. Neither that pod nor Falco's runs on the host network, so the agent

@@ -432,8 +432,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   checks and its `/metrics`, whose per-rule match counters tell whoever reads
   them which rules are firing on a node, and so what is being seen. The Falco
   chart can carry no NetworkPolicy. `addons/security/falco-resources/` holds the
-  port, in a CiliumNetworkPolicy, to the kubelet's probes and the node agent's
-  `falco` job, and Falco's pods take no other ingress.
+  port, in a CiliumNetworkPolicy, to the node the pod runs on and the node
+  agent's `falco` job, and Falco's pods take no other ingress. The node is
+  Cilium's `host` entity: the kubelet's probes, and any process or pod on that
+  node's host network. `scripts/check-cilium-policies.py` holds the policy to
+  the pods the fleet renders: its selector to Falco's, its peer to the node
+  agent's, its port to one Falco serves, and its entities to `host`.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.
@@ -459,15 +463,23 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   minutes it drops the value of any series it has gone five minutes without. So
   a gateway restart, a node agent reconnecting to the other replica, or a gap of
   five minutes or more between the two can write matches again, up to a series'
-  whole count since Falco started. When no Falco on a full-tier cluster
-  reports, whether Falco is down on every node, the policy on `:8765` refuses
-  the node agent, or the agent's job is broken, a page says so
-  (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`). One
-  node's Falco down while the others report, or a kernel ring buffer that drops
-  events, produces no matches and so no page. trivy-operator's
-  findings stay in the cluster as report resources (VulnerabilityReport,
-  ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
-  so its dashboard shows nothing and no finding pages anyone.
+  whole count since Falco started. A scrape of `:8765` the policy refuses, or
+  that fails for any other reason, loses the counter's route alone, the
+  full-tier Grafana page and the floor-tier CloudWatch ticket: Falco still
+  matches and logs, and the floor-tier log page still fires. When no Falco on
+  a full-tier cluster reports, whether Falco is down on every node, the policy
+  on `:8765` refuses the node agent, or the agent's job is broken, a page says
+  so (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`), and
+  a node whose scrape has failed for ten minutes while the others report opens
+  a ticket (`dashboards/falco/alerting/falco.yaml:"title: FalcoScrapeFailing"`).
+  Nodes Falco's DaemonSet should run on with no Falco target for fifteen
+  minutes, no Falco pod running there or no node agent, open a ticket naming
+  the cluster (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodesUnscraped"`).
+  A kernel ring buffer that drops events produces no matches and so no page.
+  trivy-operator's findings stay in the cluster as report resources
+  (VulnerabilityReport, ConfigAuditReport and their siblings): nothing scrapes
+  its metrics endpoint, so its dashboard shows nothing and no finding pages
+  anyone.
 
 ## What this model excludes
 

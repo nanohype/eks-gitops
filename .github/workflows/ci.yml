@@ -1169,6 +1169,14 @@ jobs:
       # two budgets cover cannot be evicted at all.
       - name: Every disruption budget leaves its node drainable
         run: ./scripts/check-disruption-budgets.py
+      # A CiliumNetworkPolicy is accepted whatever its selectors match. One that
+      # selects no pod holds nothing, one whose peer matches no pod refuses the
+      # caller it was written for with no error anywhere, and one that admits an
+      # entity past the node, port 0 or a port its pods do not serve reads at
+      # review as the narrow policy it was meant to be. Every policy the catalog
+      # writes is held to the pods the fleet renders beside it.
+      - name: Every Cilium policy names pods that exist and ports they serve
+        run: ./scripts/check-cilium-policies.py
       # A node image moves only as a commit. Every EC2NodeClass the fleet
       # renders must name a pinned Bottlerocket release, one per environment,
       # and no environment's release may be newer than the release of the one

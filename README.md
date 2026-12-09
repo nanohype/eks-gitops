@@ -60,6 +60,7 @@ repoURL: '{{ index .metadata.annotations "gitops/repo-url" }}'
 │  ├── addons-external-dns (External DNS)                             │
 │  ├── addons-karpenter (Karpenter)                                   │
 │  ├── addons-security (Kyverno, Trivy, Falco)                        │
+│  ├── addons-security-kustomize (Falco's network policy)             │
 │  ├── kyverno-policies (PSS, best-practices, networking, ...)        │
 │  ├── addons-agent-operator (eks-agent-platform operator)            │
 │  ├── gateway-api-crds (Gateway API CRDs)                            │

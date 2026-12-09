@@ -495,6 +495,70 @@ PY
 run nonzero "sync waves: a consumer retrying without end, capped at a day" ./scripts/check-sync-waves.py
 res $F
 
+# Falco's policy, held to the pods the fleet renders: each of these is accepted by
+# the API server and every schema, and each passed every gate before the Cilium
+# policy gate. A selector or peer no pod carries holds or admits nothing; `all`
+# reaches past the node; Cilium reads port 0 as every port.
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("      app.kubernetes.io/name: falco\n", "      app.kubernetes.io/name: falko\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the endpointSelector's Falco label misspelt")
+PY
+run 1 "cilium policies: a selector the Falco pods do not carry" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            component: agent-collector\n", "            component: gateway-collector\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper's component changed")
+PY
+run 1 "cilium policies: a scraper component no agent pod carries" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            k8s:io.kubernetes.pod.namespace: otel-agent\n", "            k8s:io.kubernetes.pod.namespace: monitoring\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper's namespace changed")
+PY
+run 1 "cilium policies: a scraper namespace the agent does not run in" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        - host\n", "        - host\n        - all\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: fromEntities widened to all")
+PY
+run 1 "cilium policies: every entity admitted beside the node" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            - port: \"8765\"\n              protocol: TCP\n    - fromEndpoints:", "            - port: \"0\"\n              protocol: TCP\n    - fromEndpoints:", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the node's port widened to 0")
+PY
+run 1 "cilium policies: the probe port widened to every port" ./scripts/check-cilium-policies.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
@@ -526,6 +590,39 @@ print("   dropped the panel measuring the objective from the kustomization")
 PYZ
 run nonzero "burn-rate-budgets: the panel measuring the objective stops shipping" \
   ./scripts/check-burn-rate-budgets.py
+res $F
+
+# The two states a rule takes when its query cannot be judged. Each is one word
+# on the rule, every query and threshold around it unchanged, so the rule still
+# fires in each of its tests; what moves is what an empty or a failed query does
+# on a cluster. The rule-test gate models the one state of each that the tests
+# speak for, and refuses the rest.
+F=dashboards/falco/alerting/falco.yaml; mut $F
+plant "$F" <<'PYN'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+i=s.index("title: FalcoMetricsAbsent"); j=s.index("noDataState: OK", i)
+m=s[:j]+"noDataState: Alerting"+s[j+len("noDataState: OK"):]
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   FalcoMetricsAbsent fires on a query with no series")
+PYN
+run nonzero "alert rule tests: a rule an empty query fires" \
+  ./scripts/check-alert-rule-tests.py
+res $F
+
+F=dashboards/falco/alerting/falco.yaml; mut $F
+plant "$F" <<'PYE'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+i=s.index("title: FalcoMetricsAbsent"); j=s.index("execErrState: Error", i)
+m=s[:j]+"execErrState: OK"+s[j+len("execErrState: Error"):]
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   FalcoMetricsAbsent clears on a query that fails")
+PYE
+run nonzero "alert rule tests: a rule a failed query clears" \
+  ./scripts/check-alert-rule-tests.py
 res $F
 
 # The store is renamed and the eight references that name it are not. Nothing
