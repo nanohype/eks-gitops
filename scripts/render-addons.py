@@ -11,8 +11,14 @@ WHY THIS EXISTS
     Several upstream charts ship a ``values.schema.json`` that rejects unknown
     keys outright (cert-manager is the canonical example), so a single typo in a
     values file is a fleet-wide sync failure with no pre-merge signal. This gate
-    templates each addon at PR time: an unknown key, a malformed override, or a
-    chart bump that drops a value fails the build instead of the fleet.
+    templates each addon at PR time, so a key the chart's schema rejects, or an
+    override the chart cannot render, fails the build instead of the fleet.
+
+    A key the chart accepts and never reads renders clean here too: a render
+    shows what the values produced, not what the chart left unread, and most
+    charts ship no schema, or one that leaves an object open. So does a key a
+    chart bump stops reading. scripts/check-values-keys.py holds every key the
+    values set to one the pinned chart declares or reads.
 
 SOURCE OF TRUTH
     Chart coordinates are DERIVED from the ApplicationSets, never re-declared
@@ -80,6 +86,7 @@ import pathlib
 import re
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -599,17 +606,27 @@ def template(unit: Unit, env: str | None) -> tuple[bool, str, str]:
             f"path '{unit.path}' does not exist — the ApplicationSet element points at nothing",
             "",
         )
+    if env is not None and not (unit_dir / f"values-{env}.yaml").exists():
+        return (True, "no env delta", "")  # addon not deployed to this env
+    return helm_template(unit, values_files(unit, env))
 
-    base = unit_dir / "values.yaml"
-    value_files = []
-    if base.exists():
-        value_files.append(base)
+
+def values_files(unit: Unit, env: str | None) -> list[pathlib.Path]:
+    """The values files ArgoCD reads for `unit` in `env`, in the order it reads
+    them: the base, where there is one, then the environment's delta."""
+    unit_dir = REPO_ROOT / unit.path
+    files = [unit_dir / "values.yaml"] if (unit_dir / "values.yaml").exists() else []
     if env is not None:
-        env_file = unit_dir / f"values-{env}.yaml"
-        if not env_file.exists():
-            return (True, "no env delta", "")  # addon not deployed to this env
-        value_files.append(env_file)
+        files.append(unit_dir / f"values-{env}.yaml")
+    return files
 
+
+def helm_template(unit: Unit, value_files: Sequence[pathlib.Path]) -> tuple[bool, str, str]:
+    """`helm template` `unit` with `value_files`, each over the ones before it,
+    the way ArgoCD renders it: (ok, message, manifest), as template returns.
+
+    scripts/check-values-keys.py renders through this with one file more, which
+    sets the key it is probing over what the values files set."""
     archive = gatelib.chart_archive_or_exit(unit.source, unit.chart, unit.version)
 
     # Render into the namespace ArgoCD will actually sync into. `helm template`

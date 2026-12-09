@@ -28,7 +28,10 @@ initContainers:
 # Secret annotation, the region from the `region` label. They are not set here
 # because the bucket is account-specific and must never be committed.
 
-# CSI snapshots
+# CSI snapshots, not yet in effect: the chart reads the flag at
+# configuration.features, and it moves there in a change of its own, with the
+# snapshot.storage.k8s.io API and a VolumeSnapshotClass that CSI snapshots need.
+# Until then scripts/check-values-keys.py lists it in UNREAD.
 features: "EnableCSI"
 
 # Node agent for file-level backups
@@ -60,15 +63,6 @@ tolerations:
 # ConfigMap. A class that preempts lower priorities would let a backup evict a
 # tenant's pods. The chart's CRD hook Jobs take no priority class.
 priorityClassName: platform-standard
-
-# Override the kubectl image the chart's backup/restore helm hooks run. The
-# chart default is a Bitnami image, whose free public catalog Broadcom archived;
-# pin the maintained upstream image the Kubernetes project publishes, matched to
-# the cluster's minor version.
-kubectl:
-  image:
-    repository: registry.k8s.io/kubectl
-    tag: v1.36.3
 
 # Default backup schedules
 schedules:

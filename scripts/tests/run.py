@@ -175,6 +175,8 @@ EXPECTED = (
     # Every AWS account id a workflow reads is a secret masked first, and the
     # vendored mask script is the copy its record names.
     "test_workflow_id_masking",
+    # Every key the values files set is one its pinned chart declares or reads.
+    "test_values_keys",
 )
 
 # A floor well under the real count. It catches "discovery found almost nothing",
@@ -287,6 +289,11 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # Go proxy, so these tests are the whole of the evidence that it rejects:
     # held at 100, a verdict added without a test fails here.
     "scripts/check-alert-rule-tests.py": (100, 100),
+    # Holds every key the values files set to one its pinned chart declares or
+    # reads. controls.py exempts it, because it reads each chart from its
+    # registry, so these tests are the whole of the evidence that it rejects:
+    # held at 100, a verdict added without a test fails here.
+    "scripts/check-values-keys.py": (100, 100),
     "scripts/gatelib.py": (73, 80),
     # The registry client checks every chart archive against a digest and
     # handles a pull token. That puts it on a security-critical path, the one

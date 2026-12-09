@@ -3,42 +3,26 @@
 
 operator:
   replicaCount: 2
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
 
 metricsServer:
   replicaCount: 2
-  resources:
-    requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
-      cpu: 200m
-      memory: 256Mi
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
 
 webhooks:
   replicaCount: 2
-  resources:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 200m
-      memory: 128Mi
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
+
+# Each component runs with the chart's own resources, in keda 2.21.1's
+# values.yaml under resources.operator, resources.metricServer and
+# resources.webhooks: it requests 100m CPU and 100Mi and is limited to 1 CPU and
+# 1000Mi. A smaller limit needs a source this catalog does not have.
 
 prometheus:
   operator:

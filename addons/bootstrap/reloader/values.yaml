@@ -2,13 +2,15 @@
 
 reloader:
   reloadStrategy: annotations
-  resources:
-    requests:
-      cpu: 25m
-      memory: 64Mi
-    limits:
-      cpu: 100m
-      memory: 128Mi
-  tolerations:
-    - key: CriticalAddonsOnly
-      operator: Exists
+  # The chart reads the pod's settings under reloader.deployment.
+  deployment:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 128Mi
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
