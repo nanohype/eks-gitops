@@ -68,3 +68,68 @@ tests:
         firing: []
       - at: 60m
         firing: []
+
+  - rule: falco-scrape-failing
+    name: one node's scrape failing for ten minutes tickets that node, and the node still read stays quiet
+    step: 1m
+    series:
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x10 0x30'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",instance="10.0.0.12:8765"} 1x40'
+    alerts:
+      # The first failed scrape is at 11m: held for 10m, it tickets at 21m.
+      - at: 20m
+        firing: []
+      - at: 21m
+        firing:
+          - cluster: alpha
+            instance: 10.0.0.11:8765
+            job: falco
+            namespace: falco
+            node: ip-10-0-0-1
+            pod: falco-a
+      - at: 40m
+        firing:
+          - cluster: alpha
+            instance: 10.0.0.11:8765
+            job: falco
+            namespace: falco
+            node: ip-10-0-0-1
+            pod: falco-a
+
+  - rule: falco-scrape-failing
+    name: a scrape that fails for less than ten minutes, as a Falco pod restarting does, stays quiet, and one read again clears
+    step: 1m
+    series:
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x10 0x8 1x10 0x12 1x5'
+    alerts:
+      # The first run fails from 11m to 19m, nine minutes, and never tickets.
+      - at: 19m
+        firing: []
+      - at: 28m
+        firing: []
+      # The second fails from 31m: held for 10m, it tickets at 41m, and the read
+      # at 44m clears it.
+      - at: 40m
+        firing: []
+      - at: 41m
+        firing:
+          - cluster: alpha
+            instance: 10.0.0.11:8765
+            job: falco
+            namespace: falco
+            node: ip-10-0-0-1
+            pod: falco-a
+      - at: 44m
+        firing: []
+
+  - rule: falco-scrape-failing
+    name: another job's target in Falco's namespace, or a falco job outside it, failing does not ticket
+    step: 1m
+    series:
+      # The agent's annotation job reaches any annotated pod, the metacollector
+      # beside Falco included, and its failures are not Falco's scrape.
+      - 'up{job="kubernetes-pods",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-k8s-metacollector-0",instance="10.0.0.21:8080"} 0x30'
+      - 'up{job="falco",namespace="other",cluster="alpha",node="ip-10-0-0-1",pod="falco-x",instance="10.0.0.31:8765"} 0x30'
+    alerts:
+      - at: 30m
+        firing: []

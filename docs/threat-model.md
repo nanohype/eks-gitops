@@ -459,12 +459,17 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   minutes it drops the value of any series it has gone five minutes without. So
   a gateway restart, a node agent reconnecting to the other replica, or a gap of
   five minutes or more between the two can write matches again, up to a series'
-  whole count since Falco started. When no Falco on a full-tier cluster
-  reports, whether Falco is down on every node, the policy on `:8765` refuses
-  the node agent, or the agent's job is broken, a page says so
-  (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`). One
-  node's Falco down while the others report, or a kernel ring buffer that drops
-  events, produces no matches and so no page. trivy-operator's
+  whole count since Falco started. A scrape of `:8765` the policy refuses, or
+  that fails for any other reason, loses the counter's route alone, the
+  full-tier Grafana page and the floor-tier CloudWatch ticket: Falco still
+  matches and logs, and the floor-tier log page still fires. When no Falco on
+  a full-tier cluster reports, whether Falco is down on every node, the policy
+  on `:8765` refuses the node agent, or the agent's job is broken, a page says
+  so (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`), and
+  a node whose scrape has failed for ten minutes while the others report opens
+  a ticket (`dashboards/falco/alerting/falco.yaml:"title: FalcoScrapeFailing"`).
+  A node with no Falco pod at all, or a kernel ring buffer that drops events,
+  produces no matches and so no page. trivy-operator's
   findings stay in the cluster as report resources (VulnerabilityReport,
   ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
   so its dashboard shows nothing and no finding pages anyone.

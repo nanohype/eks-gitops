@@ -46,6 +46,14 @@
 # about the whole cluster, so one node's Falco going quiet while the others report
 # does not page.
 #
+# One node's scrape can fail while the others report: Falco there down or not
+# serving, or the node agent there refused at :8765 by a policy whose peer has
+# drifted. FalcoScrapeFailing tickets each target whose scrape has failed for ten
+# minutes, on the `up` series the agent's prometheus receiver writes for every
+# target it scrapes, with the job's own labels. Falco still matches and logs on
+# that node, but its counter goes unread there, so a Critical match on it pages
+# nobody. A node with no Falco target writes no `up`, and is not seen here.
+#
 # Grafana-managed rules evaluate in the cluster's own Amazon Managed Grafana
 # against its own AMP, so this pages on full-tier clusters, and this root reaches
 # only the spokes, where Falco runs. A floor cluster's metrics leave as CloudWatch
@@ -166,6 +174,57 @@ spec:
             conditions:
               - type: query
                 evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    - uid: falco-scrape-failing
+      title: FalcoScrapeFailing
+      condition: B
+      for: 10m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: falco
+        component: runtime-detection
+      annotations:
+        summary: >-
+          The node agent has not read Falco's metrics on {{ $labels.node }} in
+          {{ $labels.cluster }} for ten minutes
+        description: >
+          Every scrape of Falco's :8765 on this node has failed for ten minutes.
+          Falco there is down or not serving, or the node agent is refused at
+          the port (addons/security/falco-resources admits the agent by its
+          namespace and labels). Falco still matches and logs, but
+          FalcoCriticalDetection reads the counter this scrape carries, so a
+          Critical match on this node pages nobody until it is back. Check the
+          Falco pod on the node, then the otel-agent pod's log for the falco job.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/falco-detection.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "up{job=\"falco\",namespace=\"falco\"} == 0"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: lt, params: [1]}
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}
