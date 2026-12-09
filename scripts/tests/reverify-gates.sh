@@ -724,7 +724,7 @@ run nonzero "named-things: fabricated task target" ./scripts/check-named-things.
 res $F
 
 F=README.md; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("| 2 | Bootstrap continued: `metrics-server`, `reloader` |", "| 2 | Bootstrap continued: `metrics-server` |", 1)
@@ -736,7 +736,7 @@ run nonzero "sync waves: a wave table that leaves out an Application" ./scripts/
 res $F
 
 F=README.md; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("{argo-rollouts,argo-rollouts-resources,argo-events,", "{argo-rollouts,argo-rollouts-resources,", 1)
