@@ -419,7 +419,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -567,6 +567,53 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   the delete reaches, and the policy refuses that update, so the delete waits
   until the policy is lifted. Envoy Gateway, the operator and the namespace
   controller all delete in the background, which waits on no such update.
+
+- **Elevation of privilege — a tenant acting as an account the platform writes
+  in its namespace.** Besides the tenant runtime account its workloads run as,
+  eks-agent-platform writes two ServiceAccounts in a tenant's namespace that the
+  tenant must not act as: the Platform's `argocd-sync`, which Argo CD syncs the
+  tenant's Applications as once sync impersonation is on, and its gateway's
+  `<platform>-gateway`, which Envoy Gateway's proxy runs as and EKS Pod Identity
+  binds to the tenant role. The tenant sync role grants Pods and Secrets, and
+  RBAC grants a kind and a verb, not which account a pod runs as or which type a
+  Secret is. So a tenant could run a pod as either account, or write a
+  `kubernetes.io/service-account-token` Secret naming one, which Kubernetes fills
+  with a token that does not expire and works from outside the cluster after
+  every pod is gone. Mitigated for the token: a ValidatingPolicy denies, on every
+  environment, in a tenant namespace, a create or update of a token Secret from
+  any identity but Kubernetes' own writers, as eks-agent-platform's ADR 0003
+  specifies: the token controller, which writes as the controller manager
+  itself, the API server recording a token's last use, and the legacy token
+  cleaner, each skipped before Kyverno is called
+  (`policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml:"'system:kube-controller-manager',"`).
+  ADR 0003 excepts the vcluster syncer on the vcluster tier as well, but vcluster
+  0.36.1 writes no token Secret on the host
+  (`policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml:"turns a virtual token Secret into an Opaque one"`),
+  so the policy excepts nothing for it, and a tenant on the namespace tier gains
+  nothing by naming a ServiceAccount after the syncer's. The Kyverno suite runs
+  the policy as a tenant's workload, its Applications as Argo CD's application
+  controller and as the sync ServiceAccount, the operator, accounts named like
+  the syncer's and the cleaner's, and each of Kubernetes' writers, with an Opaque
+  Secret, a registry credential and an untyped Secret to show the rest left
+  alone (`policies/kyverno/tests/tenant-token-secrets/`).
+- **Residual** — the other route, a pod naming one of those accounts, stays
+  open. ADR 0003 holds it to a second rule, which excepts the identity the
+  vcluster Application installs a vcluster's control plane with, and
+  eks-agent-platform has yet to give that Application one of its own: it syncs
+  through the Platform's project, as `argocd-sync`. Until Argo CD syncs a
+  tenant's Applications as the tenant's own ServiceAccount, an Application can
+  also bind itself a namespaced role that impersonates any ServiceAccount there
+  or requests a token for one, as ADR 0003 records, so the policy closes the
+  token Secret and no more. A token Secret written before the policy landed
+  keeps working until it is deleted (`docs/runbooks/troubleshooting.md`, item
+  12). The writers are named by username, as the fence's are: a Kubernetes
+  release that moved one would have its writes refused until the policy moves
+  with it, and so would a vcluster release that began writing token Secrets on
+  the host. The type test is a match condition, so the API server calls Kyverno
+  for a token Secret alone, once Kyverno has registered the condition on the
+  policy's own webhook (`docs/runbooks/troubleshooting.md`, item 11). While
+  Kyverno cannot answer, no token Secret is written in a tenant namespace, and
+  every other Secret is.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
