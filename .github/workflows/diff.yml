@@ -45,6 +45,15 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }} # zizmor: ignore[unpinned-tools]
 
+      # scripts/kustomize-roots.py derives the roots every cluster renders alike
+      # from the ApplicationSets, so the render needs the locked packages.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install Python dependencies
+        run: pip install --require-hashes -r requirements.txt
+
       - name: Render manifests
         run: |
           mkdir -p rendered
@@ -53,9 +62,11 @@ jobs:
             echo "Rendering $dir ..."
             kustomize build --enable-helm "$dir" > "rendered/${name}.yaml" || exit 1
           done
-          # Env-agnostic kustomize roots (no per-env overlays — same on every cluster).
-          for dir in dashboards/base dashboards/hub dashboards/agent-platform dashboards/falco addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
-            name=$(echo "$dir" | sed 's|^\./||' | tr '/' '-')
+          # The roots every cluster renders alike (no per-env overlays), derived
+          # from the ApplicationSets.
+          roots=$(python3 scripts/kustomize-roots.py) || exit 1
+          for dir in $roots; do
+            name=$(echo "$dir" | tr '/' '-')
             echo "Rendering $dir ..."
             kustomize build --enable-helm "$dir" > "rendered/${name}.yaml" || exit 1
           done
