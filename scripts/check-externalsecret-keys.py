@@ -34,6 +34,10 @@ Both directions matter: rule 1 alone would let an unpatched single reference
 through, and rule 2 alone would accept four correctly-patched references and lose
 the reason the bug was possible.
 
+The Kyverno suite's fixtures are not read (gatelib.is_kyverno_fixture): an
+ExternalSecret there is one a tenant might write and an admission policy
+refuses, shipped by nothing by design, with no key for a cluster to patch.
+
     scripts/check-externalsecret-keys.py
 """
 
@@ -104,9 +108,10 @@ def find_external_secrets() -> dict[str, list[tuple[pathlib.Path, dict]]]:
     """Every committed ExternalSecret, keyed by metadata.name."""
     found: dict[str, list[tuple[pathlib.Path, dict]]] = {}
     for path in ROOT.rglob("*.yaml"):
-        if any(part in SKIP_DIRS for part in path.relative_to(ROOT).parts):
+        rel = path.relative_to(ROOT)
+        if any(part in SKIP_DIRS for part in rel.parts):
             continue
-        if is_helm_template(path):
+        if is_helm_template(path) or gatelib.is_kyverno_fixture(rel):
             continue
         for d in docs(path):
             if d.get("kind") != "ExternalSecret":

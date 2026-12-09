@@ -30,7 +30,8 @@ Everything is derived from the declaration, and nothing is listed here:
 
   * exactly one cluster-wide store is declared, because a contract naming one
     of several is a contract that has not decided;
-  * every `secretStoreRef` in the tree names a store this catalog declares;
+  * every `secretStoreRef` in the tree names a store this catalog declares, the
+    Kyverno suite's fixtures aside, which are what a tenant might write;
   * every ApplicationSet patch whose `target.kind` is a store kind names it too,
     which is the reference no render can fail on;
   * every `ExternalSecret` agrees on an apiVersion, so there is one to publish;
@@ -168,9 +169,13 @@ def rel(path: pathlib.Path) -> str:
 
 
 def tracked_yaml() -> list[pathlib.Path]:
+    """Every YAML file the catalog ships: not generated output, and not the
+    Kyverno suite's fixtures, whose store references are what a tenant might
+    write rather than consumers of the store."""
     out = []
     for path in sorted(ROOT.rglob("*.y*ml")):
-        if any(part in SKIP_DIRS for part in path.relative_to(ROOT).parts):
+        rel = path.relative_to(ROOT)
+        if any(part in SKIP_DIRS for part in rel.parts) or gatelib.is_kyverno_fixture(rel):
             continue
         out.append(path)
     return out

@@ -277,6 +277,14 @@ class ARepository(unittest.TestCase):
         rc, said = self.check()
         self.assertEqual(rc, 0, said)
 
+    def test_the_kyverno_suites_fixtures_are_not_read(self):
+        """An ExternalSecret a policy is tested against is shipped by nothing, by design."""
+        self.delivered(external_secret(), patch(replace(KEY)))
+        self.write("policies/kyverno/tests/tenant/resources.yaml", external_secret("fixture"))
+        rc, said = self.check()
+        self.assertEqual(rc, 0, said)
+        self.assertIn("1 ExternalSecret(s)", said)
+
     def test_a_templates_directory_outside_a_chart_is_read(self):
         self.assertFalse(gate.is_helm_template(self.root / "addons" / "templates" / "es.yaml"))
 

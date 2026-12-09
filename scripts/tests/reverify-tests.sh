@@ -82,7 +82,7 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
   test_alert_rule_tests test_values_keys test_cilium_policies
-  test_secret_store_refs)
+  test_secret_store_refs test_gatelib)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -463,6 +463,59 @@ p.write_text(m)
 PY
 rejects "store refusal: pass a tree nothing refuses a tenant's External Secrets in" test_secret_store_refs \
   test_a_tenant_left_an_external_secrets_kind_is_reported
+res $F
+
+# The Kyverno suite's fixtures are what a tenant might write, not what the
+# catalog ships, and the two gates asking what it ships leave them out.
+F=scripts/gatelib.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(".is_relative_to(KYVERNO_FIXTURES)", ".as_posix().startswith(KYVERNO_FIXTURES.as_posix())", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "fixtures: take a sibling sharing the prefix for the suite" test_gatelib \
+  test_a_sibling_sharing_the_prefix_is_not
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return pathlib.PurePosixPath(pathlib.PurePath(rel).as_posix()).is_relative_to(KYVERNO_FIXTURES)\n",
+              "    return False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "fixtures: read the suite's fixtures as shipped" test_gatelib,test_externalsecret_keys,test_secret_store_refs \
+  test_a_path_under_the_suite_is_a_fixture \
+  test_the_kyverno_suites_fixtures_are_not_read \
+  test_the_kyverno_suites_fixtures_are_not_consumers
+res $F
+
+F=scripts/check-externalsecret-keys.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" or gatelib.is_kyverno_fixture(rel):", ":", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "externalsecret-keys: ask the suite's fixtures for a patched key" test_externalsecret_keys \
+  test_the_kyverno_suites_fixtures_are_not_read
+res $F
+
+F=scripts/check-secret-store-refs.py
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" or gatelib.is_kyverno_fixture(rel):", ":", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store refs: count the suite's fixtures as the store's consumers" test_secret_store_refs \
+  test_the_kyverno_suites_fixtures_are_not_consumers
 res $F
 
 F=scripts/check-policy-admission.py

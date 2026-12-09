@@ -164,12 +164,16 @@ class ReadingChartSource(unittest.TestCase):
 class TheVerdict(unittest.TestCase):
     """main() over a planted tree."""
 
-    def verdict(self, docs, appsets=(), contract=None, write=False):
+    def verdict(self, docs, appsets=(), contract=None, write=False, fixtures=()):
         root = pathlib.Path(tempfile.mkdtemp())
         (root / "addons").mkdir(parents=True)
         (root / "applicationsets").mkdir(parents=True)
         for i, doc in enumerate(docs):
             (root / "addons" / f"{i:02d}.yaml").write_text(yaml.safe_dump(doc))
+        if fixtures:
+            suite = root / "policies" / "kyverno" / "tests" / "suite"
+            suite.mkdir(parents=True)
+            (suite / "resources.yaml").write_text(yaml.safe_dump_all(fixtures))
         for i, doc in enumerate(appsets):
             (root / "applicationsets" / f"{i:02d}.yaml").write_text(yaml.safe_dump(doc))
         path = root / "contracts" / "secret-store.json"
@@ -205,6 +209,13 @@ class TheVerdict(unittest.TestCase):
         reason the case did not plant."""
         rc, out, _ = self.verdict(self.healthy(), contract=self.contract_for())
         self.assertEqual(rc, 0, out)
+
+    def test_the_kyverno_suites_fixtures_are_not_consumers(self):
+        """What a tenant might write is not a reference the catalog ships."""
+        fixture = external_secret("tenant", store_name="a-tenants-own-store")
+        rc, out, _ = self.verdict(self.healthy(), contract=self.contract_for(), fixtures=[fixture])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("named by 2 secretStoreRef(s)", out)
 
     def test_an_external_secret_naming_an_undeclared_store_is_reported(self):
         docs = self.healthy()
