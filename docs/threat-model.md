@@ -547,9 +547,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`policies/kyverno/tests/gateway-proxy-labels/`).
 - **Residual** — the Kyverno CLI hands an update the same object as old and new,
   so no suite row can show Envoy AI Gateway's controller adding a label in an
-  update; its match condition holds that, and was evaluated against such
-  updates under the API server's own CEL compiler, but no committed gate runs
-  that evaluation. The chain is named by username, and the two controllers' are
+  update. The match-condition tests run the policy's conditions through the API
+  server's own webhook matcher on distinct old and new objects instead, and hold
+  that such an update is sent to Kyverno while the controller's annotation is
+  not (`policies/kyverno/tests/gateway-proxy-labels/match-conditions.yaml`,
+  `task validate:match-conditions`); what Kyverno then decides of a write sent
+  to it is the suite's to show. The chain is named by username, and the two controllers' are
   the ones the controller manager writes as when each controller runs with its
   own ServiceAccount; a controller manager running on one identity would have
   every proxy Pod refused. A pod carrying two of the three labels is admitted,

@@ -688,6 +688,22 @@ jobs:
       # longer runs.
       - name: Every rendered policy overlay is valid
         run: ./scripts/check-policy-validity.py
+      # kyverno test hands an update the same object as old and new, so a match
+      # condition comparing the two always holds in a suite row. This runs each
+      # tested policy's match conditions as the API server runs a webhook's:
+      # compiled where it compiles a webhook configuration being written, then
+      # through the matcher it builds for every request, on the distinct old and
+      # new objects the match-conditions.yaml beside each suite names. -count=1,
+      # since those files sit outside the module and Go does not recheck such a
+      # file before it replays a result from the build cache setup-go restores.
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: scripts/matchconditions/go.mod
+          cache-dependency-path: scripts/matchconditions/go.sum
+      - name: Every tested match condition decides old and new objects as its cases say
+        working-directory: scripts/matchconditions
+        run: go test -count=1 ./...
 
   python-lint:
     name: the gate scripts and their tests pass lint, format, typecheck and shellcheck

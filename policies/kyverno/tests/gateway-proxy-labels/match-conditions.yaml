@@ -1,0 +1,678 @@
+# The proxy-label policy's match conditions, run on updates whose old and new
+# objects differ. The Kyverno CLI hands an update the same object as both, so a
+# suite row cannot show Envoy AI Gateway's controller adding a proxy label in
+# an update: not-ai-gateways-annotation compares the labels on the two. Here
+# scripts/matchconditions runs the policy's conditions through the API server's
+# own webhook matcher, and each case says whether the API server calls Kyverno
+# and, when it does not, which condition was the first to be false.
+policy: ../../networking/base/restrict-gateway-proxy-labels.yaml
+cases:
+  - name: Envoy AI Gateway's controller annotates a proxy Pod, its labels kept
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller adds the labels to a Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller completes two labels to three on a Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller rolls a proxy Deployment's template, labels kept
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller adds the labels to a Deployment's template
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller adds the labels to a Deployment itself
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: chat
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: chat
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller changes a template label's value
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: sidecar
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller creates a proxy Pod
+    operation: CREATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller creates a proxy Deployment
+    operation: CREATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller updates a proxy ReplicaSet, labels kept
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true
+  - name: a tenant annotates a proxy Pod, its labels kept
+    operation: UPDATE
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: true
+  - name: a tenant account named like the controller annotates a proxy Pod
+    operation: UPDATE
+    username: system:serviceaccount:tenants-alpha:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: true
+  - name: Envoy AI Gateway's controller annotates an unlabelled Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: false
+    skippedBy: carries-the-proxy-labels
+  - name: Envoy AI Gateway's controller takes the labels off a Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy
+    calls: false
+    skippedBy: carries-the-proxy-labels
+  - name: Envoy Gateway updates its proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:envoy-gateway
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: tenants-alpha
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+    calls: true

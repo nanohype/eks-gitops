@@ -102,7 +102,7 @@ fails an overlay that renders it at anything but Deny.
 ## Validation Commands
 
 ```bash
-task install                       # the locked Python packages, hash-checked, into python3 at the .python-version release; then the Go modules of the render harness, the Pod Security evaluator, the built-in kinds lister and the alert rule evaluator
+task install                       # the locked Python packages, hash-checked, into python3 at the .python-version release; then the Go modules of the render harness, the Pod Security evaluator, the built-in kinds lister, the alert rule evaluator and the match-condition tests
 task lint:yaml                     # YAML lint all files
 task lint:shell                    # shellcheck the shell gates and harnesses under scripts/
 task lint:python                   # ruff's rules and its formatter over scripts/, tests included
@@ -128,6 +128,7 @@ task validate:node-images          # Every EC2NodeClass the fleet renders boots 
 task validate:label-values         # Every k8s label value satisfies the API server's grammar
 task validate:policy-admission     # Prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity, and the networking and identity groups' boundary policies denying on every tier)
 task validate:pod-security         # Every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it
+task validate:match-conditions     # Each tested policy's match conditions, run as the API server runs a webhook's, decide the distinct old and new objects its match-conditions.yaml names as it says
 task validate:druid-runtime        # The catalog's Druid chart renders what Druid needs to run: whole properties lines, numbers where Druid binds one, the peon log container, the root log level, TLS hosts
 task validate:externalsecret-keys  # Each ExternalSecret names its remote secret once, and the delivering appset patches it
 task validate:secret-store-refs    # Every secret-store reference names the one store this catalog declares, the store admits no agent-platform tenant's namespace, and the published contract states it
@@ -150,7 +151,7 @@ task validate:image-vulnerabilities # Every fixed CRITICAL in a rendered image i
 `task validate` runs the structural gates (lint, typecheck, kustomize build, helm-render,
 ApplicationSet schema, sync-wave ordering, render determinism, values keys, disruption budgets,
 Cilium policies, node images, appset render, policy-admission,
-pod security, the Druid runtime, secret-store references, directory-source sizes,
+the policies' match conditions, pod security, the Druid runtime, secret-store references, directory-source sizes,
 load-balancer scheme inputs,
 the alert rule tests, dashboards, fork-safety, workflow account-id masking). CI runs those plus
 several gates that have **no local `task` target**, and one that has a target

@@ -1682,6 +1682,39 @@ run 1 "kyverno: Envoy AI Gateway's annotation of the proxy is refused" \
   ./scripts/kyverno-test.sh "$GP"
 res $F
 
+# The CLI hands an update the same object as old and new, so the suite above
+# cannot see the label comparison go. The match-condition tests run it on
+# distinct ones.
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old='''          request.kind.kind in ['Pod', 'Deployment'] &&
+          ['app.kubernetes.io/name', 'app.kubernetes.io/component', 'app.kubernetes.io/managed-by'].all(k,
+            object.metadata.?labels[?k] == oldObject.metadata.?labels[?k] &&
+            object.spec.?template.?metadata.?labels[?k] == oldObject.spec.?template.?metadata.?labels[?k]))'''
+m=s.replace(old, "          request.kind.kind in ['Pod', 'Deployment'])", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the label comparison from Envoy AI Gateway's exception")
+PYQ
+run 1 "match conditions: Envoy AI Gateway's controller adds the proxy labels in an update unrefused" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/tests/gateway-proxy-labels/match-conditions.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("    calls: false\n    skippedBy: not-ai-gateways-annotation\n", "    calls: true\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   recorded the controller's annotation as sent to Kyverno")
+PYQ
+run 1 "match conditions: a case the API server decides otherwise passes" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
 F=policies/kyverno/tests/gateway-proxy-labels/cluster-resources.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys

@@ -41,12 +41,13 @@ tasks:
       - task: install:go
 
   install:go:
-    desc: "Download the Go modules the ApplicationSet render harness, the Pod Security evaluator, the built-in kinds lister and the alert rule evaluator build against"
+    desc: "Download the Go modules the ApplicationSet render harness, the Pod Security evaluator, the built-in kinds lister, the alert rule evaluator and the match-condition tests build against"
     cmds:
       - cd applicationsets/rendertest && go mod download
       - cd scripts/podsecurity && go mod download
       - cd scripts/builtinkinds && go mod download
       - cd scripts/promrules && go mod download
+      - cd scripts/matchconditions && go mod download
 
   # === Validation ===
 
@@ -207,6 +208,15 @@ tasks:
     desc: "Policy-validity gate — every rendered policy overlay is one Kyverno will accept"
     cmds:
       - ./scripts/check-policy-validity.py
+
+  validate:match-conditions:
+    desc: "Match-condition tests — each tested policy's match conditions, run as the API server runs a webhook's, on the distinct old and new objects its match-conditions.yaml names"
+    dir: scripts/matchconditions
+    cmds:
+      # -count=1: the policies and their cases sit outside this module, and Go
+      # does not recheck a file outside the module before it replays a cached
+      # test result, so a cached run would report on the files as they were.
+      - go test -count=1 ./...
 
   lint:python:
     desc: "Python lint — ruff's rules and its formatter over scripts/, scripts/tests included"
@@ -379,6 +389,7 @@ tasks:
       - validate:falco-rule-floor
       - validate:falco-floor-alarm
       - validate:policy-validity
+      - validate:match-conditions
       - validate:gate-tests
       - validate:gate-controls
       - validate:alert-severity-routes
