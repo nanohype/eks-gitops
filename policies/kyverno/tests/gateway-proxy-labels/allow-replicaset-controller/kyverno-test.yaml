@@ -22,3 +22,9 @@ results:
     kind: ReplicaSet
     resources: [envoy-tenants-alpha-gateway-7d9f]
     result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [envoy-tenants-alpha-gateway]
+    result: fail
