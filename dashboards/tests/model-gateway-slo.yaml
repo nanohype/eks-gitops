@@ -8,7 +8,9 @@
 # 2.5s one, so a rule reading the wrong bucket answers differently rather than
 # reading nothing. The runs where failures stop, or start, hold each window to
 # its length: a burn clears as its short window empties, and waits for its long
-# window to fill.
+# window to fill. Runs where the traffic itself changes hold every term of a
+# window to that window, the subtracted count included: at a constant rate, a
+# term read over the wrong window answers the same.
 tests:
   - rule: model-gateway-availability-fast-burn
     name: half the requests failing pages once it has held for 2m
@@ -225,6 +227,40 @@ tests:
       - at: 13m
         firing: []
 
+  - rule: model-gateway-first-token-fast-burn
+    name: a fall in traffic does not hide the fast burn's slow streams
+    step: 1m
+    series:
+      # 80% of the streams are slow throughout, at 120 a minute for 20m, then 60.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+24x20 492+12x20'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+108x20 2214+54x20'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+120x20 2460+60x20'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+120x20 2460+60x20'
+    alerts:
+      # Every term of the 5m window reads the same five minutes, so the share
+      # stays 80% while the rate falls.
+      - at: 23m
+        firing:
+          - {}
+
+  - rule: model-gateway-first-token-fast-burn
+    name: the fast burn waits for its 1h window to fill, whatever its 5m window says
+    step: 1m
+    series:
+      # 30 streams a minute, none slow, for an hour; then 120 a minute, all slow.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x60 1800x40'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+30x60 1800x40'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+30x60 1920+120x40'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+30x60 1920+120x40'
+    alerts:
+      # The 5m window crosses 72% slow at 63m and the 1h one at 84m, so the burn
+      # has held for 2m only from 86m.
+      - at: 75m
+        firing: []
+      - at: 90m
+        firing:
+          - {}
+
   - rule: model-gateway-first-token-slow-burn
     name: half the streams slow pages once it has held for 15m
     step: 1m
@@ -297,3 +333,37 @@ tests:
           - {}
       - at: 55m
         firing: []
+
+  - rule: model-gateway-first-token-slow-burn
+    name: a fall in traffic does not hide the slow burn's slow streams
+    step: 1m
+    series:
+      # Half the streams are slow throughout, at 120 a minute for an hour, then 60.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+60x60 3630+30x40'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+108x60 6534+54x40'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+120x60 7260+60x40'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+120x60 7260+60x40'
+    alerts:
+      # Every term of the 30m window reads the same thirty minutes, so the share
+      # stays 50% while the rate falls.
+      - at: 78m
+        firing:
+          - {}
+
+  - rule: model-gateway-first-token-slow-burn
+    name: the slow burn waits for its 6h window to fill, whatever its 30m window says
+    step: 1m
+    series:
+      # 30 streams a minute, none slow, for two hours; then 120 a minute, half slow.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x120 3660+60x80'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+30x120 3690+90x80'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+30x120 3720+120x80'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+30x120 3720+120x80'
+    alerts:
+      # The 30m window crosses 30% slow at 129m and the 6h one at 166m, so the
+      # burn has held for 15m only from 181m.
+      - at: 170m
+        firing: []
+      - at: 185m
+        firing:
+          - {}

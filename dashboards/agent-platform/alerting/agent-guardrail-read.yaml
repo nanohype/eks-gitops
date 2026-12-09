@@ -1,0 +1,121 @@
+# eks-agent-platform baseline guardrail reads: AgentBaselineGuardrailUnreadable,
+# in a group of its own.
+#
+# landing-zone's agent-iam publishes the environment's Bedrock guardrail to SSM,
+# an id and a version under the cluster's prefix, and the operator applies it to
+# every ModelGateway route that names no guardrail and whose gateway sets no
+# default. The operator reads the two keys at startup, and again on a gateway
+# pass once five minutes have gone since its last read. A read that fails, or
+# that finds no id with a numbered version while the operator holds one, keeps
+# the guardrail read last. It fails no pass, reaches no reconcile-error count and
+# changes no gateway's status, so a version landing-zone publishes after it never
+# reaches the routes, and nothing but this count says so.
+#
+# The rule reads the operator's own counter, as the otel-agent's authenticated
+# eks-agent-platform-operator scrape delivers it, with that scrape's `namespace`
+# and `pod` target labels:
+#   agents_baseline_guardrail_unreadable_total{namespace, pod, reason}
+# where reason is
+#   read_failed     the SSM read failed;
+#   not_applicable  SSM holds no id with a numbered version: the keys gone or
+#                   empty, an id with no version, or a version that is not a
+#                   number.
+#
+# The severity is the ticket, this catalog's non-paging route. Each route keeps
+# the guardrail it already carries, and a failed read is retried five minutes
+# later, so what this reports is a guardrail that has stopped following what
+# landing-zone publishes: work for working hours, not for a page. A route that
+# carries no guardrail at all is reported by the gateway's own
+# GuardrailUnenforced condition, which this rule does not read.
+#
+# derived_from: eks-agent-platform at 9eeeada (#402): operators/internal/
+#   controller/metrics.go (the counter and its reason label) and
+#   modelgateway_reconcile.go (the five-minute re-read and both increments).
+#   The operator chart pinned here, 0.7.6, runs operator 0.7.2, which does not
+#   export the counter: until the pin moves to a release that does, this rule
+#   reads no data and stays Normal.
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: agent-platform-guardrail-read
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: external
+  folderRef: slo-alerts
+  interval: 1m
+  rules:
+    # Baseline guardrail kept — TICKET. One alert per cluster and reason.
+    #    The first half takes a read counted in the last 15 minutes, three
+    #    re-read intervals, and keeps only a positive increase: a zero there is
+    #    still a sample, and `or` keeps the left side's, so it would hide the
+    #    second half's answer. A reason's series can be first seen above zero,
+    #    a point increase() cannot see: one the operator creates at its first
+    #    count is, and so is one it creates at zero when its first read, made
+    #    on its first gateway pass, counts before the first scrape. So the
+    #    second half takes a series newer than the window at its value, which
+    #    tickets a first count too; one first seen at zero is in that answer at
+    #    zero, which is not over 0. The ticket clears once the 15-minute window
+    #    no longer holds a counted read.
+    #
+    #    If the operator scrape stops, this rule reads no data and stays OK;
+    #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
+    - uid: agent-platform-guardrail-unreadable
+      title: AgentBaselineGuardrailUnreadable
+      condition: B
+      for: 0m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: model-gateway
+      annotations:
+        summary: >-
+          The operator kept the baseline guardrail it read last
+          ({{ $labels.reason }}), so a version published since has not reached
+          the routes
+        description: >
+          In the last 15 minutes the eks-agent-platform operator read the
+          cluster's baseline guardrail from SSM and kept the one it read before,
+          so a version landing-zone published since has not reached the
+          ModelGateway routes. read_failed: the read failed, and the operator's
+          log line "could not read the cluster's baseline guardrail" carries the
+          error; an AccessDeniedException means its role's SSM read no longer
+          covers the cluster's prefix. not_applicable: SSM holds no guardrail id
+          with a numbered version, and the routes keep the one applied until it
+          does; withdrawing a baseline on purpose takes an operator restart.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/baseline-guardrail.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 900, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: >-
+              (sum by (cluster, reason)
+              (increase(agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform"}[15m])) > 0)
+              or sum by (cluster, reason)
+              (agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform"}
+              unless agents_baseline_guardrail_unreadable_total{namespace="eks-agent-platform"} offset 15m)
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 900, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}

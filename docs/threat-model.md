@@ -334,6 +334,15 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   submits no run until the Platform reports `EvalIdentityReady=True`. This
   catalog configures no eval ServiceAccount or role ARN
   (`applicationsets/addons-agent-operator.yaml`).
+- **Information disclosure (a model route left on an old guardrail)** — the
+  environment's Bedrock guardrail is landing-zone's to publish and the
+  operator's to apply: the operator reads its id and version from SSM and puts
+  it on every ModelGateway route for which neither the route nor its gateway
+  names one. A read that fails, or that finds no numbered version, keeps the
+  guardrail read before, so a version published after it never reaches the
+  routes while no gateway's status changes. Each such read opens a **ticket**
+  (`dashboards/agent-platform/alerting/agent-guardrail-read.yaml:"title: AgentBaselineGuardrailUnreadable"`),
+  which links eks-agent-platform's runbook for the baseline guardrail.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
