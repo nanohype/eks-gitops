@@ -1,0 +1,7 @@
+# Argo CD's application controller, the identity a tenant's GitOps writes as, overwriting an object the operator made.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-gitops
+userInfo:
+  username: system:serviceaccount:argocd:argocd-application-controller

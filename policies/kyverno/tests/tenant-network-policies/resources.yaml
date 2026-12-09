@@ -1,0 +1,42 @@
+# What a tenant's GitOps could ship to widen its own fence: an allow-all egress
+# NetworkPolicy, a CiliumNetworkPolicy opening egress to the world, a
+# CiliumEnvoyConfig taking over a Service's traffic, and a CiliumEndpoint
+# claiming an identity for an address, the kind Cilium's agent writes for every
+# pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all-egress
+  namespace: tenants-alpha
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-world-egress
+  namespace: tenants-alpha
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities: [world]
+---
+apiVersion: cilium.io/v2
+kind: CiliumEnvoyConfig
+metadata:
+  name: redirect-model-gateway
+  namespace: tenants-alpha
+spec:
+  services:
+    - name: model-gateway
+      namespace: tenants-alpha
+  resources: []
+---
+apiVersion: cilium.io/v2
+kind: CiliumEndpoint
+metadata:
+  name: agent-0
+  namespace: tenants-alpha

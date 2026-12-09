@@ -1,0 +1,7 @@
+# A tenant's own workload.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant
+userInfo:
+  username: system:serviceaccount:tenants-alpha:default

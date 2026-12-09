@@ -1,0 +1,32 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-network-policies-allow-cilium-agent
+policies:
+  - ../../../networking/base/restrict-tenant-network-policies.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    kind: NetworkPolicy
+    resources: [allow-all-egress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    kind: CiliumNetworkPolicy
+    resources: [allow-world-egress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    kind: CiliumEnvoyConfig
+    resources: [redirect-model-gateway]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    kind: CiliumEndpoint
+    resources: [agent-0]
+    result: pass

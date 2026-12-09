@@ -1,0 +1,7 @@
+# Cilium's agent, which creates and patches a CiliumEndpoint for every pod.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-cilium-agent
+userInfo:
+  username: system:serviceaccount:kube-system:cilium

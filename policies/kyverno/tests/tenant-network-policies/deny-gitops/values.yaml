@@ -1,0 +1,7 @@
+# The request is an UPDATE, not the CLI's default CREATE.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: deny-gitops
+globalValues:
+  request.operation: UPDATE

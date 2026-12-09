@@ -1,0 +1,73 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-network-policies
+  annotations:
+    policies.kyverno.io/title: Restrict Tenant Network Policies
+    policies.kyverno.io/category: Networking
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: NetworkPolicy, CiliumNetworkPolicy
+    policies.kyverno.io/description: >-
+      An agent-platform tenant's namespace is fenced by the NetworkPolicies and
+      CiliumNetworkPolicies the eks-agent-platform operator writes into it. A
+      tenant that writes its own, through its GitOps or anything else that
+      reaches the API server, widens that fence from inside it. Only the
+      operator and Cilium may create or update a NetworkPolicy or any
+      namespaced cilium.io object in a tenant's namespace.
+spec:
+  # Deny on every environment. The other ValidatingPolicies hold a practice and
+  # audit in development; this one holds a boundary, and a development
+  # cluster's tenants are tenants. The overlays patch nothing, and
+  # scripts/check-policy-admission.py fails an overlay that renders it at
+  # anything but Deny.
+  validationActions: [Deny]
+  # Fail closed: while Kyverno cannot answer, nobody rewrites a tenant's fence.
+  failurePolicy: Fail
+  # Admission only. The verdict is about who makes the request, and a
+  # background scan has no request to read.
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    # The labels the operator puts on every namespace it creates for a tenant
+    # (labelsForPlatform in eks-agent-platform's
+    # operators/internal/controller/platform_reconcile.go).
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: eks-agent-platform
+        app.kubernetes.io/component: tenant
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies]
+      # Every kind in the group, not the two policy kinds: a CiliumEnvoyConfig
+      # or CiliumLocalRedirectPolicy redirects a Service's traffic, and a
+      # CiliumEndpoint claims an identity for an address, so each moves the
+      # fence as surely as a policy does. A namespaceSelector never skips a
+      # cluster-scoped object, so the scope keeps this to the namespaced kinds;
+      # without it the policy would refuse every CiliumClusterwideNetworkPolicy
+      # or address pool anyone but Cilium writes, anywhere in the cluster.
+      - apiGroups: [cilium.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+        scope: Namespaced
+  validations:
+    # The operator writes the tenant's fence. Cilium's agent creates and patches
+    # a CiliumEndpoint for every pod, a tenant's included, and its operator
+    # writes the CiliumNetworkPolicies and CiliumEnvoyConfigs it derives; both
+    # are the ServiceAccounts the cilium chart creates in kube-system. The
+    # operator's is the operator chart's serviceAccount.name in the namespace
+    # applicationsets/addons-agent-operator.yaml installs it into.
+    - expression: >-
+        request.userInfo.username in [
+          'system:serviceaccount:eks-agent-platform:operator',
+          'system:serviceaccount:kube-system:cilium',
+          'system:serviceaccount:kube-system:cilium-operator'
+        ]
+      messageExpression: >-
+        'only the eks-agent-platform operator and Cilium write ' + request.kind.kind +
+        ' in a tenant namespace; ' + request.userInfo.username + ' may not'

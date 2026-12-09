@@ -1,0 +1,7 @@
+# The eks-agent-platform operator: the ServiceAccount the operator chart creates in the namespace addons-agent-operator installs it into.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-operator
+userInfo:
+  username: system:serviceaccount:eks-agent-platform:operator
