@@ -60,7 +60,7 @@ spec:
     #
     #    If the operator scrape stops, this rule reads no data and stays OK;
     #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
-    - uid: agent-platform-baseline-guardrail-unreadable
+    - uid: agent-platform-guardrail-unreadable
       title: AgentBaselineGuardrailUnreadable
       condition: B
       for: 0m

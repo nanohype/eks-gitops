@@ -4,7 +4,7 @@
 # external label, and the operator counts at most one read every five minutes.
 # The group evaluates every minute.
 tests:
-  - rule: agent-platform-baseline-guardrail-unreadable
+  - rule: agent-platform-guardrail-unreadable
     name: a failed read tickets the evaluation it is counted on, and clears once the window has passed it
     step: 1m
     series:
@@ -23,7 +23,7 @@ tests:
       - at: 35m
         firing: []
 
-  - rule: agent-platform-baseline-guardrail-unreadable
+  - rule: agent-platform-guardrail-unreadable
     name: SSM holding no numbered version tickets at the first read that finds it, until reads stop finding it
     step: 1m
     series:
@@ -45,7 +45,7 @@ tests:
       - at: 65m
         firing: []
 
-  - rule: agent-platform-baseline-guardrail-unreadable
+  - rule: agent-platform-guardrail-unreadable
     name: a reason first seen above zero tickets, though increase() cannot see its first count
     step: 1m
     series:
@@ -65,7 +65,7 @@ tests:
       - at: 25m
         firing: []
 
-  - rule: agent-platform-baseline-guardrail-unreadable
+  - rule: agent-platform-guardrail-unreadable
     name: reasons held at zero stay quiet, a restarted operator's new series included
     step: 1m
     series:
