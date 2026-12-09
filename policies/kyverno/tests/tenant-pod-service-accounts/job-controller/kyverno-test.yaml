@@ -1,0 +1,24 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-pod-service-accounts-job-controller
+policies:
+  - ../../../identity/base/restrict-tenant-pod-service-accounts.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [proxy-pod-x2k8q]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Job
+    resources: [sync-job]
+    result: fail

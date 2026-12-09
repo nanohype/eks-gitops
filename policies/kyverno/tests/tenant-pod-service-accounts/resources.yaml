@@ -1,0 +1,454 @@
+# Pods and every kind whose Kubernetes controller makes pods from a template,
+# under the tenant runtime account, the Platform's accounts (argocd-sync, the
+# gateway's alpha-gateway, the vcluster syncer's vc-vcluster), an account a
+# tenant chart ships, the namespace's default, the deprecated alias of the
+# field, and the host account a vcluster syncs a pod's own to.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runtime-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: tenant-runtime
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sync-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: argocd-sync
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gateway-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: alpha-gateway
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: default-pod
+  namespace: tenants-alpha
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deprecated-alias-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccount: argocd-sync
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+# The deprecated alias alone, naming the runtime account; and both fields,
+# where the API server runs the pod as serviceAccountName's account.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: alias-runtime-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccount: tenant-runtime
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: both-fields-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: tenant-runtime
+  serviceAccount: argocd-sync
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: chart-account-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: chat-api
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: synced-pod
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: tenant-runtime-x-default-x-vcluster
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+# A pod one of Kubernetes' workload controllers made from a template naming
+# the gateway's account.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: proxy-pod-x2k8q
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: alpha-gateway
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-an-unlabelled-namespace
+  namespace: tenants-beta
+spec:
+  serviceAccountName: argocd-sync
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-deployment
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: runtime-deployment
+  template:
+    metadata:
+      labels:
+        app: runtime-deployment
+    spec:
+      serviceAccountName: tenant-runtime
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sync-deployment
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: sync-deployment
+  template:
+    metadata:
+      labels:
+        app: sync-deployment
+    spec:
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envoy-alpha-gateway
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: envoy-alpha-gateway
+  template:
+    metadata:
+      labels:
+        app: envoy-alpha-gateway
+    spec:
+      serviceAccountName: alpha-gateway
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: default-deployment
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: default-deployment
+  template:
+    metadata:
+      labels:
+        app: default-deployment
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: envoy-alpha-gateway-7d9f
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: envoy-alpha-gateway-7d9f
+  template:
+    metadata:
+      labels:
+        app: envoy-alpha-gateway-7d9f
+    spec:
+      serviceAccountName: alpha-gateway
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+# The control plane the vcluster chart renders, under the syncer's account.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vcluster
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: vcluster
+  template:
+    metadata:
+      labels:
+        app: vcluster
+    spec:
+      serviceAccountName: vc-vcluster
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sync-statefulset
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: sync-statefulset
+  template:
+    metadata:
+      labels:
+        app: sync-statefulset
+    spec:
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sync-daemonset
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: sync-daemonset
+  template:
+    metadata:
+      labels:
+        app: sync-daemonset
+    spec:
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sync-job
+  namespace: tenants-alpha
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: runtime-job
+  namespace: tenants-alpha
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: tenant-runtime
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sync-cronjob
+  namespace: tenants-alpha
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: argocd-sync
+          containers:
+            - name: app
+              image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: runtime-cronjob
+  namespace: tenants-alpha
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: tenant-runtime
+          containers:
+            - name: app
+              image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: sync-rc
+  namespace: tenants-alpha
+spec:
+  selector:
+    app: sync-rc
+  template:
+    metadata:
+      labels:
+        app: sync-rc
+    spec:
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+# Updates: the gateway's proxy rolling, a workload already naming another
+# account changing, the vcluster's control plane upgraded, a pod relabelled,
+# and a tenant workload under the runtime account changing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envoy-alpha-gateway-rolled
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: envoy-alpha-gateway-rolled
+  template:
+    metadata:
+      labels:
+        app: envoy-alpha-gateway-rolled
+    spec:
+      serviceAccountName: alpha-gateway
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sync-deployment-revised
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: sync-deployment-revised
+  template:
+    metadata:
+      labels:
+        app: sync-deployment-revised
+    spec:
+      serviceAccountName: argocd-sync
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vcluster-upgraded
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: vcluster-upgraded
+  template:
+    metadata:
+      labels:
+        app: vcluster-upgraded
+    spec:
+      serviceAccountName: vc-vcluster
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sync-pod-relabelled
+  namespace: tenants-alpha
+spec:
+  serviceAccountName: argocd-sync
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-deployment-revised
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: runtime-deployment-revised
+  template:
+    metadata:
+      labels:
+        app: runtime-deployment-revised
+    spec:
+      serviceAccountName: tenant-runtime
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0

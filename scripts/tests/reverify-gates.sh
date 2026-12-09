@@ -1468,6 +1468,209 @@ run 1 "kyverno: a token Secret in a namespace the policy selects passes as exclu
   ./scripts/kyverno-test.sh "$TOKENS"
 res $F
 
+# A pod's account. Each planting leaves a policy Kyverno accepts that admits a
+# pod or a template under another account, refuses one ADR 0003 excepts, or
+# reads the account the pods run as differently from the API server. Held to
+# exit 1 on the suite alone, as the token ones are.
+PODS=policies/kyverno/tests/tenant-pod-service-accounts
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+import re
+m=re.sub(r"    - name: names-another-account\n(?:      .*\n)+", "", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the condition that reads the account the pods run as")
+PYQ
+run 1 "kyverno: every pod a tenant writes is refused, its runtime account's included" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("(s.?serviceAccountName.orValue('') != ''\n            ? s.serviceAccountName\n            : s.?serviceAccount.orValue('') != '' ? s.serviceAccount : 'default')",
+            "(s.?serviceAccount.orValue('') != ''\n            ? s.serviceAccount\n            : s.?serviceAccountName.orValue('') != '' ? s.serviceAccountName : 'default')", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read the deprecated alias ahead of serviceAccountName")
+PYQ
+run 1 "kyverno: a pod the API server runs as the runtime account is refused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("? s.serviceAccount : 'default') != 'tenant-runtime')", "? s.serviceAccount : 'tenant-runtime') != 'tenant-runtime')", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   took a pod naming no account for one under the runtime account")
+PYQ
+run 1 "kyverno: a tenant pod runs as the namespace's default account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            ? [object.spec.?jobTemplate.?spec.?template.?spec.orValue({})]\n", "            ? [object.spec.?template.?spec.orValue({})]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read a CronJob's template where a Job's is")
+PYQ
+run 1 "kyverno: a tenant CronJob under the runtime account is refused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator' ||\n", "        !(", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the operator from the writers ADR 0003 excepts")
+PYQ
+run 1 "kyverno: the operator's workloads are refused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          (request.kind.kind == 'Deployment' &&\n            request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:envoy-gateway') ||\n", "          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:envoy-gateway' ||\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy Gateway for every kind")
+PYQ
+run 1 "kyverno: Envoy Gateway's account writes a pod under the gateway's account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            'system:serviceaccount:kube-system:replicaset-controller',\n", "            'system:serviceaccount:kube-system:replicaset-controller',\n            'system:serviceaccount:kube-system:deployment-controller',\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the deployment controller for Pods as well")
+PYQ
+run 1 "kyverno: the deployment controller's account writes a pod unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            'system:serviceaccount:kube-system:job-controller'\n", "            'system:serviceaccount:kube-system:daemon-set-controller'\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the Job controller from the makers of Pods")
+PYQ
+run 1 "kyverno: a Job's pods are refused to the Job controller" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster' ||", "request.userInfo.username.endsWith(':vc-vcluster') ||", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted a syncer's account in any namespace")
+PYQ
+run 1 "kyverno: another namespace's syncer writes a pod here unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("'system:serviceaccount:kube-system:replicaset-controller'", "'system:serviceaccount:' + request.namespace + ':replicaset-controller'", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read the ReplicaSet controller's account in the request's namespace")
+PYQ
+run 1 "kyverno: a tenant's account named like the ReplicaSet controller writes a pod unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n        resources: [deployments, replicasets, statefulsets, daemonsets]\n", "        operations: [CREATE]\n        resources: [deployments, replicasets, statefulsets, daemonsets]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone")
+PYQ
+run 1 "kyverno: a tenant points a workload already there at another account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        resources: [pods, replicationcontrollers]\n", "        resources: [pods]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   left ReplicationControllers unmatched")
+PYQ
+run 1 "kyverno: a tenant ReplicationController under argocd-sync goes unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        resources: [deployments, replicasets, statefulsets, daemonsets]\n", "        resources: [deployments, replicasets, statefulsets]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   left DaemonSets unmatched")
+PYQ
+run 1 "kyverno: a tenant DaemonSet under argocd-sync goes unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('    - expression: "false"\n', '    - expression: "true"\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted whatever the conditions let through")
+PYQ
+run 1 "kyverno: the policy refuses no pod" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/tests/tenant-pod-service-accounts/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: a pod in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
 # tier is held on the rendered overlay. A development patch the tiered groups
 # carry, applied to the boundary group.

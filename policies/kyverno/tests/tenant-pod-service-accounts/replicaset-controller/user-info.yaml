@@ -1,0 +1,8 @@
+# The ReplicaSet controller, making a ReplicaSet's pods and adopting or
+# releasing them. Excepted for Pods alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: replicaset-controller
+userInfo:
+  username: system:serviceaccount:kube-system:replicaset-controller

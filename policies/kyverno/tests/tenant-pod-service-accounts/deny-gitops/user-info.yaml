@@ -1,0 +1,11 @@
+# A tenant's Applications until then, synced as Argo CD's application
+# controller, and the vcluster Application, which syncs through the same
+# project. ADR 0003 excepts the identity that Application installs a vcluster's
+# control plane with, and it has none of its own yet, so the control plane's
+# StatefulSet, which runs as the syncer's account, is refused with the rest.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-gitops
+userInfo:
+  username: system:serviceaccount:argocd:argocd-application-controller

@@ -1,0 +1,8 @@
+# The StatefulSet controller, making a StatefulSet's pods. Excepted for Pods
+# alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: statefulset-controller
+userInfo:
+  username: system:serviceaccount:kube-system:statefulset-controller

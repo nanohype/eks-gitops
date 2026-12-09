@@ -1,0 +1,8 @@
+# The DaemonSet controller, making a DaemonSet's pods. Excepted for Pods
+# alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: daemon-set-controller
+userInfo:
+  username: system:serviceaccount:kube-system:daemon-set-controller

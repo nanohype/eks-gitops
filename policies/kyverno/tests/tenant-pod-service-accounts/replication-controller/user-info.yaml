@@ -1,0 +1,8 @@
+# The ReplicationController controller, making a ReplicationController's
+# pods. Excepted for Pods alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: replication-controller
+userInfo:
+  username: system:serviceaccount:kube-system:replication-controller
