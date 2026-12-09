@@ -654,6 +654,11 @@ def main(argv: list[str] | None = None) -> int:
         f"and {len(patch_targets())} ApplicationSet patch target(s), published "
         f"in {rel(CONTRACT)}"
     )
+    # The same query, matching here on the name of the function that found the
+    # policy: it takes a call whose name carries "secret" to return a secret, so
+    # the path external_secrets_refusal returns reads as secret material. It is
+    # the repository-relative path of a policy file. Same decision, same marker.
+    # codeql[py/clear-text-logging-sensitive-data]
     print(
         f"✓ the store admits no namespace carrying the labels "
         f"{rel(TENANT_FENCE)} selects a tenant's namespace by, and admits one "
