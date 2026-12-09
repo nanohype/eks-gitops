@@ -183,3 +183,26 @@ metadata:
 spec:
   resource: {}
   state: {}
+---
+apiVersion: foo.external-secrets.io/v1alpha1
+kind: Widget
+metadata:
+  name: invented
+  namespace: tenants-alpha
+spec: {}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: in-an-unlabelled-namespace
+  namespace: tenants-beta
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: model-key
+  data:
+    - secretKey: key
+      remoteRef:
+        key: tenants/alpha/model-key

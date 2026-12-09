@@ -1314,6 +1314,33 @@ run 1 "kyverno: the operator writes an ExternalSecret into a tenant's namespace"
   ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.kind.group.endsWith('.external-secrets.io')", "request.kind.group == 'generators.external-secrets.io'")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   named today's two groups rather than every group under external-secrets.io")
+PYQ
+run 1 "kyverno: a kind in a group a later release adds goes unrefused" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
+F=policies/kyverno/tests/tenant-external-secrets/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: an object in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
 # tier is held on the rendered overlay. A development patch the tiered groups
 # carry, applied to the boundary group.

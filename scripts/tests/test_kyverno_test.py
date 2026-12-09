@@ -541,6 +541,84 @@ class RowsTheirPolicyNeverSaw(KyvernoTestScript):
         self.assertIn("two: require-cpu-limit never evaluated", said)
 
 
+class RowsATestListsAsExcluded(KyvernoTestScript):
+    """A pair listed in excluded.yaml must print as Excluded and as nothing else."""
+
+    POLICY = "restrict-tenant-external-secrets"
+    RES = "external-secrets.io/v1/ExternalSecret/tenants-beta/unlabelled"
+
+    def list_pairs(self, text: str | None = None) -> None:
+        body = f"- policy: {self.POLICY}\n  resource: {self.RES}\n" if text is None else text
+        (self.tests / "excluded.yaml").write_text(body)
+
+    def table(self, *rows: str) -> str:
+        out, _ = CLEAN
+        return "\n".join([f"Loading test suite ( {self.tests}/kyverno-test.yaml ) ...", *rows, out])
+
+    def test_a_listed_pair_the_policy_did_not_evaluate_passes(self):
+        self.list_pairs()
+        rc, said = self.run_script((self.table(vrow(1, self.POLICY, "", self.RES, "Excluded")), 0))
+        self.assertEqual(rc, 0, said)
+
+    def test_a_listed_pair_the_policy_evaluated_fails(self):
+        """A listed pair evaluated anywhere in its test was seen by the policy."""
+        self.list_pairs()
+        rc, said = self.run_script(
+            (self.table(vrow(1, self.POLICY, "validation", self.RES, "Ok")), 0)
+        )
+        self.assertEqual(rc, 1, said)
+        self.assertIn(f"suite: {self.POLICY} evaluated {self.RES}", said)
+
+    def test_a_listed_pair_no_row_printed_fails(self):
+        """A listing nothing printed shows nothing excluded."""
+        self.list_pairs()
+        rc, said = self.run_script((self.table(), 0))
+        self.assertEqual(rc, 1, said)
+        self.assertIn(
+            "lists a pair no row printed, so nothing showed it excluded:\n"
+            f"      suite: {self.POLICY} and {self.RES}",
+            said,
+        )
+
+    def test_an_unlisted_excluded_pair_still_fails_beside_a_listed_one(self):
+        self.list_pairs()
+        other = "external-secrets.io/v1/ExternalSecret/tenants-alpha/labelled"
+        rc, said = self.run_script(
+            (
+                self.table(
+                    vrow(1, self.POLICY, "", self.RES, "Excluded"),
+                    vrow(2, self.POLICY, "", other, "Excluded"),
+                ),
+                0,
+            )
+        )
+        self.assertEqual(rc, 1, said)
+        self.assertIn(f"never evaluated {other}", said)
+        self.assertNotIn(f"never evaluated {self.RES}", said)
+
+    def test_a_listing_beside_another_test_lists_nothing_here(self):
+        """Each test's listing covers its own rows."""
+        self.list_pairs()
+        table = self.table(vrow(1, self.POLICY, "", self.RES, "Excluded")).replace(
+            f"( {self.tests}/kyverno-test.yaml )", "( elsewhere/kyverno-test.yaml )"
+        )
+        rc, said = self.run_script((table, 0))
+        self.assertEqual(rc, 1, said)
+        self.assertIn(f"never evaluated {self.RES}", said)
+
+    def test_a_listing_that_is_not_a_list_of_pairs_cannot_run(self):
+        self.list_pairs(f"policy: {self.POLICY}\n")
+        rc, said = self.run_script((self.table(vrow(1, self.POLICY, "", self.RES, "Excluded")), 0))
+        self.assertEqual(rc, 2, said)
+        self.assertIn("is not a list of policy and resource pairs", said)
+
+    def test_an_empty_listing_cannot_run(self):
+        self.list_pairs("")
+        rc, said = self.run_script((self.table(vrow(1, self.POLICY, "", self.RES, "Excluded")), 0))
+        self.assertEqual(rc, 2, said)
+        self.assertIn("is not a list of policy and resource pairs", said)
+
+
 def oprow(
     policy: str, kind: str, name: str, operation: str | None = None, field: str = "resources"
 ) -> str:
