@@ -77,7 +77,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_digest_rewrite_run test_workflows test_ai_config test_alert_coverage
   test_athena_panel_columns test_catalog_revision test_env_coverage
   test_externalsecret_keys test_serviceaccount_bindings test_workflow_id_masking
-  test_hardcoded_org test_catalog test_properties test_pod_security
+  test_hardcoded_org test_catalog test_kustomize_roots test_properties
+  test_pod_security
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
@@ -6376,6 +6377,124 @@ p.write_text(m)
 PY
 rejects "catalog: write every chart to one --out file" test_catalog \
   test_an_out_path_without_the_chart_name_is_refused
+res $F
+
+# The Kustomize roots every cluster renders alike: derived from the
+# ApplicationSets, which CI, the diff workflow and the Taskfile render.
+F=scripts/kustomize-roots.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if not isinstance(doc, dict) or doc.get("kind") != "ApplicationSet":\n',
+              '            if not isinstance(doc, dict):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: read a document that is no ApplicationSet" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                if "path" not in src or dms.URL_ANNOTATION not in str(src.get("repoURL", "")):\n',
+              '                if "path" not in src:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: render a source from another repository" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                if "path" not in src or dms.URL_ANNOTATION not in str(src.get("repoURL", "")):\n',
+              '                if dms.URL_ANNOTATION not in str(src.get("repoURL", "")):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: read a chart source as a path" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                    for path in dms.expand(str(src[\"path\"]), elements, []):\n",
+              "                    for path in dms.expand(str(src[\"path\"]), elements, [\"staging\"]):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: take an environment's overlay for a root" test_kustomize_roots \
+  test_a_source_that_reads_the_environment_is_left_to_the_overlay_walk
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                        if "{{" in path:\n                            continue\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: read a path that is still a template" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                        if not local.is_dir():\n", "                        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: pass over a path that is not here" test_kustomize_roots \
+  test_a_path_that_is_not_a_directory_here_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('== "Kustomize":\n', '!= "Helm":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: render a plain directory as a root" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("(dms.explicit_type(src) or dms.discovered_type(local))", "dms.discovered_type(local)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: classify a source past the type it names" test_kustomize_roots \
+  test_what_is_not_an_in_tree_kustomize_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if missing:\n        return 1\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: print the roots past a path that is not here" test_kustomize_roots \
+  test_a_path_that_is_not_here_fails_the_run_naming_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not found:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: print no root and pass" test_kustomize_roots \
+  test_no_root_at_all_cannot_run
 res $F
 
 F=scripts/check-image-pins.py

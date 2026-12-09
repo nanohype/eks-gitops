@@ -106,7 +106,7 @@ task docs                          # every repo path and task target the markdow
 task kustomize:build               # Build all overlays (all environments)
 task kustomize:build:env           # Build overlays for ENVIRONMENT (default: development)
 task validate                      # Every gate below, in order
-task render                        # Render manifests to rendered/ (incl. druid chart)
+task render                        # Render manifests to rendered/ (overlays, the roots every cluster renders alike, the druid chart)
 task scan                          # kubeconform + trivy config gates over rendered/
 task clean                         # Remove rendered output
 

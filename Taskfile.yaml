@@ -63,7 +63,7 @@ tasks:
       - shellcheck scripts/*.sh scripts/tests/*.sh
 
   kustomize:build:
-    desc: Build all Kustomize overlays (all environments) + env-agnostic roots
+    desc: Build all Kustomize overlays (all environments) + the roots every cluster renders alike (scripts/kustomize-roots.py)
     cmds:
       - |
         echo "Building all Kustomize overlays..."
@@ -71,10 +71,12 @@ tasks:
           echo "Building $dir ..."
           kustomize build --enable-helm "$dir" > /dev/null || exit 1
         done
-        # Env-agnostic kustomize roots — identical on every cluster (their
-        # per-environment values resolve through External Secrets and the
-        # cluster generator), so they carry no per-env overlays.
-        for dir in dashboards/base dashboards/hub dashboards/agent-platform dashboards/falco addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
+        # The Kustomize roots every cluster renders alike carry no per-env
+        # overlays (their per-environment values resolve through External
+        # Secrets and the cluster generator), so scripts/kustomize-roots.py
+        # derives them from the ApplicationSets.
+        roots=$(python3 scripts/kustomize-roots.py) || exit 1
+        for dir in $roots; do
           echo "Building $dir ..."
           kustomize build --enable-helm "$dir" > /dev/null || exit 1
         done
@@ -409,13 +411,20 @@ tasks:
   # === Rendering ===
 
   render:
-    desc: "Render overlays to rendered/ directory for ENVIRONMENT (default: development)"
+    desc: "Render overlays, the roots every cluster renders alike and the catalog charts to rendered/ for ENVIRONMENT (default: development)"
     cmds:
       - |
         mkdir -p rendered
         echo "Rendering {{.ENVIRONMENT}} overlays..."
         find . -path "*/overlays/{{.ENVIRONMENT}}/kustomization.yaml" -exec dirname {} \; | while read dir; do
           name=$(echo "$dir" | sed 's|^\./||' | tr '/' '-')
+          echo "Rendering $dir ..."
+          kustomize build --enable-helm "$dir" > "rendered/${name}.yaml" || exit 1
+        done
+        # The roots every cluster renders alike, derived from the ApplicationSets.
+        roots=$(python3 scripts/kustomize-roots.py) || exit 1
+        for dir in $roots; do
+          name=$(echo "$dir" | tr '/' '-')
           echo "Rendering $dir ..."
           kustomize build --enable-helm "$dir" > "rendered/${name}.yaml" || exit 1
         done
