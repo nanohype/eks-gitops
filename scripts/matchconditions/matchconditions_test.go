@@ -50,6 +50,7 @@ const testsDir = "../../policies/kyverno/tests"
 // every remaining file still passes.
 var required = []string{
 	"gateway-proxy-labels",
+	"tenant-pod-service-accounts",
 }
 
 type caseFile struct {

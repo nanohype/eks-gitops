@@ -1696,6 +1696,26 @@ run 1 "kyverno: Envoy AI Gateway's annotation of the proxy is refused" \
   ./scripts/kyverno-test.sh "$PODS"
 res $F
 
+# The CLI hands an update the same object as old and new, so the suite above
+# cannot see the spec comparison go. The match-condition tests run it on
+# distinct ones.
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old='''          (request.kind.kind == 'Pod'
+            ? object.spec == oldObject.spec
+            : request.kind.kind == 'Deployment' &&
+              object.spec.template.spec == oldObject.spec.template.spec))'''
+m=s.replace(old, "          request.kind.kind in ['Pod', 'Deployment'])", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the spec comparison from Envoy AI Gateway's exception")
+PYQ
+run 1 "match conditions: Envoy AI Gateway's controller changes what a proxy runs in an update unrefused" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
 F=policies/kyverno/tests/tenant-pod-service-accounts/cluster-resources.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys

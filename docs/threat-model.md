@@ -654,9 +654,11 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   another account but by the writers excepted, and everything else is. The
   Kyverno CLI hands an update the same object as old and new, so no pod suite
   row can show Envoy AI Gateway's controller changing what the pods run in an
-  update; its match condition holds that, and was evaluated against such
-  updates under the API server's own CEL compiler, but no committed gate runs
-  that evaluation.
+  update. The match-condition tests run the pod policy's conditions through the
+  API server's own webhook matcher on distinct old and new objects instead, and
+  hold that such an update is sent to Kyverno while the controller's
+  annotation is not
+  (`policies/kyverno/tests/tenant-pod-service-accounts/match-conditions.yaml`).
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
