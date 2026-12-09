@@ -286,42 +286,54 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 - **Elevation of privilege — a tenant reading with the controller's identity.**
   The External Secrets controller reads Secrets Manager, and its generators
   mint tokens and call out, with one identity for every namespace: the Pod
-  Identity role landing-zone binds its ServiceAccount to. An agent-platform
-  tenant could borrow it two ways. An ExternalSecret in its namespace naming the
-  cluster store would read any secret that role can, another tenant's included,
-  and so would a SecretStore or generator of its own whose provider names no
-  credentials, which External Secrets falls back to the controller's for.
-  Mitigated, both halves together, since either alone leaves the other open.
-  The store's conditions admit every namespace but one carrying both of the
-  labels the tenant fence selects a tenant's namespace by
+  Identity role landing-zone binds its ServiceAccount to. Every External
+  Secrets kind reaches Secrets Manager with that role: an ExternalSecret
+  through a store, the cluster store included; a SecretStore whose provider
+  names no credentials, which External Secrets falls back to the controller's
+  for; a PushSecret, which writes with it; and a generator. In an
+  agent-platform tenant's namespace each would read or write any secret that
+  role can, another tenant's included. Mitigated, in two layers. A
+  ValidatingPolicy denies, on every environment, in a namespace carrying the
+  tenant labels, a create or update of any kind in `external-secrets.io` or a
+  group under it, from any identity, as eks-agent-platform's ADR 0003
+  specifies. The External Secrets controller's own updates, which add and
+  remove its finalizers on what is already there, are skipped before Kyverno
+  is called, so a tenant's teardown never waits on Kyverno for them. The
+  policy matches every group and narrows to External Secrets' own by a match
+  condition, so a group a later release adds is refused with the rest
+  (`policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml:"request.kind.group.endsWith('.external-secrets.io')"`),
+  and matches no delete, which the namespace controller makes as it empties a
+  tenant's namespace. The secret-store gate fails a tree where no Deny policy
+  under that selector refuses every kind so, or where one matches a delete
+  (`scripts/check-secret-store-refs.py:"def refuses_tenant_external_secrets("`).
+  And the cluster store's conditions admit every namespace but one carrying
+  both of the labels the tenant fence selects a tenant's namespace by
   (`addons/bootstrap/secret-stores/cluster-secret-store.yaml:"values: [eks-agent-platform]"`),
-  and the secret-store gate holds each condition to that fence's selector, and
-  fails an ApplicationSet patch that reaches them
-  (`scripts/check-secret-store-refs.py:"def rules_out("`). A ValidatingPolicy
-  denies, on every environment, in a namespace carrying those labels, any
-  create or update of a SecretStore or of any kind in the generators group, by
-  anyone but the eks-agent-platform operator
-  (`policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml:"request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'"`),
-  and the same gate fails a tree where no Deny policy under that selector
-  refuses both, on create and on update, every generator kind and not a list
-  (`scripts/check-secret-store-refs.py:"def refuses_tenant_providers("`). The
-  Kyverno suite runs it as the operator, a tenant's workload, Argo CD's
-  application controller, a tenant ServiceAccount named like the operator's and
-  the External Secrets controller itself
-  (`policies/kyverno/tests/tenant-secret-providers/`). A tenant's secret
-  material comes from its own role, scoped to its own prefix, never through the
-  controller's.
+  which the same gate holds to that fence's selector, failing an
+  ApplicationSet patch that reaches them
+  (`scripts/check-secret-store-refs.py:"def rules_out("`). The Kyverno suite
+  runs the policy as a tenant's workload, Argo CD's application controller,
+  the eks-agent-platform operator, the External Secrets controller and a
+  tenant ServiceAccount named like it, with a ConfigMap to show a kind outside
+  those groups left alone
+  (`policies/kyverno/tests/tenant-external-secrets/`). A tenant's secret
+  material comes from its own role, scoped to its own prefix, never through
+  the controller's.
 - **Residual** — a ClusterSecretStore or ClusterGenerator belongs to no
   namespace, so the policy leaves both to RBAC, which grants a tenant on the
   namespace tier no cluster-scoped kind; the catalog ships no ClusterGenerator,
-  and one it shipped would be open to any namespace's ExternalSecret, a
-  tenant's included. The controller's own GeneratorState records are refused in
-  a tenant's namespace with the rest of the group, which matters only where a
-  tenant's ExternalSecret names a ClusterGenerator. An ExternalSecret or
-  PushSecret is left alone, since it reads or writes only through a store, and
-  the policy reads the writer's username alone, as the fence does: a release
-  that renames the operator's ServiceAccount is refused here until the policy
-  moves with it.
+  and one it shipped would be open to any namespace's ExternalSecret, though
+  no tenant can write one. The controller's creates are refused in a tenant's
+  namespace with everyone's, a GeneratorState among them, but that is not what
+  keeps a ClusterGenerator out, since the ECR and STS generators keep no
+  state: what keeps one out is that no ExternalSecret naming it can be written
+  there. The policy refuses writes, not what is already there: a store or
+  ExternalSecret written in a tenant's namespace before it landed keeps
+  working until deleted, but for an ExternalSecret naming the cluster store,
+  whose conditions refuse it. It reads the writer's username alone, as the
+  fence does: a release that renames the controller's ServiceAccount has its
+  updates refused until the policy moves with it, which holds a tenant's
+  teardown on the finalizers the controller can no longer remove.
 - **Residual** — the architecture is backstopped by an enforced scan: a
   **gitleaks** job scans the working tree on every PR and push (`ci.yml`
   `secrets` job), failing the build on a committed credential — so a raw secret

@@ -1,0 +1,13 @@
+# The External Secrets controller itself. Its updates, which add and remove its
+# finalizers on what is already there, are skipped before Kyverno is called, so
+# a tenant's teardown never waits on Kyverno for them. What it would create
+# there is refused, an ExternalSecret a ClusterExternalSecret stamps out and a
+# GeneratorState among them. Refusing the GeneratorState is not what keeps a
+# ClusterGenerator out, since the ECR and STS generators keep no state: what
+# keeps one out is that no ExternalSecret naming it can be written here.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: external-secrets-controller
+userInfo:
+  username: system:serviceaccount:external-secrets:external-secrets

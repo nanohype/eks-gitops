@@ -7,6 +7,8 @@ metadata:
   name: tenant-namespaces
 spec:
   crds:
+    - ../crds/externalsecrets.yaml
+    - ../crds/pushsecrets.yaml
     - ../crds/secretstores.yaml
     - ../crds/ecrauthorizationtokens.yaml
     - ../crds/stssessiontokens.yaml

@@ -1,0 +1,96 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-external-secrets-deny-gitops
+policies:
+  - ../../../identity/base/restrict-tenant-external-secrets.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ExternalSecret
+    resources: [another-tenants-secret]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ExternalSecret
+    resources: [minted-session]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: PushSecret
+    resources: [exported]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: SecretStore
+    resources: [borrowed-identity]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ECRAuthorizationToken
+    resources: [registry-token]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: STSSessionToken
+    resources: [session]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Webhook
+    resources: [callout]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Password
+    resources: [random]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: GeneratorState
+    resources: [recorded]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: ExternalSecret
+    resources: [another-tenants-secret-revised]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: PushSecret
+    resources: [exported-revised]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: SecretStore
+    resources: [borrowed-identity-revised]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: ECRAuthorizationToken
+    resources: [registry-token-revised]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: GeneratorState
+    resources: [recorded-revised]
+    result: fail

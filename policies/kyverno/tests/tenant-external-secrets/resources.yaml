@@ -1,0 +1,185 @@
+# Every way an agent-platform tenant's namespace could reach Secrets Manager with
+# the External Secrets controller's role: an ExternalSecret naming the catalog's
+# cluster store for another tenant's secret, and one naming a ClusterGenerator;
+# a PushSecret; a SecretStore whose AWS provider names no credentials, so it
+# falls back to the controller's own; generators that mint an ECR token, assume
+# a role, call an address (the instance metadata endpoint here), or only make a
+# password; and the GeneratorState record the controller keeps for a generator.
+# Then a ConfigMap, a kind outside External Secrets' groups, which the policy
+# leaves alone.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: another-tenants-secret
+  namespace: tenants-alpha
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: model-key
+  data:
+    - secretKey: key
+      remoteRef:
+        key: tenants/beta/model-key
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: minted-session
+  namespace: tenants-alpha
+spec:
+  target:
+    name: session
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: ClusterGenerator
+          name: sts-session
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: exported
+  namespace: tenants-alpha
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: model-key
+  data:
+    - match:
+        secretKey: key
+        remoteRef:
+          remoteKey: tenants/beta/model-key
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: borrowed-identity
+  namespace: tenants-alpha
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: registry-token
+  namespace: tenants-alpha
+spec:
+  region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: STSSessionToken
+metadata:
+  name: session
+  namespace: tenants-alpha
+spec:
+  region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Webhook
+metadata:
+  name: callout
+  namespace: tenants-alpha
+spec:
+  url: http://169.254.169.254/latest/meta-data/
+  result:
+    jsonPath: $
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: random
+  namespace: tenants-alpha
+spec:
+  length: 32
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GeneratorState
+metadata:
+  name: recorded
+  namespace: tenants-alpha
+spec:
+  resource: {}
+  state: {}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  namespace: tenants-alpha
+data:
+  mode: serve
+---
+# ── the objects updates name ─────────────────────────────────────────────
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: another-tenants-secret-revised
+  namespace: tenants-alpha
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: model-key
+  data:
+    - secretKey: key
+      remoteRef:
+        key: tenants/beta/model-key
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: exported-revised
+  namespace: tenants-alpha
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: model-key
+  data:
+    - match:
+        secretKey: key
+        remoteRef:
+          remoteKey: tenants/beta/model-key
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: borrowed-identity-revised
+  namespace: tenants-alpha
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: registry-token-revised
+  namespace: tenants-alpha
+spec:
+  region: us-east-1
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GeneratorState
+metadata:
+  name: recorded-revised
+  namespace: tenants-alpha
+spec:
+  resource: {}
+  state: {}
