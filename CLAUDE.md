@@ -203,7 +203,10 @@ necessary but not sufficient:
   moving. A header the reader rejects fails the job instead.
 - **Kyverno unit tests + verify-images signing-identity contract** —
   `scripts/kyverno-test.sh policies/kyverno/tests` and
-  `scripts/check-image-verification.py` (CI job `kyverno`). The verify-images
+  `scripts/check-image-verification.py` (CI job `kyverno`). The harness refuses
+  a test that names one object under two operations before the suite runs: a
+  row on an operation its policy stopped matching passes as Excluded beside a
+  row that evaluated the same object. The verify-images
   cases verify real signatures, so the suite needs the network, and a run that
   meets a transport failure on every attempt exits 2 rather than 1. Each run is
   bounded with GNU `timeout` (`gtimeout` from Homebrew's coreutils on macOS),

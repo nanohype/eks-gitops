@@ -5300,6 +5300,92 @@ rejects "bound: let the kill grace outlast the job" test_kyverno_test \
   test_every_attempt_fits_inside_the_jobs_timeout
 res $F
 
+# A test naming one object under two operations: an Excluded row on the one the
+# policy stopped matching passes beside the row that evaluated the other.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if [ -n "$shared" ]; then\n', "if false; then\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: let a test name one object under two" test_kyverno_test \
+  test_one_object_under_two_operations_fails_before_anything_runs \
+  test_a_row_naming_no_operation_is_a_create \
+  test_a_row_naming_its_object_alone_is_read_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('add(row.get("operation") or "CREATE")', 'add(row.get("operation") or "")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: read a row naming none as an operation of its own" test_kyverno_test \
+  test_a_row_naming_no_operation_is_a_create \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('names = row.get("resources") or [row.get("resource")]',
+              'names = row.get("resources") or []', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: skip a row naming its object in the singular" test_kyverno_test \
+  test_a_row_naming_its_object_alone_is_read_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('key = (str(path), row.get("policy") or "", row.get("kind") or "", name)',
+              'key = (row.get("policy") or "", name)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: take another kind or test file's object for the same one" test_kyverno_test \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('key = (str(path), row.get("policy") or "", row.get("kind") or "", name)',
+              'key = (str(path), row.get("kind") or "", name)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: take another policy's row on an object for the same one" test_kyverno_test \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("  echo \"one object under two operations is unknown. No policy was tested.\"\n  exit 2\n",
+              "  echo \"one object under two operations is unknown. No policy was tested.\"\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: run the suite over test files the scan could not read" test_kyverno_test \
+  test_a_test_file_it_cannot_read_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if ! python3 -c 'import yaml' >/dev/null 2>&1; then\n", "if false; then\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: report a missing PyYAML as an unreadable test file" test_kyverno_test \
+  test_no_yaml_cannot_run_and_tests_nothing
+res $F
+
 # Neither gate words a transport failure or a refusal message of its own: a
 # phrase only one of them knew would be an outage one gate reports as a run
 # that could not verify and the other as a verdict on a signature.

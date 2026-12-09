@@ -902,11 +902,14 @@ jobs:
           sudo install -m 0755 /tmp/kyverno /usr/local/bin/kyverno
           kyverno version
 
-      # kyverno-test.sh asks scripts/verdicts.py what each run established.
+      # kyverno-test.sh reads the rows each test declares with PyYAML, and asks
+      # scripts/verdicts.py what each run established.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+      - name: Install Python dependencies
+        run: pip install --require-hashes -r requirements.txt
 
       - name: Run policy unit tests
         run: ./scripts/kyverno-test.sh policies/kyverno/tests
@@ -924,7 +927,6 @@ jobs:
       # schedule.
       - name: Every input the controller decides a scheme on is one the policy reads
         run: |
-          pip install --require-hashes -r requirements.txt
           ./scripts/check-lb-scheme-inputs.py
           ./scripts/check-lb-scheme-inputs.py --self-test
 
@@ -945,9 +947,7 @@ jobs:
         with:
           kustomize-version: ${{ env.KUSTOMIZE_VERSION }} # zizmor: ignore[unpinned-tools]
       - name: Verify-images signing-identity contract
-        run: |
-          pip install --require-hashes -r requirements.txt
-          ./scripts/check-image-verification.py
+        run: ./scripts/check-image-verification.py
 
   # ── Digest rewrite under real admission ──────────────────────────────
   # verify-images pins every ghcr.io/nanohype/* tag to the digest it verified,

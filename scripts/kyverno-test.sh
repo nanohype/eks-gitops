@@ -76,6 +76,49 @@ require_count() {
 
 cd "$ROOT" || { echo "Cannot run: $ROOT cannot be entered."; exit 2; }
 
+# A row on an operation its policy does not match prints as Excluded, and the
+# excluded-row scan after the run can tell only an object that NO row of a test
+# evaluated. Beside a row that evaluated the same object under another
+# operation, such a row would pass unread: a policy that stopped matching
+# deletes would still pass every delete row a test shares an object with. So
+# each test names an object under one operation, held here on the rows the test
+# files declare, before anything runs. The CLI takes a row naming no operation
+# as a create.
+if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+  echo "Cannot run: python3 cannot import yaml (PyYAML), so the rows each test"
+  echo "declares cannot be read. \`task install\` installs the locked packages."
+  exit 2
+fi
+if ! shared="$(python3 - "$TESTS" <<'PY'
+import pathlib
+import sys
+
+import yaml
+
+seen = {}
+for path in sorted(pathlib.Path(sys.argv[1]).rglob("kyverno-test.yaml")):
+    for row in (yaml.safe_load(path.read_text()) or {}).get("results") or []:
+        names = row.get("resources") or [row.get("resource")]
+        for name in filter(None, names):
+            key = (str(path), row.get("policy") or "", row.get("kind") or "", name)
+            seen.setdefault(key, set()).add(row.get("operation") or "CREATE")
+for (path, policy, kind, name), operations in sorted(seen.items()):
+    if len(operations) > 1:
+        print(f"      {path}: {policy} names {kind} {name} under {' and '.join(sorted(operations))}")
+PY
+)"; then
+  echo "Cannot run: the operation scan did not complete, so whether a test names"
+  echo "one object under two operations is unknown. No policy was tested."
+  exit 2
+fi
+if [ -n "$shared" ]; then
+  echo "FAIL  a test names one object under two operations. A row on an operation"
+  echo "      its policy does not match passes beside one that evaluated the same"
+  echo "      object, so give each operation an object of its own:"
+  printf '%s\n' "$shared"
+  exit 1
+fi
+
 # An ImageValidatingPolicy row matching a ghcr.io/nanohype image verifies a
 # real signature: Kyverno reads the image, its signature and attestation from
 # the registry, the Sigstore trusted root from its TUF mirror, and checks each

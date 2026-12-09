@@ -12,9 +12,9 @@ when every attempt did. A run that met none is decided on its rows.
 
 scripts/tests/test_verdicts.py holds each of those decisions on its own. These
 hold the script to them: they run the real script with stubs named kyverno,
-timeout, curl and sleep first on PATH, and the interpreter and the few tools it
-reads output with linked beside them, so a kyverno installed on the machine
-cannot answer in the stub's place. Each kyverno call prints the next scripted
+timeout, curl and sleep first on PATH, the few tools it reads output with linked
+beside them, and a python3 that starts the interpreter running these tests, so a
+kyverno installed on the machine cannot answer in the stub's place. Each kyverno call prints the next scripted
 run and records the arguments it was given; the timeout stub records the bounds
 and runs what it was handed, so a scripted run exiting 124 or 137 is what
 timeout reports for a run it ended or killed.
@@ -236,8 +236,11 @@ class KyvernoTestScript(unittest.TestCase):
             if found is None:
                 self.skipTest(f"{tool} is not on PATH")
             (self.bin / tool).symlink_to(found)
-        # The interpreter running these tests, which scripts/verdicts.py runs under.
-        (self.bin / "python3").symlink_to(sys.executable)
+        # The interpreter running these tests, which scripts/verdicts.py and the
+        # operation scan run under. Started by its own path rather than linked:
+        # Python finds a virtual environment, and so PyYAML, from the path it was
+        # started by.
+        self.stub("python3", f'#!{{bash}}\nexec {sys.executable} "$@"\n')
         self.stub("curl", CURL)
         self.stub("sleep", SLEEP)
         self.stub("timeout", TIMEOUT)
@@ -538,6 +541,89 @@ class RowsTheirPolicyNeverSaw(KyvernoTestScript):
         self.assertIn("two: require-cpu-limit never evaluated", said)
 
 
+def oprow(
+    policy: str, kind: str, name: str, operation: str | None = None, field: str = "resources"
+) -> str:
+    """One row of a kyverno-test.yaml, naming an object under an operation."""
+    named = f"[{name}]" if field == "resources" else name
+    op = f"    operation: {operation}\n" if operation else ""
+    return (
+        f"  - policy: {policy}\n    isValidatingPolicy: true\n{op}"
+        f"    kind: {kind}\n    {field}: {named}\n    result: pass\n"
+    )
+
+
+class OneObjectUnderTwoOperations(KyvernoTestScript):
+    """A row on an operation its policy stopped matching prints as Excluded, and
+    beside a row that evaluated the same object it would pass unread. So the
+    harness refuses the overlap from the test files, before anything runs."""
+
+    def rows(self, *rows: str, under: str = "") -> None:
+        path = self.tests / under / "kyverno-test.yaml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("results:\n" + "".join(rows))
+
+    def test_one_object_under_two_operations_fails_before_anything_runs(self):
+        self.rows(
+            oprow("fence", "NetworkPolicy", "tenant-egress", "UPDATE"),
+            oprow("fence", "NetworkPolicy", "tenant-egress", "DELETE"),
+        )
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 1, said)
+        self.assertEqual(self.calls(), 0)
+        self.assertIn("fence names NetworkPolicy tenant-egress under DELETE and UPDATE", said)
+
+    def test_a_row_naming_no_operation_is_a_create(self):
+        self.rows(
+            oprow("fence", "NetworkPolicy", "allow-all-egress"),
+            oprow("fence", "NetworkPolicy", "allow-all-egress", "DELETE"),
+        )
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 1, said)
+        self.assertIn("allow-all-egress under CREATE and DELETE", said)
+
+    def test_a_row_naming_its_object_alone_is_read_too(self):
+        """The singular field the CLI still accepts names an object as well."""
+        self.rows(
+            oprow("fence", "NetworkPolicy", "tenant-egress", "UPDATE", field="resource"),
+            oprow("fence", "NetworkPolicy", "tenant-egress", "DELETE"),
+        )
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 1, said)
+        self.assertIn("tenant-egress under DELETE and UPDATE", said)
+
+    def test_each_object_under_one_operation_passes(self):
+        """Another kind, another policy or another test file is another object."""
+        self.rows(
+            oprow("fence", "NetworkPolicy", "agent", "CREATE"),
+            oprow("fence", "NetworkPolicy", "agent"),
+            oprow("fence", "CiliumEndpoint", "agent", "DELETE"),
+            oprow("other", "NetworkPolicy", "agent", "UPDATE"),
+        )
+        self.rows(oprow("fence", "NetworkPolicy", "agent", "DELETE"), under="two")
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.calls(), 1)
+
+    def test_a_test_file_it_cannot_read_cannot_run(self):
+        (self.tests / "kyverno-test.yaml").write_text("results: [\n")
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 2, said)
+        self.assertEqual(self.calls(), 0)
+        self.assertIn("the operation scan did not complete", said)
+
+    def test_no_yaml_cannot_run_and_tests_nothing(self):
+        shadow = self.bin / "shadow"
+        shadow.mkdir()
+        (shadow / "yaml.py").write_text("raise ImportError('no PyYAML here')\n")
+        (self.bin / "python3").unlink()
+        self.stub("python3", f'#!{{bash}}\nPYTHONPATH={shadow} exec {sys.executable} "$@"\n')
+        rc, said = self.run_script(CLEAN)
+        self.assertEqual(rc, 2, said)
+        self.assertEqual(self.calls(), 0)
+        self.assertIn("python3 cannot import yaml (PyYAML)", said)
+
+
 class WhatDecidesARun(KyvernoTestScript):
     """scripts/verdicts.py decides each run, so a run it could not decide is undecided."""
 
@@ -551,7 +637,14 @@ class WhatDecidesARun(KyvernoTestScript):
     def test_a_verdict_that_could_not_be_reached_is_not_a_pass(self):
         """An interpreter failing reads as a run nothing decided, never as a decided one."""
         (self.bin / "python3").unlink()
-        self.stub("python3", "#!{bash}\ncat >/dev/null\nexit 1\n")
+        # The harness's own reads (-c, and - for a script on stdin) reach the
+        # real interpreter; scripts/verdicts.py, named by its path, fails.
+        self.stub(
+            "python3",
+            "#!{bash}\n"
+            f'case "$1" in -c|-) exec {sys.executable} "$@" ;; esac\n'
+            "cat >/dev/null\nexit 1\n",
+        )
         (self.tests / "kyverno-test.yaml").write_text("results: []\n")
         rc, said = self.run_script(CLEAN)
         self.assertEqual(rc, 2, said)
