@@ -103,7 +103,7 @@ graph LR
 | 30 | CRDs | The Gateway API's: `gateway-api-crds` |
 | 40-44 | Operations | `velero` (40), `vpa` (41), `goldilocks` (42), `goldilocks-resources` (42), `karpenter-resources` (42), `descheduler` (43), `keda` (44) |
 | 50-52 | Argo Platform | `argo-rollouts` (50), `argo-events` (51), `argo-rollouts-resources` (51), `argo-workflows` (52), `argo-workflows-resources` (52) |
-| 60 | Dashboards | `dashboards`: Grafana dashboards, alert rules and datasources, on full-tier clusters; `dashboards-hub`, `dashboards-agent-platform` and `dashboards-falco`: the hub's, the agent platform's and Falco's alert rules, only where those run |
+| 60 | Dashboards | `dashboards`: Grafana dashboards, alert rules and datasources, on full-tier clusters; `dashboards-hub`, `dashboards-agent-platform`, `dashboards-spokes`, `dashboards-velero` and `dashboards-opencost`: the boards and alert rules of the hub's systems, the agent platform, the systems every spoke runs and the hub does not, Velero and OpenCost, only where those run |
 | 100 | Tenants | `portal-tenants`, the tenant boundary manifests the portal commits |
 
 Each Application is named as Argo CD names it; `scripts/check-sync-waves.py` holds this

@@ -891,23 +891,6 @@ TABLE_WAVES = re.compile(r"(-?\d+)(?:\s*-\s*(-?\d+))?")
 TABLE_APPLICATION = re.compile(r"`([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)`(?:\s*\((-?\d+)\))?")
 
 
-def application_name(appset: str, template_name: Any, fields: Mapping[str, Any]) -> str:
-    """The name an Application carries, as the wave tables name it: the
-    template's metadata.name with the list element's fields it reads filled in.
-
-    `fields` are those its template can read (render-addons.py's
-    template_fields), and they are filled in by the filler render-addons.py
-    names Helm releases with, so the two gates name an Application alike: a
-    clusters generator ahead of the list sets the fields it shares with an
-    element, and a trim marker takes the white space beside it.
-
-    Where the name reads anything else, such as a git generator's path, there is
-    one Application per generated parameter, and the tables name the
-    ApplicationSet instead, by its file name less `.yaml`."""
-    name = ra.fill_fields(str(template_name or ""), fields)
-    return name if name and "{{" not in name else appset.removesuffix(".yaml")
-
-
 def _shown(path: pathlib.Path) -> str:
     try:
         return str(path.relative_to(REPO_ROOT))
@@ -1169,7 +1152,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
                 cat.apps.append((name, category or "", addon, int(el["syncWave"])))
                 fields = ra.template_fields(gen, el)
                 cat.applications.append(
-                    (application_name(name, template_name, fields), int(el["syncWave"]))
+                    (ra.application_name(name, template_name, fields), int(el["syncWave"]))
                 )
             continue
         path = _single_path(spec)
@@ -1181,7 +1164,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.unannotated.append(name)
             continue
         cat.apps.append((name, category or "", addon, int(wave)))
-        cat.applications.append((application_name(name, template_name, {}), int(wave)))
+        cat.applications.append((ra.application_name(name, template_name, {}), int(wave)))
     return cat
 
 

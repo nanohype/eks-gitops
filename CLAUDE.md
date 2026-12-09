@@ -91,8 +91,8 @@ See `docs/configuration/adding-addons.md` for full guide.
 2. Add to base kustomization.yaml resources list
 3. Overlay patches set `validationActions` per environment (`[Audit]` development, `[Deny]` staging/production)
 
-### Adding an alert rule group
-`applicationsets/dashboards.yaml` delivers one kustomize root per generator. A group for a system every full-tier cluster runs goes in `dashboards/base/alerting/`. A group for a system that runs on some clusters only goes in that system's root, which lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, and `dashboards/falco/` for Falco, which runs on every spoke and not on the hub. Elsewhere, an `absent()` rule would page for a system that is not there. The alert gates read every root, and fail one that lands where the routing tree in `dashboards/base` does not. A system's dashboards sit in its root too, under `platform/`, so its boards land where its rules do.
+### Adding a board or an alert rule group
+`applicationsets/dashboards.yaml` delivers one kustomize root per generator, and a board or rule group goes in the root that lands where the system it reads runs. One for a system every full-tier cluster runs goes in `dashboards/base/`. One for a system that runs on some clusters only goes in that system's root, which lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, `dashboards/spokes/` for the systems every spoke runs and the hub does not, `dashboards/velero/` where Velero keeps backups and `dashboards/opencost/` where managed monitoring is enabled. Elsewhere a board charts nothing and an `absent()` rule pages for a system that is not there. Each board and group names the Applications whose series it reads in its `nanohype.dev/system` annotation, comma-separated and named as the sync-wave tables name them. `scripts/check-dashboard-placement.py` fails a root that lands where one of them does not run, or misses a full-tier cluster running them all; a system this catalog does not install is recorded in its `EXTERNAL`. The alert gates read every root too, and fail one that lands where the routing tree in `dashboards/base` does not.
 
 ## Validation Commands
 
@@ -130,6 +130,7 @@ task validate:lb-scheme-inputs     # Every input the AWS LB Controller decides a
 task validate:dashboards           # grafana.com dashboards exist at their pinned revision and are AMG-saveable
 task validate:athena-panel-columns # Every column a CUR panel names is one the export delivers
 task validate:alert-rule-tests     # Every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else
+task validate:dashboard-placement  # Every board and alert rule group lands where the systems it reads run, and on every full-tier cluster running them
 task validate:fork-safety          # No hardcoded catalog repoURL in applied ApplicationSets (report-only locally)
 task validate:workflow-id-masking  # Every AWS account id / role ARN a workflow reads is a secret, masked first by the vendored mask-aws-ids.sh
 task validate:log-volume-budget    # Loki declares the fraction at which it stops ingesting, and the alert leads it

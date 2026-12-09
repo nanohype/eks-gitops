@@ -36,6 +36,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: model-gateway-slo
+  annotations:
+    nanohype.dev/system: envoy-ai-gateway
 spec:
   instanceSelector:
     matchLabels:

@@ -1,17 +1,18 @@
-# External DNS (verify ID)
+# VPA / Goldilocks (verify ID)
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: external-dns
+  name: goldilocks-vpa
   annotations:
-    # What id 15038 must resolve to on grafana.com. Asserted by
+    # What id 14588 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "External DNS"
+    nanohype.dev/grafana-com-title: "VPA Recommendations"
+    nanohype.dev/system: goldilocks, vpa
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 15038
-    revision: 3
+    id: 14588
+    revision: 5

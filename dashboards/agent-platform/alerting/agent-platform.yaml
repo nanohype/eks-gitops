@@ -41,6 +41,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: agent-platform-governance
+  annotations:
+    nanohype.dev/system: eks-agent-platform-operator, kube-state-metrics
 spec:
   instanceSelector:
     matchLabels:

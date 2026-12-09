@@ -3,6 +3,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
   name: agent-model-gateway
+  annotations:
+    nanohype.dev/system: envoy-ai-gateway
 spec:
   instanceSelector:
     matchLabels:

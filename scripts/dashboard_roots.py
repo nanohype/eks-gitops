@@ -3,11 +3,12 @@
 Every Grafana CR this catalog ships reaches a cluster through
 applicationsets/dashboards.yaml, which carries one generator per kustomize
 root. dashboards/base goes to every full-tier cluster. A system that runs on
-some clusters only keeps its alert rule groups in a root of its own, delivered
-just there: dashboards/hub to the hub, dashboards/agent-platform where
-eks-agent-platform is enabled, and dashboards/falco to every full-tier cluster
-but the hub, which runs no Falco. So a system's absent() page cannot fire on a
-cluster that does not run it.
+some clusters only keeps its alert rule groups and boards in a root of its own,
+delivered just there: dashboards/hub to the hub, dashboards/agent-platform where
+eks-agent-platform is enabled, dashboards/spokes to every full-tier cluster but
+the hub, and dashboards/velero and dashboards/opencost where those run. So a
+system's absent() page cannot fire on a cluster that does not run it, and
+check-dashboard-placement.py holds each root to the systems its objects read.
 
 That ends "every rule reaches every full-tier cluster", which three gates were
 written on. check-alert-coverage.py, check-alert-severity-routes.py and
@@ -161,6 +162,73 @@ class Requirement(NamedTuple):
 
 
 @dataclass(frozen=True)
+class Selector:
+    """A generator's cluster selector, read whole: where what it makes lands.
+
+    A cluster meets it when every matchLabels entry and every matchExpressions
+    entry holds for it, the way Kubernetes reads a label selector. A Root lands
+    by the selector of the generator delivering it, and an Application by the
+    selector of the generator making it (check-dashboard-placement.py).
+    """
+
+    # The matchLabels, the cluster-Secret marker every generator carries left
+    # out (render-addons.generators_of).
+    labels: Mapping[str, str] = field(default_factory=dict, hash=False)
+    # The matchExpressions, each once, in sorted order.
+    expressions: tuple[Requirement, ...] = ()
+
+    def where(self) -> str:
+        """The clusters it selects, as the selector names them."""
+        named = [f"{k}={v}" for k, v in self.labels.items()] + [str(r) for r in self.expressions]
+        return ", ".join(sorted(named)) or "every cluster"
+
+    def allowed(self) -> dict[str, Values]:
+        """The values the selector lets each label it names take."""
+        out: dict[str, Values] = {}
+        written = [(k, Values(frozenset({v}), False, False)) for k, v in self.labels.items()]
+        for key, values in written + [(r.key, r.allows()) for r in self.expressions]:
+            out[key] = out.get(key, Values()).meet(values)
+        return out
+
+    def reaches_wherever(self, other: Selector) -> bool:
+        """Whether every cluster `other` selects, this selects as well.
+
+        A cluster meets a selector when every label the selector names takes a
+        value the selector allows it, and no requirement ties one label to
+        another. So this reaches every cluster `other` does exactly when, for
+        each label this selector names, `other` allows it nothing this does not.
+        A label only `other` names is one this allows anything, and a selector
+        no cluster meets selects nothing, which every selector reaches.
+        dashboards/base asks for the full tier, and dashboards/hub for the full
+        tier and the hub, so base reaches wherever hub does, and hub does not
+        reach wherever base does.
+        """
+        theirs = other.allowed()
+        if any(values.empty for values in theirs.values()):
+            return True
+        return all(
+            theirs.get(key, Values()).within(values) for key, values in self.allowed().items()
+        )
+
+    def meet(self, other: Selector) -> Selector:
+        """The clusters both select: one selector making every requirement of both.
+
+        A label the two require different values of becomes an In requirement
+        for each value, which no cluster meets."""
+        labels = dict(self.labels)
+        expressions = set(self.expressions) | set(other.expressions)
+        for key, value in other.labels.items():
+            if labels.get(key, value) == value:
+                labels[key] = value
+            else:
+                expressions |= {
+                    Requirement(key, "In", (labels.pop(key),)),
+                    Requirement(key, "In", (value,)),
+                }
+        return Selector(labels, tuple(sorted(expressions)))
+
+
+@dataclass(frozen=True)
 class Root:
     """A kustomize root the ApplicationSet delivers, and where it lands."""
 
@@ -170,6 +238,11 @@ class Root:
     labels: Mapping[str, str] = field(default_factory=dict, hash=False)
     # The same generator's matchExpressions, each once, in sorted order.
     expressions: tuple[Requirement, ...] = ()
+
+    @property
+    def selector(self) -> Selector:
+        """The selector of the generator delivering it."""
+        return Selector(self.labels, self.expressions)
 
     @property
     def alerting(self) -> pathlib.Path:
@@ -183,36 +256,12 @@ class Root:
 
     def where(self) -> str:
         """The clusters it lands on, as the selector names them."""
-        named = [f"{k}={v}" for k, v in self.labels.items()] + [str(r) for r in self.expressions]
-        return ", ".join(sorted(named)) or "every cluster"
-
-    def allowed(self) -> dict[str, Values]:
-        """The values the selector lets each label it names take."""
-        out: dict[str, Values] = {}
-        written = [(k, Values(frozenset({v}), False, False)) for k, v in self.labels.items()]
-        for key, values in written + [(r.key, r.allows()) for r in self.expressions]:
-            out[key] = out.get(key, Values()).meet(values)
-        return out
+        return self.selector.where()
 
     def reaches_wherever(self, other: Root) -> bool:
-        """Whether every cluster `other` lands on receives this root as well.
-
-        A cluster meets a selector when every label the selector names takes a
-        value the selector allows it, and no requirement ties one label to
-        another. So this root reaches every cluster `other` does exactly when,
-        for each label this selector names, `other` allows it nothing this does
-        not. A label only `other` names is one this allows anything, and a
-        selector no cluster meets lands nowhere, which every root reaches.
-        dashboards/base asks for the full tier, and dashboards/hub for the full
-        tier and the hub, so base reaches wherever hub does, and hub does not
-        reach wherever base does.
-        """
-        theirs = other.allowed()
-        if any(values.empty for values in theirs.values()):
-            return True
-        return all(
-            theirs.get(key, Values()).within(values) for key, values in self.allowed().items()
-        )
+        """Whether every cluster `other` lands on receives this root as well
+        (Selector.reaches_wherever)."""
+        return self.selector.reaches_wherever(other.selector)
 
 
 def refuse(sentence: str) -> NoReturn:

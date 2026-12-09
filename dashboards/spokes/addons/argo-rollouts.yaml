@@ -1,17 +1,18 @@
-# Cilium Metrics
+# Argo Rollouts
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: cilium-overview
+  name: argo-rollouts
   annotations:
-    # What id 16611 must resolve to on grafana.com. Asserted by
+    # What id 15386 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "Cilium v1.12 Agent Metrics"
+    nanohype.dev/grafana-com-title: "k8s-argo-rollout"
+    nanohype.dev/system: argo-rollouts
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 16611
-    revision: 1
+    id: 15386
+    revision: 5

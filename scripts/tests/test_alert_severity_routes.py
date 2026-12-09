@@ -501,7 +501,10 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_the_rules_carry_at_least_two_severities(self):
         """A catalog using one severity would pass a gate that routed only that
         one, so the corpus this runs over is asserted rather than assumed."""
-        docs = [doc for r in roots.roots() for doc in gate.documents(r.alerting)]
+        # Read as main() reads them: a root holding boards alone keeps no alerting
+        # directory, and the gate does not ask it for one.
+        held = [r for r in roots.roots() if r.alerting.is_dir()]
+        docs = [doc for r in held for doc in gate.documents(r.alerting)]
         severities = {
             str(labels.get("severity"))
             for _, d in docs
@@ -513,7 +516,8 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_every_declared_contact_point_takes_its_secret_from_a_reference(self):
         """A credential in git is the other way to make a route resolve, and it
         is not one this catalog takes."""
-        for path, doc in (doc for r in roots.roots() for doc in gate.documents(r.alerting)):
+        held = [r for r in roots.roots() if r.alerting.is_dir()]
+        for path, doc in (doc for r in held for doc in gate.documents(r.alerting)):
             if doc.get("kind") != gate.CONTACT_POINT:
                 continue
             for receiver in (doc.get("spec") or {}).get("receivers") or []:

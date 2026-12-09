@@ -28,34 +28,21 @@ resources:
   - alerting/alert-destinations.yaml
   - alerting/contact-points.yaml
   - alerting/notification-policy.yaml
-  # The rule groups of systems every full-tier cluster runs. A system that runs
-  # on some clusters only keeps its groups in a root of its own, which
-  # applicationsets/dashboards.yaml delivers where that system runs:
-  # dashboards/hub (the portal and the vend pipeline),
-  # dashboards/agent-platform (the eks-agent-platform operator and what it runs)
-  # and dashboards/falco (Falco, which runs on every spoke).
+  # The rule groups and boards of systems every full-tier cluster runs. A system
+  # that runs on some clusters only keeps its groups and boards in a root of its
+  # own, which applicationsets/dashboards.yaml delivers where that system runs:
+  # dashboards/hub (the portal and the vend pipeline), dashboards/agent-platform
+  # (the eks-agent-platform operator and what it runs), dashboards/spokes (the
+  # systems every spoke runs and the hub does not), dashboards/velero and
+  # dashboards/opencost. Each names the Application it reads in its
+  # nanohype.dev/system annotation, and scripts/check-dashboard-placement.py holds
+  # its root to the clusters that Application lands on.
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - platform/kubernetes-cluster.yaml
   - platform/kubernetes-views-pods.yaml
   - platform/kubernetes-views-namespaces.yaml
   - platform/node-exporter-full.yaml
-  - platform/cilium-overview.yaml
-  - platform/hubble-overview.yaml
   - platform/cert-manager.yaml
-  - platform/external-dns.yaml
   - platform/eso.yaml
-  # The dashboards of a system that runs on some clusters only sit in that
-  # system's root, beside its alert rule groups: dashboards/hub for the portal
-  # and the vend pipeline, dashboards/agent-platform for eks-agent-platform.
-  - addons/kyverno.yaml
-  - addons/trivy-operator.yaml
-  - addons/falco.yaml
   - addons/loki.yaml
-  - addons/opencost.yaml
-  - addons/velero.yaml
-  - addons/goldilocks.yaml
-  - addons/karpenter.yaml
-  - addons/keda.yaml
-  - addons/argo-rollouts.yaml
-  - addons/argo-workflows.yaml

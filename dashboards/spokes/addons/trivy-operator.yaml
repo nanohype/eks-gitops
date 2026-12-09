@@ -1,17 +1,18 @@
-# KEDA (verify ID)
+# Trivy Operator
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: keda
+  name: trivy-operator
   annotations:
-    # What id 22111 must resolve to on grafana.com. Asserted by
+    # What id 17813 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "Keda Operator"
+    nanohype.dev/grafana-com-title: "Trivy Operator Dashboard"
+    nanohype.dev/system: trivy-operator
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 22111
-    revision: 1
+    id: 17813
+    revision: 2

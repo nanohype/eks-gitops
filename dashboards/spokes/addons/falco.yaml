@@ -1,17 +1,18 @@
-# Argo Rollouts
+# Falco / falcosidekick
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: argo-rollouts
+  name: falco
   annotations:
-    # What id 15386 must resolve to on grafana.com. Asserted by
+    # What id 11914 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "k8s-argo-rollout"
+    nanohype.dev/grafana-com-title: "Falco Dashboard"
+    nanohype.dev/system: falco
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 15386
-    revision: 5
+    id: 11914
+    revision: 1

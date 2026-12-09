@@ -27,7 +27,7 @@ topologySpreadConstraints:
     topologyKey: topology.kubernetes.io/zone
     whenUnsatisfiable: DoNotSchedule
 # Scrape: the annotation-gated OpenTelemetry Collector agent scrapes the karpenter
-# controller metrics (:8080) -> AMP, feeding dashboards/base/addons/karpenter.yaml.
+# controller metrics (:8080) -> AMP, feeding dashboards/spokes/addons/karpenter.yaml.
 podAnnotations:
   prometheus.io/scrape: "true"
   prometheus.io/port: "8080"

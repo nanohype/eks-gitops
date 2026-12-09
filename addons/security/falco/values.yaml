@@ -73,7 +73,7 @@ falco:
 # Falco's Prometheus endpoint, on the webserver its probes already use (:8765).
 # The series that matters is each rule's match counter,
 # falcosecurity_falco_rules_matches_total{rule_name, priority}: the
-# FalcoCriticalDetection page (dashboards/falco/alerting/falco.yaml) reads it.
+# FalcoCriticalDetection page (dashboards/spokes/alerting/falco.yaml) reads it.
 # Without this a detection is a JSON line in Loki and pages nobody, and
 # FalcoMetricsAbsent, which pages when no Falco on the cluster reports, has
 # nothing to read.

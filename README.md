@@ -132,7 +132,7 @@ eks-gitops/
 │
 ├── contracts/                          # What another repository is held to (JSON)
 │
-├── dashboards/{base,hub,agent-platform,falco,tests}/
+├── dashboards/{base,hub,agent-platform,spokes,velero,opencost,tests}/
 │                                       # Grafana dashboards and alert rules, one root
 │                                       #   per place a system runs (grafana-operator),
 │                                       #   and the series each alert rule is tested on
@@ -160,7 +160,7 @@ eks-gitops/
 | 40-44 | Operations: `velero` (40), `vpa` (41), `goldilocks` (42), `goldilocks-resources` (42), `karpenter-resources` (42), `descheduler` (43), `keda` (44) | After observability |
 | 44 | The agent platform's CRs: `agent-platform` | After the AI-platform runtime is up |
 | 50-52 | Argo platform: `argo-rollouts` (50), `argo-events` (51), `argo-rollouts-resources` (51), `argo-workflows` (52), `argo-workflows-resources` (52) | Application layer |
-| 60 | Dashboards: `dashboards` on every full-tier cluster, `dashboards-hub` on the hub, `dashboards-agent-platform` where the agent platform runs, `dashboards-falco` on every full-tier cluster but the hub | After the systems they chart exist |
+| 60 | Dashboards: `dashboards` on every full-tier cluster, `dashboards-hub` on the hub, `dashboards-agent-platform` where the agent platform runs, `dashboards-spokes` on every full-tier cluster but the hub, `dashboards-velero` where Velero keeps backups, `dashboards-opencost` where managed monitoring is enabled | After the systems they chart exist |
 | 100 | Tenant boundary: `portal-tenants`; the opt-in ApplicationSets under `applicationsets/opt-in/`, where applied | The boundary manifests declare CRs that need the operator's CRDs and a running operator |
 
 Each Application is named as Argo CD names it, at the wave its ApplicationSet gives it;

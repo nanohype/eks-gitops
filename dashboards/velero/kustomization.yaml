@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Velero's board. addons-velero.yaml installs Velero on the clusters that keep
+# backups, `environment NotIn [hub, development]`, and
+# applicationsets/dashboards.yaml delivers this root only to the full-tier
+# clusters among them, so neither the hub nor a development cluster gets a board
+# charting backups it does not take. scripts/check-dashboard-placement.py holds
+# the two selectors to each other.
+
+namespace: grafana-operator
+
+resources:
+  - addons/velero.yaml

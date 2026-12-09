@@ -9,12 +9,16 @@ spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
   # One generator per kustomize root. Every root lands on full-tier clusters
-  # only; each of the last three narrows that to the clusters running the systems
-  # whose alert rule groups it holds, so an absent() page for a system cannot
-  # fire on a cluster that does not run it. Each root's groups route through the
-  # notification policy and contact points in dashboards/base, which reaches
-  # every full-tier cluster; scripts/check-alert-severity-routes.py fails a root
-  # that could land where that tree does not.
+  # only; each but the first narrows that to the clusters running the systems
+  # whose boards and alert rule groups it holds, so an absent() page for a
+  # system cannot fire on a cluster that does not run it, and no cluster gets a
+  # board charting a system it does not run. Each board and group names the
+  # Application it reads in its nanohype.dev/system annotation, and
+  # scripts/check-dashboard-placement.py holds its root to the clusters that
+  # Application lands on. Each root's groups route through the notification
+  # policy and contact points in dashboards/base, which reaches every full-tier
+  # cluster; scripts/check-alert-severity-routes.py fails a root that could land
+  # where that tree does not.
   generators:
     - matrix:
         generators:
@@ -69,8 +73,8 @@ spec:
                   namespace: grafana-operator
                   path: dashboards/agent-platform
                   syncWave: "60"
-    # Falco runs on every spoke and not on the hub: addons-security.yaml selects
-    # the same clusters by the same expression.
+    # The systems every spoke runs and the hub does not: their ApplicationSets
+    # select the same clusters by the same expression.
     - matrix:
         generators:
           - clusters:
@@ -85,9 +89,46 @@ spec:
                       - hub
           - list:
               elements:
-                - appName: dashboards-falco
+                - appName: dashboards-spokes
                   namespace: grafana-operator
-                  path: dashboards/falco
+                  path: dashboards/spokes
+                  syncWave: "60"
+    # Velero runs where backups are kept: addons-velero.yaml selects the same
+    # clusters by the same expression.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  observability/tier: full
+                matchExpressions:
+                  - key: environment
+                    operator: NotIn
+                    values:
+                      - hub
+                      - development
+          - list:
+              elements:
+                - appName: dashboards-velero
+                  namespace: grafana-operator
+                  path: dashboards/velero
+                  syncWave: "60"
+    # OpenCost runs where managed monitoring is enabled: addons-opencost.yaml
+    # selects the same label.
+    - matrix:
+        generators:
+          - clusters:
+              selector:
+                matchLabels:
+                  argocd.argoproj.io/secret-type: cluster
+                  observability/tier: full
+                  monitoring/managed: "true"
+          - list:
+              elements:
+                - appName: dashboards-opencost
+                  namespace: grafana-operator
+                  path: dashboards/opencost
                   syncWave: "60"
   template:
     metadata:

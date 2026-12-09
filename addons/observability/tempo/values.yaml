@@ -55,7 +55,7 @@ tolerations:
 # tenant-critical pod (value 10000) could preempt it.
 priorityClassName: platform-standard
 
-# Scrape Tempo's own metrics (:3200) -> AMP (dashboards/base/addons/tempo.yaml).
+# Scrape Tempo's own metrics (:3200) -> AMP.
 podAnnotations:
   prometheus.io/scrape: "true"
   prometheus.io/port: "3200"

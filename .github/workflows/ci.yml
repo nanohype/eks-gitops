@@ -396,6 +396,15 @@ jobs:
       - name: Every alert severity routes to a declared contact point
         run: ./scripts/check-alert-severity-routes.py
 
+      # A board charts a system's series and a rule group alerts on them, and
+      # each lands where its kustomize root's generator places it, which nothing
+      # tied to where the system runs. A board on a cluster without its system
+      # charts nothing, an absent() rule there pages for nothing, and a cluster
+      # running the system without its root has neither. Each object names the
+      # Applications it reads, and this holds its root to where they land.
+      - name: Every board and rule group lands where the systems it reads run
+        run: ./scripts/check-dashboard-placement.py
+
       # A burn-rate summary is the alert TITLE — the sentence that reaches a
       # human first and often the only one they read. The figure in it is prose
       # that nothing parses, so a rule can name a budget its own expression does

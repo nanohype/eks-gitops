@@ -786,25 +786,6 @@ class OfflineAssertions(unittest.TestCase):
         self.assertIn("c.yaml: single-source Application carries no", err)
 
 
-class ApplicationName(unittest.TestCase):
-    def test_a_list_element_fills_in_the_fields_the_name_reads(self):
-        fields = {"appName": "cert-manager", "env": "dev"}
-        self.assertEqual(sw.application_name("a.yaml", "{{ .appName }}", fields), "cert-manager")
-        self.assertEqual(
-            sw.application_name("a.yaml", "{{- .appName -}}-{{.env}}", fields), "cert-manager-dev"
-        )
-
-    def test_a_literal_name_is_the_name(self):
-        self.assertEqual(sw.application_name("addons-loki.yaml", "loki", {}), "loki")
-
-    def test_a_name_read_from_anything_else_is_the_appsets(self):
-        for template_name in ("portal-tenants-{{ .path.basename }}", "{{ .appName }}", None, ""):
-            with self.subTest(template_name=template_name):
-                self.assertEqual(
-                    sw.application_name("portal-tenants.yaml", template_name, {}), "portal-tenants"
-                )
-
-
 class WaveTables(unittest.TestCase):
     """The README's and the overview's tables against the catalog's Applications."""
 

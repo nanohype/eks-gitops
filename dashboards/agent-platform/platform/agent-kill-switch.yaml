@@ -3,6 +3,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
   name: agent-kill-switch
+  annotations:
+    nanohype.dev/system: eks-agent-platform-operator, kube-state-metrics
 spec:
   instanceSelector:
     matchLabels:

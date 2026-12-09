@@ -467,6 +467,67 @@ run nonzero "dashboard roots: the generator delivering dashboards/agent-platform
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# A board or rule group lands where its root's generator places it, and the
+# system it reads where that system's ApplicationSet does. Nothing tied the two:
+# the hub received a dozen spoke systems' boards, each charting nothing there.
+# Each plant moves one side and leaves the other where it was.
+F=applicationsets/dashboards.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gens=[g for g in doc["spec"]["generators"] if g["matrix"]["generators"][1]["list"]["elements"][0]["path"]=="dashboards/spokes"]
+assert len(gens)==1, f"{len(gens)} generators deliver dashboards/spokes"
+selector=gens[0]["matrix"]["generators"][0]["clusters"]["selector"]
+assert selector.pop("matchExpressions", None), "the spokes generator leaves out no cluster"
+p.write_text(yaml.safe_dump(doc))
+print("   the generator delivering dashboards/spokes no longer leaves out the hub")
+PYP
+run 1 "dashboard placement: the spoke systems' boards reach the hub" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=applicationsets/dashboards.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gens=[g for g in doc["spec"]["generators"] if g["matrix"]["generators"][1]["list"]["elements"][0]["path"]=="dashboards/velero"]
+assert len(gens)==1, f"{len(gens)} generators deliver dashboards/velero"
+(requirement,)=gens[0]["matrix"]["generators"][0]["clusters"]["selector"]["matchExpressions"]
+assert "development" in requirement["values"], requirement
+requirement["values"].remove("development")
+p.write_text(yaml.safe_dump(doc))
+print("   the generator delivering dashboards/velero reaches development")
+PYP
+run 1 "dashboard placement: Velero's board reaches development" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=applicationsets/addons-velero.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"(\n(\s*)- hub\n)\2- development\n", r"\1", s)
+assert n==1, f"{n} exclusions of development beside the hub's"
+p.write_text(m)
+print("   addons-velero.yaml installs Velero in development too")
+PYP
+run 1 "dashboard placement: Velero reaches development and its board does not" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=dashboards/base/platform/cert-manager.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"\n    nanohype\.dev/system: [^\n]*", "", s)
+assert n==1, f"{n} system annotations"
+p.write_text(m)
+print("   the cert-manager board names no system")
+PYP
+run 1 "dashboard placement: a board naming no system" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
 # A consumer retries without end, so once its waits reach the cap, the cap is how
 # often it tries. With none the waits grow without bound, and with a day's a
 # consumer whose CRDs have arrived waits up to a day to sync. Each passed the

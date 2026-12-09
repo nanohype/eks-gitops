@@ -185,6 +185,11 @@ tasks:
     cmds:
       - ./scripts/check-alert-severity-routes.py
 
+  validate:dashboard-placement:
+    desc: "Board placement gate — every board and alert rule group lands where the systems it reads run, and on every full-tier cluster running them"
+    cmds:
+      - ./scripts/check-dashboard-placement.py
+
   validate:alert-rule-tests:
     desc: "Alert rule tests — every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else"
     cmds:
@@ -382,6 +387,7 @@ tasks:
       - validate:gate-tests
       - validate:gate-controls
       - validate:alert-severity-routes
+      - validate:dashboard-placement
       - validate:alert-rule-tests
       - validate:empty-corpus
       - validate:named-things

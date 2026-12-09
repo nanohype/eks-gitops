@@ -18,6 +18,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: agent-operator-slo
+  annotations:
+    nanohype.dev/system: eks-agent-platform-operator
 spec:
   instanceSelector:
     matchLabels:

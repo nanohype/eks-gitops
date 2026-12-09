@@ -60,6 +60,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: falco-detections
+  annotations:
+    nanohype.dev/system: falco, kube-state-metrics
 spec:
   instanceSelector:
     matchLabels:

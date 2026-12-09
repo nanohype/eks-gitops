@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# OpenCost's board. addons-opencost.yaml installs OpenCost where managed
+# monitoring is enabled, `monitoring/managed: "true"`, because it queries Amazon
+# Managed Prometheus. applicationsets/dashboards.yaml delivers this root only to
+# the full-tier clusters among them, so a cluster without managed monitoring gets
+# no board charting costs nothing there computes.
+# scripts/check-dashboard-placement.py holds the two selectors to each other.
+
+namespace: grafana-operator
+
+resources:
+  - addons/opencost.yaml

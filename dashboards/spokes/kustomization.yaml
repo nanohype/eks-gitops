@@ -1,0 +1,34 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The boards and alert rule groups of the systems every spoke runs and the hub
+# does not: Falco, Kyverno, the Trivy operator, Cilium and Hubble, external-dns,
+# Karpenter, KEDA, Goldilocks, Argo Rollouts and Argo Workflows. Their
+# ApplicationSets select `environment NotIn [hub]`, and
+# applicationsets/dashboards.yaml delivers this root only to full-tier clusters
+# that selector takes, so FalcoMetricsAbsent cannot page on a hub that runs no
+# Falco, and the hub gets no boards charting systems it does not run.
+#
+# Each board and group names the Application it reads in its
+# nanohype.dev/system annotation, and scripts/check-dashboard-placement.py holds
+# this root to the clusters each of those lands on.
+#
+# The folder the groups sit in, and the routing tree and contact points their
+# severity labels select, come from dashboards/base, which reaches every
+# full-tier cluster. scripts/check-alert-severity-routes.py holds that.
+
+namespace: grafana-operator
+
+resources:
+  - alerting/falco.yaml
+  - addons/falco.yaml
+  - addons/kyverno.yaml
+  - addons/trivy-operator.yaml
+  - addons/goldilocks.yaml
+  - addons/karpenter.yaml
+  - addons/keda.yaml
+  - addons/argo-rollouts.yaml
+  - addons/argo-workflows.yaml
+  - platform/cilium-overview.yaml
+  - platform/hubble-overview.yaml
+  - platform/external-dns.yaml

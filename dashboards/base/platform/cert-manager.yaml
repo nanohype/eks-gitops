@@ -7,6 +7,7 @@ metadata:
     # What id 20842 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
     nanohype.dev/grafana-com-title: "Cert-manager-Kubernetes"
+    nanohype.dev/system: cert-manager
 spec:
   instanceSelector:
     matchLabels:

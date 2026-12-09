@@ -1,6 +1,6 @@
 # Runbook — Falco critical detection
 
-**Severity**: page, and a ticket for one node. **Alerts**: `FalcoCriticalDetection`, `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) and `FalcoNodeUnreported` ([below](#one-nodes-falco-reports-nothing)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
+**Severity**: page, and a ticket for one node. **Alerts**: `FalcoCriticalDetection`, `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) and `FalcoNodeUnreported` ([below](#one-nodes-falco-reports-nothing)) (`dashboards/spokes/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
 
 ## What fired
 

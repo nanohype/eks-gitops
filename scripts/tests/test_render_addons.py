@@ -620,6 +620,29 @@ def clusters(labels: dict[str, str]) -> dict:
     return {"clusters": {"selector": {"matchLabels": labels}}}
 
 
+class ApplicationName(unittest.TestCase):
+    """The name an Application carries, which the sync-wave tables and the
+    board placement gate both read through here."""
+
+    def test_a_list_element_fills_in_the_fields_the_name_reads(self):
+        fields = {"appName": "cert-manager", "env": "dev"}
+        self.assertEqual(gate.application_name("a.yaml", "{{ .appName }}", fields), "cert-manager")
+        self.assertEqual(
+            gate.application_name("a.yaml", "{{- .appName -}}-{{.env}}", fields), "cert-manager-dev"
+        )
+
+    def test_a_literal_name_is_the_name(self):
+        self.assertEqual(gate.application_name("addons-loki.yaml", "loki", {}), "loki")
+
+    def test_a_name_read_from_anything_else_is_the_appsets(self):
+        for template_name in ("portal-tenants-{{ .path.basename }}", "{{ .appName }}", None, ""):
+            with self.subTest(template_name=template_name):
+                self.assertEqual(
+                    gate.application_name("portal-tenants.yaml", template_name, {}),
+                    "portal-tenants",
+                )
+
+
 class TheReleaseArgoCDInstalls(unittest.TestCase):
     """A unit is named the release Argo CD installs: the source's
     helm.releaseName, else the Application's name, each filled in from the

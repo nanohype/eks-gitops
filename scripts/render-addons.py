@@ -288,6 +288,19 @@ def fill_fields(raw: str, fields: Mapping[str, object]) -> str:
     )
 
 
+def application_name(appset: str, template_name: object, fields: Mapping[str, object]) -> str:
+    """The name an Application carries: the template's metadata.name with the
+    list element's fields it reads filled in, through the filler release_name
+    reads a release through, so every gate names an Application alike.
+
+    `fields` are those its template can read (template_fields). Where the name
+    reads anything else, such as a git generator's path, there is one
+    Application per generated parameter, and it is named by its ApplicationSet
+    instead: the file name less `.yaml`."""
+    name = fill_fields(str(template_name or ""), fields)
+    return name if name and "{{" not in name else appset.removesuffix(".yaml")
+
+
 def release_name(template: dict, helm: dict, fields: dict) -> tuple[str, str]:
     """The Helm release Argo CD installs a source's chart as, or why it cannot be read.
 

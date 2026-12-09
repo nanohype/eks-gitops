@@ -414,7 +414,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   cross-region or cross-cluster failover in the catalog. Regional resilience is a
   substrate/landing-zone concern.
 
-## 9. Runtime detection  (`addons/security/falco/`, `addons/security/trivy-operator/`, `dashboards/falco/alerting/falco.yaml`)
+## 9. Runtime detection  (`addons/security/falco/`, `addons/security/trivy-operator/`, `dashboards/spokes/alerting/falco.yaml`)
 
 - **Elevation of privilege / tampering** — a workload that admission let
   through doing at runtime what admission cannot see: escaping its container,
@@ -471,9 +471,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   whole count since Falco started. When no Falco on a full-tier cluster
   reports, whether Falco is down on every node, the policy on `:8765` refuses
   the node agent, or the agent's job is broken, a page says so
-  (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`). One
+  (`dashboards/spokes/alerting/falco.yaml:"title: FalcoMetricsAbsent"`). One
   node's Falco down while the others report opens a ticket after 15 minutes
-  (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodeUnreported"`), and a
+  (`dashboards/spokes/alerting/falco.yaml:"title: FalcoNodeUnreported"`), and a
   kernel ring buffer that drops events produces no matches and so no page.
   trivy-operator's
   findings stay in the cluster as report resources (VulnerabilityReport,

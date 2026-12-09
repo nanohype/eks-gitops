@@ -1,17 +1,18 @@
-# OpenCost
+# Velero Stats
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: opencost
+  name: velero
   annotations:
-    # What id 22208 must resolve to on grafana.com. Asserted by
+    # What id 11055 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "OpenCost / Overview"
+    nanohype.dev/grafana-com-title: "Kubernetes / Addons / Velero Stats"
+    nanohype.dev/system: velero
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 22208
-    revision: 9
+    id: 11055
+    revision: 2
