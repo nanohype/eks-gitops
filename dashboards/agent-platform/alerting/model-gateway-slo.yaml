@@ -28,6 +28,15 @@
 # cluster where nothing calls a model it would page for the gateway's ordinary
 # state. While traffic is below the gate, these rules read nothing.
 #
+# What neither objective sees: a request that never reaches the extproc, with
+# the Envoy proxy down or a listener refusing it, records nothing and spends no
+# budget. The proxy's own request metrics would count it, and each proxy pod is
+# annotated for scraping, but the operator's tenant-ingress NetworkPolicy in the
+# Platform namespace admits scrapes from the OTLP collector's namespace only,
+# not the node agent's, so they never arrive. Until an operator release admits
+# the node agent there, these objectives cover the requests the gateway serves
+# and no more.
+#
 # This root, dashboards/agent-platform, lands only where the agent platform is
 # enabled, which is where the AI-platform stack, and so the gateway, is
 # installed (applicationsets/addons-ai-platform.yaml selects on the same
