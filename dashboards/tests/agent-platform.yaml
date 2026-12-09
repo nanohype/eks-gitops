@@ -1,0 +1,199 @@
+# Tests for dashboards/agent-platform/alerting/agent-platform.yaml, run by
+# scripts/check-alert-rule-tests.py. The series are the kube-state-metrics
+# projections the rules read, with the labels the expressions match on. The
+# group evaluates every minute, and the engine's time() is seconds since the
+# series' 0s, so a timestamp field of 1 means "at the start".
+tests:
+  - rule: agent-platform-killswitch-fired
+    name: the kill switch's stamp pages the moment it is set
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="killSwitchFiredAt",namespace="tenants-ops",name="ops-budget"} 0 0 0 1765000000 1765000000'
+    alerts:
+      - at: 2m
+        firing: []
+      - at: 3m
+        firing:
+          - customresource_kind: BudgetPolicy
+            field: killSwitchFiredAt
+            namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-budget-threshold-crossed
+    name: spend at 110% of the monthly budget files a ticket after 15m
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="currentSpendUsd",namespace="tenants-ops",name="ops-budget"} 55x20'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="monthlyUsd",namespace="tenants-ops",name="ops-budget"} 50x20'
+    alerts:
+      - at: 14m
+        firing: []
+      - at: 15m
+        firing:
+          - customresource_kind: BudgetPolicy
+            namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-budget-threshold-crossed
+    name: spend at 90% of the monthly budget stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="currentSpendUsd",namespace="tenants-ops",name="ops-budget"} 45x20'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="monthlyUsd",namespace="tenants-ops",name="ops-budget"} 50x20'
+    alerts:
+      - at: 20m
+        firing: []
+
+  - rule: agent-platform-budget-hardcap-breached
+    name: spend at 130% of the monthly budget pages after 5m
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="currentSpendUsd",namespace="tenants-ops",name="ops-budget"} 65x10'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="monthlyUsd",namespace="tenants-ops",name="ops-budget"} 50x10'
+    alerts:
+      - at: 4m
+        firing: []
+      - at: 5m
+        firing:
+          - customresource_kind: BudgetPolicy
+            namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-budget-hardcap-breached
+    name: spend at 110% is past the ticket's threshold and short of the page's
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="currentSpendUsd",namespace="tenants-ops",name="ops-budget"} 55x10'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="monthlyUsd",namespace="tenants-ops",name="ops-budget"} 50x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: agent-platform-eval-below-threshold
+    name: a score under the suite's pass threshold pages after 15m
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastScore",namespace="tenants-ops",name="ops-evals"} 0.6x20'
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="passThreshold",namespace="tenants-ops",name="ops-evals"} 0.8x20'
+    alerts:
+      - at: 14m
+        firing: []
+      - at: 15m
+        firing:
+          - customresource_kind: EvalSuite
+            namespace: tenants-ops
+            name: ops-evals
+
+  - rule: agent-platform-eval-below-threshold
+    name: a score at or over the pass threshold stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastScore",namespace="tenants-ops",name="ops-evals"} 0.8x20'
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="passThreshold",namespace="tenants-ops",name="ops-evals"} 0.8x20'
+    alerts:
+      - at: 20m
+        firing: []
+
+  - rule: agent-platform-eval-stale
+    name: a suite last run at the start files a ticket once 48h have passed and an hour more
+    step: 5m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastRunAt",namespace="tenants-ops",name="ops-evals"} 1x600'
+    alerts:
+      # time() - 1 passes 48h after 48h0m1s, so the first evaluation over it is at 48h1m.
+      - at: 49h
+        firing: []
+      - at: 49h1m
+        firing:
+          - {}
+
+  - rule: agent-platform-eval-stale
+    name: a suite that runs every five minutes stays quiet
+    step: 5m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastRunAt",namespace="tenants-ops",name="ops-evals"} 0+300x600'
+    alerts:
+      - at: 50h
+        firing: []
+
+  - rule: agent-platform-eval-never-ran
+    name: a suite that has never run files a ticket after a day
+    step: 5m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastRunAt",namespace="tenants-ops",name="ops-evals"} 0x300'
+    alerts:
+      - at: 23h59m
+        firing: []
+      - at: 1d
+        firing:
+          - customresource_kind: EvalSuite
+            field: lastRunAt
+            namespace: tenants-ops
+            name: ops-evals
+
+  - rule: agent-platform-eval-never-ran
+    name: a suite that has run stays quiet
+    step: 5m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastRunAt",namespace="tenants-ops",name="ops-evals"} 1765000000x300'
+    alerts:
+      - at: 1d
+        firing: []
+
+  - rule: agent-platform-slo-hold-unobserved
+    name: a hold engaged and never observed on the AppProject pages after 5m
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdEngagedAt",namespace="tenants-ops",name="ops-slo"} 100x10'
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdObservedAt",namespace="tenants-ops",name="ops-slo"} 0x10'
+    alerts:
+      - at: 4m
+        firing: []
+      - at: 5m
+        firing:
+          - customresource_kind: SLOPolicy
+            field: holdEngagedAt
+            namespace: tenants-ops
+            name: ops-slo
+
+  - rule: agent-platform-slo-hold-unobserved
+    name: a hold the AppProject shows stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdEngagedAt",namespace="tenants-ops",name="ops-slo"} 100x10'
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdObservedAt",namespace="tenants-ops",name="ops-slo"} 160x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: agent-platform-slo-hold-unobserved
+    name: no hold engaged stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdEngagedAt",namespace="tenants-ops",name="ops-slo"} 0x10'
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="holdObservedAt",namespace="tenants-ops",name="ops-slo"} 0x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: agent-platform-slo-evaluation-stale
+    name: an SLOPolicy last evaluated at the start files a ticket once 30m have passed and 15m more
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="lastEvaluated",namespace="tenants-ops",name="ops-slo"} 1x60'
+    alerts:
+      - at: 45m
+        firing: []
+      - at: 46m
+        firing:
+          - namespace: tenants-ops
+            name: ops-slo
+
+  - rule: agent-platform-slo-evaluation-stale
+    name: an SLOPolicy evaluated every minute stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="lastEvaluated",namespace="tenants-ops",name="ops-slo"} 0+60x60'
+    alerts:
+      - at: 60m
+        firing: []

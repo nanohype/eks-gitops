@@ -1,0 +1,68 @@
+# Tests for dashboards/hub/alerting/fleet-vend.yaml, run by
+# scripts/check-alert-rule-tests.py. Crossplane's provider reports
+# controller-runtime's reconcile counters from crossplane-system. The group
+# evaluates every minute.
+tests:
+  - rule: fleet-vend-provider-absent
+    name: the provider's reconcile counter goes stale, and absent() pages after the lookback and 5m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster",result="success"} 0+10x30'
+    alerts:
+      - at: 30m
+        firing: []
+      - at: 39m
+        firing: []
+      - at: 40m
+        firing:
+          - namespace: crossplane-system
+
+  - rule: fleet-vend-fast-burn
+    name: half the reconciles failing pages once it has held for 2m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0+60x10'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0+30x10'
+    alerts:
+      # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
+      # one a minute only from 2m, and the burn has held for 2m at 4m.
+      - at: 3m
+        firing: []
+      - at: 4m
+        firing:
+          - {}
+
+  - rule: fleet-vend-fast-burn
+    name: 5% of reconciles failing is under the fast burn's 14.4%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0+60x10'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0+3x10'
+    alerts:
+      - at: 10m
+        firing: []
+
+  - rule: fleet-vend-slow-burn
+    name: 10% of reconciles failing pages once it has held for 15m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0+60x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0+6x30'
+    alerts:
+      # The 6h rate divides by six hours, so 60 a minute clears the floor of one a
+      # minute only from 7m, and the burn has held for 15m at 22m.
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: fleet-vend-slow-burn
+    name: 5% of reconciles failing is under the slow burn's 6%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0+60x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0+3x20'
+    alerts:
+      - at: 20m
+        firing: []

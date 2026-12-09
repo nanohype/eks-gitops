@@ -7,11 +7,13 @@
 # kill-switch fires, a budget crosses its cap, an EvalSuite regresses below its
 # passThreshold, or evals silently stop.
 #
-# WHY CI CANNOT TEST THESE: kubeconform SKIPs the grafana.integreatly.org CRDs and
-# nothing in CI executes the PromQL, so a wrong metric name or label selector
-# yields an alert that silently NEVER fires while CI stays green. Correctness
-# therefore rests ENTIRELY on every metric+label selector matching the series
-# kube-state-metrics actually emits. Each expr below is copied from a dashboard
+# WHAT CI CANNOT TEST: kubeconform SKIPs the grafana.integreatly.org CRDs.
+# scripts/check-alert-rule-tests.py runs each rule against the series its tests
+# in dashboards/tests load, so a wrong threshold, window or `for` fails there.
+# But a test loads the series its author names, so a wrong metric name or label
+# selector, copied into the test, still yields an alert that silently NEVER
+# fires while CI stays green. Correctness therefore rests ENTIRELY on every
+# metric+label selector matching the series kube-state-metrics actually emits. Each expr below is copied from a dashboard
 # query that already renders that exact series (or, for passThreshold — which no
 # dashboard queries — from the KSM emission config's field-label name verbatim).
 # The `derived_from:` note on each rule cites the source. AgentBudgetSpendUnreadable,

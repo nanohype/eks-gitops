@@ -21,6 +21,7 @@ ignore: |
   dashboards/agent-platform/alerting/agent-operator.yaml
   dashboards/agent-platform/alerting/ksm-health.yaml
   dashboards/agent-platform/alerting/agent-platform.yaml
+  dashboards/agent-platform/alerting/model-gateway-slo.yaml
 
 rules:
   line-length:

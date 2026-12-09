@@ -21,8 +21,9 @@ be trusted, which spends the credibility of the three tiers that are right.
 
 Nothing could see it. The expression is correct; only the sentence describing it
 is wrong, so every rule-level validation passes. kubeconform SKIPs the
-grafana.integreatly.org CRDs, no gate executes PromQL, and a summary is
-free-text that nothing parses.
+grafana.integreatly.org CRDs, running the rule (check-alert-rule-tests.py) says
+when it fires and nothing about its title, and a summary is free-text that
+nothing parses.
 
 WHAT IT CHECKS
 
@@ -65,7 +66,8 @@ WHAT IT DOES NOT CHECK
   * Whether the factors implement the alerting policy correctly. That 14.4 over
     1h is the intended fast tier is a design decision; this asserts only that
     the sentence and the expression describe the same spend.
-  * Whether the rule fires. The expression is read, never executed.
+  * Whether the rule fires. The expression is read here, and
+    check-alert-rule-tests.py runs it.
   * The `description` under each summary, which states the same thing in prose
     and in a different shape per file. The summary is checked because it is the
     title — the sentence that reaches a human whether or not they open the rule.
