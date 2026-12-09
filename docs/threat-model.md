@@ -355,7 +355,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -389,6 +389,36 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   probe, stable FQDNs for the broker and router, and per-pod certificates that
   carry the pod IP for peons. `scripts/check-druid-runtime.py` fails a render
   that turns it on before then.
+
+- **Tampering / elevation of privilege — a tenant widening its own network
+  fence.** An agent-platform tenant's namespace is fenced by the NetworkPolicies
+  and CiliumNetworkPolicies the eks-agent-platform operator writes into it. A
+  tenant that writes its own, through its GitOps or any other way it reaches the
+  API server, widens the fence from inside it: an allow-all egress, a
+  CiliumEnvoyConfig taking over a Service's traffic, a CiliumEndpoint claiming an
+  identity for an address. Mitigated: a ValidatingPolicy denies, on every
+  environment, a create or update of a NetworkPolicy or of any namespaced
+  `cilium.io` kind in a namespace carrying the operator's tenant labels, by
+  anyone but the operator
+  (`policies/kyverno/networking/base/restrict-tenant-network-policies.yaml:"'system:serviceaccount:eks-agent-platform:operator',"`)
+  and Cilium, whose agent writes a CiliumEndpoint for every pod. It does not rest
+  on the tenant's AppProject refusing those kinds, which eks-agent-platform
+  owns. The Kyverno suite runs it as the operator, Cilium's agent and operator, a
+  tenant's workload, a tenant ServiceAccount named like the operator's, and Argo
+  CD's application controller overwriting the operator's objects
+  (`policies/kyverno/tests/tenant-network-policies/`), and the policy-admission
+  gate fails an overlay that renders it at anything but Deny
+  (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking"]"`).
+- **Residual** — the policy reads the namespace's labels and the writer's
+  username, and covers creates and updates. Deleting the operator's own policies
+  is left to RBAC and the tenant's project, and a CiliumClusterwideNetworkPolicy,
+  which belongs to no namespace, to RBAC alone. The exempt usernames are the
+  ServiceAccounts the operator and cilium charts create as this catalog installs
+  them; a release that renames one is refused here in every environment until
+  the list moves with it, and the operator stops reconciling tenants' fences or
+  Cilium stops publishing tenant pods' endpoints in the meantime. The policy
+  fails closed, so while Kyverno cannot answer nobody writes these kinds in a
+  tenant's namespace, Cilium's endpoint updates for tenant pods included.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

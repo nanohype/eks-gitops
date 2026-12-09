@@ -815,6 +815,109 @@ class TheTierSplitIsReadOffTheRender(unittest.TestCase):
         self.assertIn("rendered 2 ValidatingPolicies", out)
 
 
+class BoundaryPoliciesDenyOnEveryTier(unittest.TestCase):
+    """A boundary group's ValidatingPolicy refuses in development as it does in
+    production, and `kyverno test` cannot tell a refusal from an audit."""
+
+    def write(self, *specs, other=True):
+        docs = [
+            {
+                "apiVersion": "policies.kyverno.io/v1",
+                "kind": "ValidatingPolicy",
+                "metadata": {"name": f"boundary-{i}"},
+                "spec": spec,
+            }
+            for i, spec in enumerate(specs)
+        ]
+        if other:
+            docs.append(
+                {
+                    "apiVersion": "policies.kyverno.io/v1",
+                    "kind": "MutatingPolicy",
+                    "metadata": {"name": "m"},
+                    "spec": {"failurePolicy": "Ignore"},
+                }
+            )
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tmp:
+            tmp.write("\n---\n".join(yaml.safe_dump(d) for d in docs) + "\n---\n")
+        self.addCleanup(pathlib.Path(tmp.name).unlink)
+        return [tmp.name]
+
+    @staticmethod
+    def denying(**spec):
+        return {
+            "validationActions": ["Deny"],
+            "failurePolicy": "Fail",
+            "evaluation": {"admission": {"enabled": True}},
+            **spec,
+        }
+
+    def test_a_policy_that_refuses_passes_on_every_tier(self):
+        for mode in gate.EXPECTED_ACTIONS:
+            with self.subTest(mode=mode):
+                ok, out = quietly(gate.check_boundary_policies, mode, self.write(self.denying()))
+                self.assertTrue(ok, out)
+                self.assertIn("all 1 boundary ValidatingPolicies deny", out)
+
+    def test_auditing_is_refused_in_development_too(self):
+        ok, out = quietly(
+            gate.check_boundary_policies,
+            "development",
+            self.write(self.denying(validationActions=["Audit"])),
+        )
+        self.assertFalse(ok)
+        self.assertIn("boundary-0 has validationActions ['Audit'], want ['Deny']", out)
+
+    def test_an_added_action_is_a_different_set(self):
+        ok, _ = quietly(
+            gate.check_boundary_policies,
+            "production",
+            self.write(self.denying(validationActions=["Deny", "Audit"])),
+        )
+        self.assertFalse(ok)
+
+    def test_a_failure_policy_of_ignore_is_refused(self):
+        ok, out = quietly(
+            gate.check_boundary_policies,
+            "staging",
+            self.write(self.denying(failurePolicy="Ignore")),
+        )
+        self.assertFalse(ok)
+        self.assertIn("boundary-0 has failurePolicy Ignore, want Fail", out)
+
+    def test_admission_switched_off_is_refused_and_left_at_its_default_passes(self):
+        off = self.denying(evaluation={"admission": {"enabled": False}})
+        ok, out = quietly(gate.check_boundary_policies, "production", self.write(off))
+        self.assertFalse(ok)
+        self.assertIn("boundary-0 evaluates nothing at admission", out)
+        ok, out = quietly(
+            gate.check_boundary_policies, "production", self.write(self.denying(evaluation={}))
+        )
+        self.assertTrue(ok, out)
+
+    def test_each_wrong_policy_is_named(self):
+        ok, out = quietly(
+            gate.check_boundary_policies,
+            "staging",
+            self.write(self.denying(), {"validationActions": ["Audit"]}),
+        )
+        self.assertFalse(ok)
+        self.assertIn("boundary-1 has validationActions ['Audit']", out)
+        self.assertIn("boundary-1 has failurePolicy None, want Fail", out)
+        self.assertNotIn("boundary-0", out)
+
+    def test_an_overlay_rendering_none_is_not_vacuously_right(self):
+        ok, out = quietly(gate.check_boundary_policies, "production", self.write())
+        self.assertFalse(ok)
+        self.assertIn("renders no ValidatingPolicy to hold", out)
+
+    def test_the_shipped_boundary_policy_refuses(self):
+        """The overlays patch nothing, so the base is what every tier renders."""
+        base = gate.POLICY_DIR / "networking" / "base" / "restrict-tenant-network-policies.yaml"
+        ok, out = quietly(gate.check_boundary_policies, "development", [str(base)])
+        self.assertTrue(ok, out)
+
+
 class TheExclusionCorpusIsReal(unittest.TestCase):
     """The six policies the parity check compares must exist to be compared."""
 
@@ -1097,6 +1200,15 @@ class BuildingAndApplyingThePolicies(unittest.TestCase):
             .endswith("best-practices/overlays/production")
         )
 
+    def test_the_groups_asked_for_are_the_ones_built(self):
+        tools = Tools(kustomize=lambda cmd: completed(stdout=f"# {cmd[-1]}\n"))
+        with mock.patch.object(gate, "_run", tools):
+            files = gate.build_policies("staging", self.out, gate.BOUNDARY_GROUPS)
+        self.assertEqual([pathlib.Path(f).name for f in files], ["networking-staging.yaml"])
+        self.assertTrue(
+            pathlib.Path(files[0]).read_text().rstrip().endswith("networking/overlays/staging")
+        )
+
     def test_an_overlay_that_does_not_build_cannot_be_evaluated(self):
         tools = Tools(kustomize=completed(1, stderr="missing base"))
         with mock.patch.object(gate, "_run", tools), self.assertRaises(SystemExit) as raised:
@@ -1125,8 +1237,8 @@ class BuildingAndApplyingThePolicies(unittest.TestCase):
 
 
 class TheWholeRun(unittest.TestCase):
-    """`main` passes only when parity, coverage, the tier split and both kyverno
-    runs all hold."""
+    """`main` passes only when parity, coverage, the tier split, the boundary
+    policies and both kyverno runs all hold."""
 
     RULES = {"require-readiness-probe/0"}
 
@@ -1137,6 +1249,7 @@ class TheWholeRun(unittest.TestCase):
         coverage=True,
         verdicts=(True, True),
         actions=True,
+        boundary=True,
     ):
         judged = iter(verdicts)
         with (
@@ -1146,14 +1259,22 @@ class TheWholeRun(unittest.TestCase):
             ),
             mock.patch.object(gate, "render_fleet", return_value=(count, {"monitoring"})),
             mock.patch.object(gate, "check_namespace_coverage", return_value=coverage),
-            mock.patch.object(gate, "build_policies", side_effect=lambda mode, _: [f"{mode}.yaml"]),
+            mock.patch.object(
+                gate,
+                "build_policies",
+                side_effect=lambda mode, _, groups=gate.POLICY_GROUPS: [
+                    f"{mode}.yaml" if groups == gate.POLICY_GROUPS else f"{mode}-boundary.yaml"
+                ],
+            ),
             mock.patch.object(gate, "check_validation_actions", return_value=actions),
+            mock.patch.object(gate, "check_boundary_policies", return_value=boundary) as bounded,
             mock.patch.object(
                 gate, "kyverno_apply", return_value=({"results": []}, completed())
             ) as apply,
             mock.patch.object(gate, "judge", side_effect=lambda *a, **k: next(judged)),
         ):
             code, out = quietly(gate.main)
+        self.bounded = bounded
         return code, out, apply
 
     def test_everything_holding_passes(self):
@@ -1165,12 +1286,18 @@ class TheWholeRun(unittest.TestCase):
             [["production.yaml"], ["development.yaml"]],
             "the Deny overlay first, then the Audit overlay",
         )
+        self.assertEqual(
+            [c.args for c in self.bounded.call_args_list],
+            [(mode, [f"{mode}-boundary.yaml"]) for mode in gate.EXPECTED_ACTIONS],
+            "every tier's boundary overlay is held, development's included",
+        )
 
     def test_any_one_failing_fails_the_run(self):
         for case in (
             {"parity": False},
             {"coverage": False},
             {"actions": False},
+            {"boundary": False},
             {"verdicts": (False, True)},
             {"verdicts": (True, False)},
         ):

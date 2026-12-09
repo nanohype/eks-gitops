@@ -764,6 +764,89 @@ run nonzero "kyverno: a rejected policy reports every expected skip as a pass" \
   ./scripts/kyverno-test.sh
 res $F
 
+# The tenant fence. Each planting leaves a policy Kyverno accepts and that still
+# refuses someone, so only the suite's identity cases tell it from the real one.
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('        resources: ["*"]\n        scope: Namespaced\n',
+            '        resources: [ciliumnetworkpolicies]\n        scope: Namespaced\n')
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   narrowed the cilium.io rule to CiliumNetworkPolicy")
+PYQ
+run nonzero "kyverno: a tenant's CiliumEnvoyConfig and CiliumEndpoint go unrefused" \
+  ./scripts/kyverno-test.sh
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'system:serviceaccount:eks-agent-platform:operator',\n", "")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   took the operator off the writers the policy admits")
+PYQ
+run nonzero "kyverno: the operator is refused the fence it writes" ./scripts/kyverno-test.sh
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        request.userInfo.username in [\n",
+            "        request.userInfo.username.endsWith(':operator') ||\n"
+            "        request.userInfo.username in [\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted any ServiceAccount named operator, whatever its namespace")
+PYQ
+run nonzero "kyverno: a tenant's own operator ServiceAccount passes for the operator" \
+  ./scripts/kyverno-test.sh
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n")
+assert s.count("        operations: [CREATE, UPDATE]\n")==2, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone, in both rules")
+PYQ
+run nonzero "kyverno: Argo CD overwrites the operator's policies unrefused" \
+  ./scripts/kyverno-test.sh
+res $F
+
+# The CLI reports a refusal as fail whether the policy denies or audits, so the
+# tier is held on the rendered overlay. A development patch the tiered groups
+# carry, applied to the boundary group.
+F=policies/kyverno/networking/overlays/development/kustomization.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("resources:\n  - ../../base\n", """resources:
+  - ../../base
+
+patches:
+  - patch: |-
+      - op: replace
+        path: /spec/validationActions
+        value: [Audit]
+    target:
+      group: policies.kyverno.io
+      kind: ValidatingPolicy
+""")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   set the tenant fence to Audit in development")
+PYQ
+run nonzero "policy admission: the tenant fence only audits in development" \
+  ./scripts/check-policy-admission.py
+res $F
+
 # The policy stops reading an input the controller still decides on. Renamed
 # rather than deleted: an annotation nobody sets is the same silence.
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F

@@ -46,6 +46,9 @@ WHAT IT DOES
        (`kyverno apply` reports a ValidatingPolicy
        violation as `fail` under either action; its --audit-warn does nothing for
        ValidatingPolicy in 1.20, so the action cannot be read off the report.)
+       The networking group's ValidatingPolicy holds a boundary instead, who
+       may write a tenant's network policy, and is held to [Deny], failurePolicy
+       Fail and admission on in every overlay, development's included.
     3. CANARY — the functional half is rendered alongside a deliberately
        non-compliant workload in a namespace on no exclusion list, and the run is
        required to report exactly that one resource failing exactly the
@@ -197,6 +200,12 @@ OBJECT_REF = re.compile(r"(?<![\w.])object\.")
 # The two policy groups that carry the exclusion-bearing validation policies and
 # ship both an Audit (development) and Deny (staging/production) overlay.
 POLICY_GROUPS = ["best-practices", "pod-security-standards"]
+
+# The groups whose ValidatingPolicies hold a boundary rather than a practice:
+# who may write something, not how a workload is shaped. They deny on every
+# environment, because a development cluster's tenants are tenants, so the
+# Audit/Deny split above does not reach them.
+BOUNDARY_GROUPS = ["networking"]
 
 # Deny runs on staging + production; both set the base policies to [Deny].
 ENFORCE_ENVS = ["staging", "production"]
@@ -773,12 +782,53 @@ def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
     return count, landed
 
 
-def build_policies(mode: str, dest: pathlib.Path) -> list[str]:
-    """kustomize-build each policy group's overlay for `mode`; return file paths.
+def check_boundary_policies(mode: str, policy_files: list[str]) -> bool:
+    """Every ValidatingPolicy a boundary group renders refuses, on every tier.
+
+    `kyverno test` reports a refusal as `fail` whether the policy would deny or
+    only audit it, so what makes one a refusal is asserted on the rendered
+    objects: validationActions [Deny], failurePolicy Fail (an Ignore lets a
+    request through whenever Kyverno cannot answer) and admission evaluation not
+    switched off. An overlay that renders no ValidatingPolicy is refused rather
+    than passed vacuously.
+    """
+    refusing = 0
+    problems = []
+    for path in policy_files:
+        for doc in yaml.safe_load_all(pathlib.Path(path).read_text()):
+            if not isinstance(doc, dict) or doc.get("kind") != "ValidatingPolicy":
+                continue
+            refusing += 1
+            name = doc["metadata"]["name"]
+            spec = doc.get("spec") or {}
+            if spec.get("validationActions") != ["Deny"]:
+                problems.append(
+                    f"{name} has validationActions {spec.get('validationActions')}, want ['Deny']"
+                )
+            if spec.get("failurePolicy") != "Fail":
+                problems.append(f"{name} has failurePolicy {spec.get('failurePolicy')}, want Fail")
+            if ((spec.get("evaluation") or {}).get("admission") or {}).get("enabled") is False:
+                problems.append(f"{name} evaluates nothing at admission")
+    if not refusing:
+        problems.append("renders no ValidatingPolicy to hold")
+    for problem in problems:
+        print(f"  FAIL  {mode}: {problem}")
+    if not problems:
+        print(
+            f"  ok    {mode}: all {refusing} boundary ValidatingPolicies deny, "
+            f"failurePolicy Fail, admission on"
+        )
+    return not problems
+
+
+def build_policies(
+    mode: str, dest: pathlib.Path, groups: Sequence[str] = POLICY_GROUPS
+) -> list[str]:
+    """kustomize-build each of `groups`' overlay for `mode`; return file paths.
     mode is an overlay name: 'development' (Audit), 'staging' or 'production'
     (Deny)."""
     files = []
-    for group in POLICY_GROUPS:
+    for group in groups:
         overlay = POLICY_DIR / group / "overlays" / mode
         proc = _run(["kustomize", "build", str(overlay)])
         if proc.returncode != 0:
@@ -1074,6 +1124,15 @@ def main() -> int:
         actions_ok = all(actions.values())
         print()
 
+        # The boundary groups deny on every tier (see check_boundary_policies).
+        print("── boundary policies per overlay ──")
+        bounded = {
+            mode: check_boundary_policies(mode, build_policies(mode, tmpdir, BOUNDARY_GROUPS))
+            for mode in EXPECTED_ACTIONS
+        }
+        boundary_ok = all(bounded.values())
+        print()
+
         # Deny (staging/production): the canary must be refused by every
         # validation, and nothing else may be.
         enforce_ok = judge(
@@ -1093,7 +1152,7 @@ def main() -> int:
             expected_rules=expected_rules,
         )
 
-    if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:
+    if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:
         print("Policy-admission gate PASSED.")
         return 0
     print("Policy-admission gate FAILED.")

@@ -943,13 +943,103 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:",
-              "if parity_ok and coverage_ok and enforce_ok and audit_ok:", 1)
+m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
+              "if parity_ok and coverage_ok and boundary_ok and enforce_ok and audit_ok:", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "main: pass with the tier split broken" test_policy_admission \
   test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
+              "if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: pass with a boundary policy that only audits" test_policy_admission \
+  test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            for mode in EXPECTED_ACTIONS\n        }\n        boundary_ok",
+              "            for mode in [\"production\"]\n        }\n        boundary_ok", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: hold the boundary policies on production alone" test_policy_admission \
+  test_everything_holding_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for group in groups:\n", "    for group in POLICY_GROUPS:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "build: build the tiered groups whatever is asked for" test_policy_admission \
+  test_the_groups_asked_for_are_the_ones_built
+res $F
+
+# The boundary check repeats two of the tier split's conditions, so each edit
+# is made inside check_boundary_policies alone.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+m = head + sep + tail.replace('            if spec.get("validationActions") != ["Deny"]:\n',
+                              "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that only audits" test_policy_admission \
+  test_auditing_is_refused_in_development_too \
+  test_an_added_action_is_a_different_set \
+  test_each_wrong_policy_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+m = head + sep + tail.replace('            if spec.get("failurePolicy") != "Fail":\n',
+                              "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that fails open" test_policy_admission \
+  test_a_failure_policy_of_ignore_is_refused \
+  test_each_wrong_policy_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+old = '            if ((spec.get("evaluation") or {}).get("admission") or {}).get("enabled") is False:\n'
+m = head + sep + tail.replace(old, "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that evaluates nothing at admission" test_policy_admission \
+  test_admission_switched_off_is_refused_and_left_at_its_default_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not refusing:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: judge an overlay that rendered no policy" test_policy_admission \
+  test_an_overlay_rendering_none_is_not_vacuously_right
 res $F
 
 F=scripts/check-pod-security.py
