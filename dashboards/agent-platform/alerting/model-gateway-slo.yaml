@@ -5,7 +5,7 @@
 # minimum-traffic gate of about one request a minute over the long window.
 #
 # Two objectives, both over 30 days, each measured on the dashboard that
-# displays it (dashboards/base/platform/agent-model-gateway.yaml):
+# displays it (dashboards/agent-platform/platform/agent-model-gateway.yaml):
 #
 #   availability — 99.5% of requests succeed (budget 0.005). The extproc
 #     records every request it does not complete with a 2xx as failed, with

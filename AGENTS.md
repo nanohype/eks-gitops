@@ -48,7 +48,7 @@ Every tenant workload (an application chart, an AgentFleet, etc.):
 
 ## Add a Grafana dashboard
 
-1. Add a `GrafanaDashboard` CR under `dashboards/base/{platform,addons}/` (reference a grafana.com dashboard id or inline JSON) with `instanceSelector` label `dashboards: external`, and register it in `dashboards/base/kustomization.yaml`.
+1. Add a `GrafanaDashboard` CR (reference a grafana.com dashboard id or inline JSON) with `instanceSelector` label `dashboards: external`. One for a system every full-tier cluster runs goes under `dashboards/base/{platform,addons}/`. One for a system that runs on some clusters only goes in that system's root, beside its alert rules: `dashboards/hub/platform/` for the portal and the vend pipeline, `dashboards/agent-platform/platform/` for eks-agent-platform. Register it in that root's `kustomization.yaml`.
 2. grafana-operator reconciles the `GrafanaDashboard` CRs and pushes them to the external Amazon Managed Grafana workspace. The `dashboards.yaml` ApplicationSet ships them into the `grafana-operator` namespace.
 
 ## Add an alert rule group

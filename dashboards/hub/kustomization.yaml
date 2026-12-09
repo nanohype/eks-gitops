@@ -1,11 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# The alert rule groups of the systems that run on the hub alone, the eks-fleet
-# management plane: the portal and the cluster-vend pipeline (Crossplane's
-# provider-opentofu). applicationsets/dashboards.yaml delivers this root only to
-# full-tier clusters labelled `environment: hub`, so PortalHttpMetricsAbsent and
-# FleetVendProviderAbsent cannot page on a spoke that runs neither system.
+# The dashboards and alert rule groups of the systems that run on the hub alone,
+# the eks-fleet management plane: the portal and the cluster-vend pipeline
+# (Crossplane's provider-opentofu). applicationsets/dashboards.yaml delivers this
+# root only to full-tier clusters labelled `environment: hub`, so
+# PortalHttpMetricsAbsent and FleetVendProviderAbsent cannot page on a spoke that
+# runs neither system, and no spoke gets boards charting nothing.
 #
 # The folder these groups sit in, and the routing tree and contact points their
 # severity labels select, come from dashboards/base, which reaches every
@@ -14,5 +15,11 @@ kind: Kustomization
 namespace: grafana-operator
 
 resources:
+  # Ops control-plane app (portal): API SLO/RED + tofu-run, River-job, watcher,
+  # and pgxpool surfaces — self-contained PromQL over the portal_* metrics in AMP.
+  - platform/portal.yaml
+  # eks-fleet vend pipeline: provider-opentofu reconcile RED + work-queue +
+  # reconcile-success SLO (controller-runtime metrics scraped on the hub).
+  - platform/fleet-vend.yaml
   - alerting/portal.yaml
   - alerting/fleet-vend.yaml

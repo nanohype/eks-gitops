@@ -45,27 +45,9 @@ resources:
   - platform/cert-manager.yaml
   - platform/external-dns.yaml
   - platform/eso.yaml
-  # Agent-platform persona dashboards (operator CR-state + model gateway + spend).
-  # Their kube_customresource_* panels are fed by the kube-state-metrics addon's
-  # customResourceState config (addons/observability/kube-state-metrics).
-  - platform/agent-tenants.yaml
-  - platform/agent-eval-quality.yaml
-  - platform/agent-kill-switch.yaml
-  - platform/agent-model-gateway.yaml
-  - platform/agent-finance.yaml
-  - platform/agent-ops.yaml
-  - platform/agent-founder.yaml
-  # Operator reconcile RED + latency SLO/error-budget (controller-runtime metrics
-  # reach AMP via the otel-agent's authenticated eks-agent-platform-operator
-  # scrape job, not the annotation path — the operator's metrics endpoint is
-  # HTTPS + token-gated and carries no scrape annotations).
-  - platform/agent-operator.yaml
-  # Ops control-plane app (portal): API SLO/RED + tofu-run, River-job, watcher,
-  # and pgxpool surfaces — self-contained PromQL over the portal_* metrics in AMP.
-  - platform/portal.yaml
-  # eks-fleet vend pipeline: provider-opentofu reconcile RED + work-queue +
-  # reconcile-success SLO (controller-runtime metrics scraped on the hub).
-  - platform/fleet-vend.yaml
+  # The dashboards of a system that runs on some clusters only sit in that
+  # system's root, beside its alert rule groups: dashboards/hub for the portal
+  # and the vend pipeline, dashboards/agent-platform for eks-agent-platform.
   - addons/kyverno.yaml
   - addons/trivy-operator.yaml
   - addons/falco.yaml

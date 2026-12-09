@@ -213,7 +213,7 @@ spec:
     # slower spends. A single threshold, 5% over 5m, used to stand here, and
     # fired nothing for a ratio between 1% and 5%: at 2% for a week that spends
     # about half of a 30-day budget. The SLO row on the operator dashboard
-    # (dashboards/base/platform/agent-operator.yaml) measures the same
+    # (dashboards/agent-platform/platform/agent-operator.yaml) measures the same
     # objective, and check-burn-rate-budgets.py derives each summary's figure
     # from it.
     - uid: agent-operator-error-fast-burn
