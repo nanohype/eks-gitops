@@ -164,7 +164,10 @@ tasks:
       - ./scripts/check-ai-config.py
 
   validate:named-things:
-    desc: "Prose gate — every repo path and task target in markdown resolves, every quoted citation's file holds its text once, and none cites a line number"
+    desc: >-
+      Prose gate — every repo path and task target in markdown resolves, every
+      quoted citation's file holds its text once, none cites a line number, and
+      the README's directory tree lists what the tree holds
     cmds:
       - ./scripts/check-named-things.py
 
@@ -214,7 +217,10 @@ tasks:
       - mypy
 
   docs:
-    desc: "Docs gate — every repo path and task target the markdown names resolves, every quoted citation's file holds its text once, and none cites a line number"
+    desc: >-
+      Docs gate — every repo path and task target the markdown names resolves,
+      every quoted citation's file holds its text once, none cites a line
+      number, and the README's directory tree lists what the tree holds
     cmds:
       - task: validate:named-things
 
@@ -240,11 +246,11 @@ tasks:
 
   validate:sync-waves:
     desc: >-
-      Sync-wave gate — the documented creation order, every CRD consumer able to
+      Sync-wave gate — the documented creation order, the README's and the
+      overview's wave tables held to the catalog, every CRD consumer able to
       wait for its CRDs, every retry without end refreshing, the consumer record
-      held to the fleet's renders, every
-      rendered kind built in or installed, and every PriorityClass a pod names
-      created before it
+      held to the fleet's renders, every rendered kind built in or installed,
+      and every PriorityClass a pod names created before it
     cmds:
       - ./scripts/check-sync-waves.py
       - cd scripts/builtinkinds && go test ./...

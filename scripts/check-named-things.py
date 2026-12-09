@@ -7,7 +7,7 @@ at the first unrelated edit — a reader following a runbook under pressure land
 on a path that no longer exists, and the document that was supposed to help is
 the thing that misled them.
 
-Four claims are mechanically checkable, so they are checked here rather than
+Five claims are mechanically checkable, so they are checked here rather than
 described:
 
   * a repo-relative path in a markdown link or in backticks names a file or
@@ -16,6 +16,11 @@ described:
   * a `scripts/<name>` reference names a script that exists
   * a quoted citation, a backticked `path:"text"`, names a file that holds the
     text exactly once, with every run of whitespace read as one space
+  * the README's directory tree, the fenced drawing under its "Directory
+    Structure" heading, names directories, files and globs git tracks, and
+    wherever it lists what a directory holds it lists every subdirectory git
+    tracks a file under. Its omissions are what went stale: a new addon's
+    directory went unlisted while every name the drawing held still resolved
 
 A citation by line number fails: `path:12`, `path:12-30`, a link's `#L12`
 anchor, and `(:41)` continuing the citation before it. A line number names
@@ -48,6 +53,10 @@ checked, established by running them rather than by reading the patterns:
   * a URL, `#L` anchor or not. It names text on the network rather than in
     this tree: a permalink at a commit names text that cannot move, and one
     at a branch is not read here.
+  * in the README's tree, a subdirectory whose name starts with a dot, which
+    holds a tool's configuration (.github, .claude); a file beside the files
+    the drawing lists; and what a directory holds where the drawing lists
+    nothing under it, as it does for docs/ and scripts/.
 
 One half of the same rule is NOT checked here, and a pass says nothing about it:
 
@@ -68,6 +77,7 @@ they carry illustrative paths that deliberately do not exist ("addons/<category>
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import pathlib
 import re
 import shutil
@@ -89,6 +99,18 @@ MIN_REFS = 60
 # docs/threat-model.md alone carries more than this. A quote extractor that
 # stopped matching would otherwise read as a tree whose citations all hold.
 MIN_QUOTES = 20
+# The README's directory tree names more paths than this. A drawing the parser
+# stopped reading would otherwise read as one whose every entry resolves.
+MIN_TREE_PATHS = 40
+
+# The README's directory tree: the fenced block under this heading.
+TREE_DOC = "README.md"
+TREE_HEADING = "## Directory Structure"
+# An entry: the drawing's indentation, four columns a level, the branch, then
+# the entry, with any comment after it.
+TREE_ENTRY = re.compile(r"(?P<indent>(?:[│ ]   )*)[├└]── (?P<entry>[^\s#]+).*")
+# A directory listing its subdirectories: `addons/{cilium,external-dns}/`.
+TREE_BRACES = re.compile(r"(?P<dir>[^{}/]+)/\{(?P<children>[^{}]+)\}/")
 
 # Placeholder syntax: prose that names a SHAPE rather than a path. Angle
 # brackets and template braces are the two spellings this repo uses.
@@ -349,6 +371,142 @@ def tracked_files(root: pathlib.Path) -> list[pathlib.Path]:
     return files
 
 
+@dataclass
+class Tree:
+    """What the README's drawing claims about the tree."""
+
+    dirs: set[str]
+    files: set[str]
+    globs: set[str]
+    # The directories whose contents the drawing lists, each with the
+    # subdirectories it names there.
+    listed: dict[str, set[str]]
+    unread: list[str]
+
+    def paths(self) -> int:
+        return len(self.dirs) + len(self.files) + len(self.globs)
+
+
+def tree_block(text: str) -> list[str] | None:
+    """The lines of the first fenced block under TREE_HEADING, or None."""
+    in_section = in_fence = False
+    block: list[str] = []
+    for line in text.splitlines():
+        if FENCE.match(line):
+            if in_fence and in_section:
+                return block
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            if in_section:
+                block.append(line)
+        elif HEADING.match(line):
+            in_section = line.strip() == TREE_HEADING
+    return None
+
+
+def read_tree(block: list[str]) -> Tree:
+    """The paths the drawing names, with its root on the first line and each
+    entry joined to the directory above it."""
+    tree = Tree(set(), set(), set(), {}, [])
+    if not block or not re.fullmatch(r"[\w.-]+/", block[0].strip()):
+        tree.unread.append(block[0] if block else "(an empty drawing)")
+        return tree
+    entries: list[tuple[int, str]] = []
+    open_entry: tuple[int, str] | None = None
+    for line in block[1:]:
+        if open_entry is not None:
+            # A brace list wrapped onto this line; the drawing's own characters
+            # and the alignment come first.
+            depth, text = open_entry
+            text += line.lstrip("│ ").split("#", 1)[0].strip()
+            open_entry = None if "}" in text else (depth, text)
+            if open_entry is None:
+                entries.append((depth, text))
+            continue
+        entry = TREE_ENTRY.fullmatch(line)
+        if entry is None:
+            rest = line.strip("│ ")
+            if rest and not rest.startswith("#"):
+                tree.unread.append(line)
+            continue
+        depth, text = len(entry.group("indent")) // 4, entry.group("entry")
+        if "{" in text and "}" not in text:
+            open_entry = (depth, text)
+        else:
+            entries.append((depth, text))
+    if open_entry is not None:
+        tree.unread.append(open_entry[1])
+    above: list[str] = []
+    for depth, text in entries:
+        if depth > len(above):
+            tree.unread.append(text)
+            continue
+        del above[depth:]
+        parent = above[-1] if above else ""
+        here = tree.listed.setdefault(parent, set())
+        braces = TREE_BRACES.fullmatch(text)
+        if braces:
+            path = f"{parent}{braces.group('dir')}/"
+            here.add(braces.group("dir"))
+            children = {c.strip() for c in braces.group("children").split(",")}
+            tree.listed[path] = children
+            tree.dirs |= {path} | {f"{path}{child}/" for child in children}
+            above.append(path)
+        elif "{" in text or "}" in text:
+            tree.unread.append(text)
+        elif text.endswith("/"):
+            here.add(text[:-1])
+            tree.dirs.add(f"{parent}{text}")
+            above.append(f"{parent}{text}")
+        elif "*" in text:
+            tree.globs.add(f"{parent}{text}")
+        else:
+            tree.files.add(f"{parent}{text}")
+    return tree
+
+
+def tree_failures(tree: Tree, relative: Iterable[str]) -> list[str]:
+    """Where the drawing differs from the tracked files, given relative to the
+    root."""
+    files = set(relative)
+    dirs: set[str] = set()
+    subdirs: dict[str, set[str]] = {}
+    for rel in files:
+        parts = rel.split("/")
+        for depth in range(len(parts) - 1):
+            parent = "".join(f"{part}/" for part in parts[:depth])
+            dirs.add(f"{parent}{parts[depth]}/")
+            subdirs.setdefault(parent, set()).add(parts[depth])
+    failures = [
+        f"{TREE_DOC}: its directory tree has a line it cannot read: {line!r}"
+        for line in tree.unread
+    ]
+    for path in sorted(tree.dirs - dirs):
+        failures.append(
+            f"{TREE_DOC}: its directory tree names `{path}`, which git tracks nothing under"
+        )
+    for path in sorted(tree.files - files):
+        failures.append(f"{TREE_DOC}: its directory tree names `{path}`, which git does not track")
+    for glob in sorted(tree.globs):
+        parent, _, name = glob.rpartition("/")
+        if not any(
+            rel.rpartition("/")[0] == parent and fnmatch.fnmatchcase(rel.rpartition("/")[2], name)
+            for rel in files
+        ):
+            failures.append(
+                f"{TREE_DOC}: its directory tree names `{glob}`, which matches no tracked file"
+            )
+    for parent, named in sorted(tree.listed.items()):
+        for child in sorted(subdirs.get(parent, set()) - named):
+            if not child.startswith("."):
+                failures.append(
+                    f"{TREE_DOC}: its directory tree lists what `{parent or './'}` holds but "
+                    f"leaves out `{parent}{child}/`"
+                )
+    return failures
+
+
 def normalize(text: str) -> str:
     """Every run of whitespace as one space: a quote may wrap where the file does not."""
     return " ".join(text.split())
@@ -507,6 +665,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    readme = root / TREE_DOC
+    block = tree_block(readme.read_text(encoding="utf-8")) if readme.is_file() else None
+    if block is None:
+        print(
+            f"FAIL  {TREE_DOC} has no fenced block under '{TREE_HEADING}', so its "
+            f"directory tree, the one drawing of this tree a reader is given, would "
+            f"go unchecked."
+        )
+        return 2
+    tree = read_tree(block)
+    if tree.paths() < MIN_TREE_PATHS:
+        print(
+            f"FAIL  read only {tree.paths()} path(s) out of {TREE_DOC}'s directory "
+            f"tree, fewer than the {MIN_TREE_PATHS} it names — the drawing and the "
+            f"parser disagree, so an entry that went stale would pass."
+        )
+        return 2
+    drift = tree_failures(tree, (p.relative_to(root).as_posix() for p in tracked))
+
     if failures:
         print(f"Prose names {len(failures)} thing(s) that do not resolve:\n")
         for f in failures:
@@ -514,11 +691,20 @@ def main(argv: list[str] | None = None) -> int:
         print("\n  Prose that names a path, a target or a script is a claim about the")
         print("  world. State the requirement, or give the command that answers it,")
         print("  or fix the reference.")
+    if drift:
+        print(
+            f"{TREE_DOC}'s directory tree differs from the tracked tree in {len(drift)} place(s):\n"
+        )
+        for f in drift:
+            print(f"  {f}")
+    if failures or drift:
         return 1
 
     print(
         f"✓ all {checked} reference(s) across {len(docs)} document(s) resolve, "
-        f"{quotes} of them quoted citations"
+        f"{quotes} of them quoted citations, and {TREE_DOC}'s directory tree names "
+        f"{tree.paths()} tracked path(s), with every subdirectory wherever it lists a "
+        f"directory's contents"
     )
     return 0
 
