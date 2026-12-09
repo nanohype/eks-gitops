@@ -24,7 +24,13 @@ results:
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
-    operation: CREATE
+    operation: UPDATE
     kind: NetworkPolicy
-    resources: [serve-ingress]
-    result: pass
+    resources: [tenant-egress]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [tenant-egress-deleted]
+    result: fail

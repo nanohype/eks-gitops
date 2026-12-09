@@ -1,0 +1,8 @@
+# The controller that empties a namespace being deleted: it deletes the
+# operator's objects with the rest, and changes none of them.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-namespace-controller
+userInfo:
+  username: system:serviceaccount:kube-system:namespace-controller

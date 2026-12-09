@@ -26,35 +26,47 @@ results:
     isValidatingPolicy: true
     operation: UPDATE
     kind: NetworkPolicy
-    resources: [allow-all-egress]
-    result: fail
-  - policy: restrict-tenant-network-policies
-    isValidatingPolicy: true
-    operation: UPDATE
-    kind: NetworkPolicy
-    resources: [egress-by-rule]
+    resources: [widen-egress]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
     operation: UPDATE
     kind: CiliumNetworkPolicy
-    resources: [allow-world-egress]
+    resources: [world-egress-revised]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
     operation: UPDATE
     kind: CiliumEnvoyConfig
-    resources: [redirect-model-gateway]
+    resources: [redirect-revised]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
     operation: UPDATE
     kind: CiliumEndpoint
-    resources: [agent-0]
+    resources: [agent-1]
     result: fail
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true
     operation: UPDATE
     kind: NetworkPolicy
-    resources: [serve-ingress]
+    resources: [serve-ingress-revised]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [tenant-ingress]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [tenant-egress-deleted]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [serve-ingress-deleted]
     result: pass

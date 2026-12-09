@@ -805,7 +805,10 @@ run nonzero "kyverno: a rejected policy reports every expected skip as a pass" \
 res $F
 
 # The tenant fence. Each planting leaves a policy Kyverno accepts and that still
-# refuses someone, so only the suite's cases tell it from the real one.
+# refuses someone, so only the suite's cases tell it from the real one. The
+# fence's own suite is all each one runs: it evaluates every row the policy
+# has, offline, and sits above the harness's floor on its own.
+FENCE=policies/kyverno/tests/tenant-network-policies
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
@@ -817,7 +820,7 @@ p.write_text(m)
 print("   narrowed the cilium.io rule to CiliumNetworkPolicy")
 PYQ
 run nonzero "kyverno: a tenant's CiliumEnvoyConfig and CiliumEndpoint go unrefused" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
@@ -830,7 +833,7 @@ p.write_text(m)
 print("   took the operator off the writers the policy admits")
 PYQ
 run nonzero "kyverno: the operator is refused the fence it writes" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
@@ -844,61 +847,207 @@ p.write_text(m)
 print("   admitted any ServiceAccount named operator, whatever its namespace")
 PYQ
 run nonzero "kyverno: a tenant's own operator ServiceAccount passes for the operator" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n")
-assert s.count("        operations: [CREATE, UPDATE]\n")==2, "mutation did not land"
-assert m!=s, "mutation did not land"
+assert s.count("        operations: [CREATE, UPDATE, DELETE]\n")==2, "mutation did not land"
+m=s.replace("        operations: [CREATE, UPDATE, DELETE]\n", "        operations: [CREATE, DELETE]\n")
 p.write_text(m)
-print("   matched creates alone, in both rules")
+print("   matched creates and deletes alone, in both rules")
 PYQ
 run nonzero "kyverno: Argo CD overwrites the operator's policies unrefused" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("        size(object.?spec.?egress.orValue([])) > 0 ||\n", "")
+assert s.count("        operations: [CREATE, UPDATE, DELETE]\n")==2, "mutation did not land"
+m=s.replace("        operations: [CREATE, UPDATE, DELETE]\n", "        operations: [CREATE, UPDATE]\n")
+p.write_text(m)
+print("   matched creates and updates alone, in both rules")
+PYQ
+run nonzero "kyverno: a tenant deletes the operator's egress policy unrefused" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          ('Egress' in object.?spec.?policyTypes.orValue([]) ||\n"
+            "          size(object.?spec.?egress.orValue([])) > 0)) ||\n",
+            "          'Egress' in object.?spec.?policyTypes.orValue([])) ||\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   read a NetworkPolicy's egress from its policyTypes alone")
 PYQ
 run nonzero "kyverno: a NetworkPolicy declaring egress by a rule alone goes unrefused" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("(variables.networkPolicy ? !variables.declaresEgress : variables.cilium)",
-            "(variables.cilium || (variables.networkPolicy ? !variables.declaresEgress : false))")
+m=s.replace("            : variables.networkPolicy && !variables.declaresEgress))\n",
+            "            : false))\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   admitted Cilium's egress NetworkPolicies as well as its cilium.io writes")
-PYQ
-run nonzero "kyverno: Cilium's identity writes a tenant's egress NetworkPolicy" \
-  ./scripts/kyverno-test.sh
-res $F
-
-F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
-plant "$F" <<'PYQ'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("? !variables.declaresEgress : variables.cilium)", "? false : variables.cilium)")
-assert m!=s, "mutation did not land"
-p.write_text(m)
-print("   refused every NetworkPolicy, the tenant's ingress ones included")
+print("   refused every NetworkPolicy write, the tenant's ingress ones included")
 PYQ
 run nonzero "kyverno: a tenant chart's ingress NetworkPolicy is refused" \
-  ./scripts/kyverno-test.sh
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("oldObject.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'eks-agent-platform'",
+            "oldObject.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') != ''")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   took any managed-by label for the operator's")
+PYQ
+run nonzero "kyverno: a tenant chart's own policy passes for the operator's" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        oldObject != null && has(oldObject.kind) &&\n"
+            "        oldObject.metadata.?labels[?'app.kubernetes.io/managed-by']",
+            "        object != null && has(object.kind) &&\n"
+            "        object.metadata.?labels[?'app.kubernetes.io/managed-by']")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read whose an object is off the object a delete does not carry")
+PYQ
+run nonzero "kyverno: a tenant deletes the operator's policy, read off an empty object" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.kind.group == 'cilium.io' &&\n          request.userInfo.username in [",
+            "        !(request.userInfo.username in [")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   skipped Cilium's writes of every kind, NetworkPolicies included")
+PYQ
+run nonzero "kyverno: Cilium's identity writes a tenant's egress NetworkPolicy" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          request.userInfo.username in [\n"
+            "            'system:serviceaccount:kube-system:cilium',\n"
+            "            'system:serviceaccount:kube-system:cilium-operator'\n"
+            "          ])\n",
+            "          (request.userInfo.username.endsWith(':cilium') ||\n"
+            "           request.userInfo.username.endsWith(':cilium-operator')))\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   skipped any ServiceAccount named after Cilium's, whatever its namespace")
+PYQ
+run nonzero "kyverno: a tenant's own cilium ServiceAccount passes for Cilium" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys,re
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"\n  matchConditions:\n(?:    .*\n|      .*\n)+", "\n", s, count=1)
+assert m!=s and "matchConditions" not in m, "mutation did not land"
+p.write_text(m)
+print("   dropped the match condition that skips Cilium's own writes")
+PYQ
+run nonzero "kyverno: Cilium publishing a tenant pod's endpoint waits on Kyverno" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        (request.operation == 'DELETE' && variables.namespaceController) ||\n", "")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   refused the namespace controller the operator's policies")
+PYQ
+run nonzero "kyverno: deleting a tenant's namespace stalls on the operator's policies" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        (request.operation == 'DELETE' && variables.namespaceController) ||\n",
+            "        variables.namespaceController ||\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted the namespace controller's every write, not its deletes alone")
+PYQ
+run nonzero "kyverno: the namespace controller rewrites the operator's policies" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        (request.operation == 'DELETE' && variables.namespaceController) ||\n",
+            "        (request.operation == 'DELETE' &&\n"
+            "          (variables.namespaceController || variables.garbageCollector)) ||\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   let the garbage collector delete what the operator owns")
+PYQ
+run nonzero "kyverno: the garbage collector deletes the operator's policies" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            ? variables.garbageCollector || variables.networkPolicy\n",
+            "            ? variables.networkPolicy\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   refused the garbage collector a pod's orphaned endpoint")
+PYQ
+run nonzero "kyverno: the garbage collector is refused an endpoint whose pod is gone" \
+  ./scripts/kyverno-test.sh "$FENCE"
+res $F
+
+F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            ? variables.garbageCollector || variables.networkPolicy\n",
+            "            ? true\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   let anyone delete a cilium.io object the operator does not own")
+PYQ
+run nonzero "kyverno: a tenant deletes a Cilium endpoint in its namespace unrefused" \
+  ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
 # The CLI reports a refusal as fail whether the policy denies or audits, so the

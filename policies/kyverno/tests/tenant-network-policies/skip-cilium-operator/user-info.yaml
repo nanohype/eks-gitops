@@ -1,0 +1,8 @@
+# Cilium's operator, updating the policies and Envoy configs it derives, which
+# the API server never sends to Kyverno either.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: skip-cilium-operator
+userInfo:
+  username: system:serviceaccount:kube-system:cilium-operator

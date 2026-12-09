@@ -1,0 +1,8 @@
+# Cilium's agent, whose cilium.io writes the API server never sends to Kyverno
+# (each row is a skip), and which is no more than a tenant for a NetworkPolicy.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: skip-cilium-agent
+userInfo:
+  username: system:serviceaccount:kube-system:cilium

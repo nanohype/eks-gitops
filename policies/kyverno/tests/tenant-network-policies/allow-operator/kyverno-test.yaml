@@ -50,5 +50,29 @@ results:
     isValidatingPolicy: true
     operation: UPDATE
     kind: NetworkPolicy
-    resources: [allow-all-egress]
+    resources: [tenant-egress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [tenant-ingress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: CiliumNetworkPolicy
+    resources: [gateway-egress]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [tenant-egress-deleted]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: CiliumNetworkPolicy
+    resources: [gateway-egress-deleted]
     result: pass
