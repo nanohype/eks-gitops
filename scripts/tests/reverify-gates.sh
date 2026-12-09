@@ -1657,6 +1657,45 @@ run 1 "kyverno: the policy refuses no pod" \
   ./scripts/kyverno-test.sh "$PODS"
 res $F
 
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.operation == 'UPDATE' &&\n          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", "        !(request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every operation")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller creates a pod under the proxy's account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            : request.kind.kind == 'Deployment' &&\n              object.spec.template.spec == oldObject.spec.template.spec))", "            : object.spec.template.spec == oldObject.spec.template.spec))", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every kind with a pod template")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller updates a ReplicaSet under the proxy's account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n          (request.kind.kind == 'Pod'", "          request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':ai-gateway-controller' &&\n          (request.kind.kind == 'Pod'", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read Envoy AI Gateway's controller in the request's namespace")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's annotation of the proxy is refused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
 F=policies/kyverno/tests/tenant-pod-service-accounts/cluster-resources.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys

@@ -160,3 +160,15 @@ results:
     kind: Pod
     resources: [sync-pod-relabelled]
     result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Pod
+    resources: [proxy-pod-x2k8q-annotated]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Deployment
+    resources: [envoy-alpha-gateway-annotated]
+    result: fail

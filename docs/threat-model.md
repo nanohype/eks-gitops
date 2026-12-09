@@ -599,6 +599,13 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Kubernetes controller that makes that kind from a template, each excepted for
   the kind it makes; and the vcluster syncer, in its own namespace
   (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster' ||"`).
+  Envoy AI Gateway's controller annotates the proxy's Pods and its Deployment's
+  pod template as an extproc config or its sidecar changes; its updates of a
+  Pod whose spec stays as it was, or of a Deployment whose pod template's spec
+  does, are skipped in a match condition, and its creates, its writes of any
+  other kind, and any update that changes what the pods run are refused with
+  everyone's
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"- name: not-ai-gateways-annotation"`).
   A kind another controller turns into pods, a KEDA ScaledJob among those the
   tenant sync role grants, is refused where that controller writes the Job or
   Pod. A tenant on the namespace tier cannot pass for the syncer: a pod under an
@@ -609,7 +616,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   writers, with Secrets of other types left alone
   (`policies/kyverno/tests/tenant-token-secrets/`). The pod suite runs its
   policy as a tenant's workload, its Applications, the operator, Envoy Gateway,
-  each of Kubernetes' workload controllers writing its own kind and another,
+  Envoy AI Gateway's controller and a tenant writing its annotations, each of
+  Kubernetes' workload controllers writing its own kind and another,
   the syncer in its own namespace and another's, and an account named like a
   controller's, over every kind it matches, under the runtime account, the
   Platform's accounts, a chart's own, the default and the field's deprecated
@@ -643,7 +651,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   alone, once Kyverno has registered the conditions on the policy's own webhook
   (`docs/runbooks/troubleshooting.md`, item 11). While Kyverno cannot answer, no
   token Secret is written in a tenant namespace, and no pod or workload under
-  another account but by the writers excepted, and everything else is.
+  another account but by the writers excepted, and everything else is. The
+  Kyverno CLI hands an update the same object as old and new, so no pod suite
+  row can show Envoy AI Gateway's controller changing what the pods run in an
+  update; its match condition holds that, and was evaluated against such
+  updates under the API server's own CEL compiler, but no committed gate runs
+  that evaluation.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

@@ -452,3 +452,41 @@ spec:
       containers:
         - name: app
           image: ghcr.io/nanohype/agent:1.0.0
+---
+# Envoy AI Gateway's controller annotating the proxy (annotateGatewayPods,
+# ai-gateway v1.3.0): a proxy Pod carrying the annotation it patches on, and
+# the proxy Deployment with the extproc config hash it rolls the pods with in
+# its pod template. Both name the proxy's account, as the pods they annotate do.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: proxy-pod-x2k8q-annotated
+  namespace: tenants-alpha
+  annotations:
+    aigateway.envoyproxy.io/uuid: 6f1c2a7e-0d4b-4c1e-9a3f-5b8e2d7c4a10
+spec:
+  serviceAccountName: alpha-gateway
+  containers:
+    - name: app
+      image: ghcr.io/nanohype/agent:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envoy-alpha-gateway-annotated
+  namespace: tenants-alpha
+spec:
+  selector:
+    matchLabels:
+      app: envoy-alpha-gateway-annotated
+  template:
+    metadata:
+      labels:
+        app: envoy-alpha-gateway-annotated
+      annotations:
+        aigateway.envoyproxy.io/extproc-config-hash: 9a2b4c6d
+    spec:
+      serviceAccountName: alpha-gateway
+      containers:
+        - name: app
+          image: ghcr.io/nanohype/agent:1.0.0
