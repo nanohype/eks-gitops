@@ -450,6 +450,34 @@ run nonzero "dashboard roots: the generator delivering dashboards/agent-platform
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# A consumer retries without end, so once its waits reach the cap, the cap is how
+# often it tries. With none the waits grow without bound, and with a day's a
+# consumer whose CRDs have arrived waits up to a day to sync. Each passed the
+# sync-wave gate while it held only the limit.
+F=applicationsets/kyverno-policies.yaml; mut $F
+python3 - "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            maxDuration: 3m\n", '            maxDuration: "0"\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   kyverno-policies.yaml: the consumer retry's cap removed")
+PY
+run nonzero "sync waves: a consumer retrying without end, uncapped" ./scripts/check-sync-waves.py
+res $F
+
+F=applicationsets/kyverno-policies.yaml; mut $F
+python3 - "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            maxDuration: 3m\n", "            maxDuration: 24h\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   kyverno-policies.yaml: the consumer retry capped at a day")
+PY
+run nonzero "sync waves: a consumer retrying without end, capped at a day" ./scripts/check-sync-waves.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F

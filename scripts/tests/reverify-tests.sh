@@ -6364,6 +6364,36 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "    elif isinstance(retry, Mapping) and backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n",
+    "    elif False:\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: hold a consumer retrying without end to its limit alone" test_sync_waves \
+  test_a_consumer_retrying_without_end_on_another_backoff
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "and backoff_of(retry) != backoff_of(CONSUMER_RETRY):\n",
+    'and retry["backoff"] != CONSUMER_RETRY["backoff"]:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: compare a consumer's backoff as written" test_sync_waves \
+  test_the_consumer_backoff_is_read_as_argo_cd_reads_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace('        replaced = sorted(written & {"syncOptions", "retry"})\n', "        replaced: list[str] = []\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
