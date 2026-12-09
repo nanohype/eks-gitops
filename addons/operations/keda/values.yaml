@@ -19,30 +19,10 @@ webhooks:
     - key: CriticalAddonsOnly
       operator: Exists
 
-# The chart reads each component's resources here, not under the component, and
-# names the metrics server metricServer in this map.
-resources:
-  operator:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
-  metricServer:
-    requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
-      cpu: 200m
-      memory: 256Mi
-  webhooks:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 200m
-      memory: 128Mi
+# Each component runs with the chart's own resources, in keda 2.21.1's
+# values.yaml under resources.operator, resources.metricServer and
+# resources.webhooks: it requests 100m CPU and 100Mi and is limited to 1 CPU and
+# 1000Mi. A smaller limit needs a source this catalog does not have.
 
 prometheus:
   operator:

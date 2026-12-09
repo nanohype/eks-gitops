@@ -31,13 +31,17 @@ tempo:
         path: /var/tempo/traces
       wal:
         path: /var/tempo/wal
+  # The chart's own sizing for the single binary, in tempo 3.2.1's values.yaml
+  # under tempo.resources. Every environment takes it, production's 720h
+  # retention included: a smaller figure needs a source this catalog does not
+  # have.
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
+      cpu: 1000m
+      memory: 4Gi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 2000m
+      memory: 6Gi
 
 # The claim names no StorageClass, so it takes the cluster's default, gp3
 # (addons/bootstrap/storage-classes). A class set here now would change the

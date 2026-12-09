@@ -175,6 +175,8 @@ EXPECTED = (
     # Every AWS account id a workflow reads is a secret masked first, and the
     # vendored mask script is the copy its record names.
     "test_workflow_id_masking",
+    # Every key the values files set is one its pinned chart declares or reads.
+    "test_values_keys",
 )
 
 # A floor well under the real count. It catches "discovery found almost nothing",

@@ -8,14 +8,18 @@ replicas: 2
 # bootstrap node. (#82)
 priorityClassName: system-cluster-critical
 
+# Karpenter's own figures for its controller: karpenter 1.15.1's values.yaml
+# under controller.resources, and the install in Karpenter's getting-started
+# guide (scripts/step08-apply-helm-chart.sh). A throttled or OOMKilled controller
+# stops provisioning nodes.
 controller:
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
+      cpu: 1
+      memory: 1Gi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 1
+      memory: 1Gi
 
 tolerations:
   - key: CriticalAddonsOnly
