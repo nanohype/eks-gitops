@@ -79,7 +79,7 @@ A ticket with no page beside it is one of these. The event is the earlier one, a
    ```
 
    Pods crash-looping or pending on every node mean Falco itself is down. Read `kubectl logs -n falco <pod> -c falco` for a driver or rules load failure.
-2. **Can the node agent reach it?** `addons/security/falco-resources/` admits `:8765` from the node the pod runs on, which is Cilium's `host` entity (the kubelet's probes and every pod on the host network), and from the node agent's `falco` job, and from nothing else. A Falco that is up and ready while the series is absent points at that policy, or at the agent:
+2. **Can the node agent reach it?** `addons/security/falco-resources/` admits `:8765` from the node the pod runs on, which is Cilium's `host` entity (the kubelet's probes, and any process or pod on the node's host network), and from the node agent's `falco` job, and from nothing else. A Falco that is up and ready while the series is absent points at that policy, or at the agent:
 
    ```bash
    kubectl get ciliumnetworkpolicy -n falco

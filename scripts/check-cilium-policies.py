@@ -29,8 +29,8 @@ WHAT IT HOLDS
       fromEndpoints nor fromEntities admits every source, and one without
       toPorts, or with an entry that names no port, admits every port.
     - fromEntities admits `host` alone: the node the pod runs on, which is its
-      kubelet's probes and every pod on its host network. Every other entity
-      reaches past the node.
+      kubelet's probes and any process or pod on its host network. Every other
+      entity reaches past the node.
     - Each fromEndpoints selector selects a pod template in the namespace it
       names (k8s:io.kubernetes.pod.namespace), or in the policy's own where it
       names none, which is how Cilium scopes it.
