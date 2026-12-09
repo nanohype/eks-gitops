@@ -453,11 +453,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   policy fails closed, so while Kyverno cannot answer nobody but Cilium writes
   these kinds in a tenant's namespace, and a tenant namespace's deletion waits
   for it; Cilium's own writes are skipped before the call, so its endpoint
-  updates for tenant pods carry on. Until Argo CD syncs a tenant's Applications as a ServiceAccount of the
-  tenant's own (sync impersonation, which landing-zone's Argo CD settings turn
-  on), they write as the application controller, which holds every verb, so a
-  tenant Application can bind itself any namespaced role; this policy holds the
-  network kinds whoever writes them.
+  updates for tenant pods carry on. Until Argo CD syncs a tenant's
+  Applications as a ServiceAccount of the tenant's own (sync impersonation,
+  which landing-zone's Argo CD settings turn on), they write as the
+  application controller, which holds every verb, so a tenant Application can
+  bind itself any namespaced role; this policy holds the network kinds whoever
+  writes them.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
