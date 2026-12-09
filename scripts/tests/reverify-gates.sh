@@ -60,6 +60,18 @@ NEW_FILES=()
 add_file() { NEW_FILES+=("$1"); }
 drop_file() { rm -f "$1"; }
 
+# plant <file...>: run the Python read from stdin against the files named, to
+# plant the defect a probe exists for. Every planting asserts that its edit
+# landed, since a chart bump or a pin that moved can take away the text it
+# searches for. One that misses leaves the tree as it was, and the gate run next
+# passes on a tree nobody planted anything in, which reads as the gate failing
+# to reject. So a planting that exits non-zero is recorded, and the `run` after
+# it reports the probe as a harness failure without running the gate.
+PLANT_FAILED=0
+plant() {
+  python3 - "$@" || PLANT_FAILED=1
+}
+
 restore_all() {
   local f
   for f in "${NEW_FILES[@]:-}"; do [ -n "$f" ] && rm -f "$f"; done
@@ -89,6 +101,11 @@ pass=0; fail=0
 # binary — a harness rule too broad is its own kind of wrong answer.
 run() {
   local want="$1" label="$2"; shift 2
+  if [ "$PLANT_FAILED" -ne 0 ]; then
+    PLANT_FAILED=0
+    printf "  HARNESS %-50s the defect did not land, so the gate was not run\n" "$label"
+    fail=$((fail+1)); return
+  fi
   "$@" >"$OUT" 2>&1
   local rc=$?
   if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
@@ -155,23 +172,23 @@ echo "── Known-bad fed in: every gate must REJECT ──"
 
 
 
-# Both readiness-checker pins, at whatever version the chart pin sets them to:
-# the test hook's top-level block and the webhooksCleanup hook's image. Matched
+# Both readiness-checker pins, the test hook's top-level block and the
+# webhooksCleanup hook's image, moved to a tag that moves. Deleting them unpins
+# nothing any more: since chart 3.10, kyverno sets the tag to its own
+# appVersion, so the render stays pinned and the gate is right to pass. Matched
 # by shape rather than by version, so a chart bump that moves the pins leaves
-# this mutation landing rather than searching for a version the file does not
-# carry.
+# this mutation landing.
 F=addons/security/kyverno/values.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,re,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-pin=r"  image:\n    tag: v\d+\.\d+\.\d+\n"
-m=re.sub(r"\ntest:\n"+pin, "\n", s, count=1)
-m=re.sub(r"(\nwebhooksCleanup:\n(?:  [^\n]*\n)*?)"+pin, r"\1", m, count=1)
-left=re.findall(r"^(?:test|webhooksCleanup):\n(?:  [^\n]*\n)*", m, re.M)
-assert m!=s and s.count("tag: v")-m.count("tag: v")==2 and not any("tag:" in b for b in left), "mutation did not land"
+pin=r"(\n(?:test|webhooksCleanup):\n(?:  [^\n]*\n)*?  image:\n    tag: )v\d+\.\d+\.\d+\n"
+m,n=re.subn(pin, r"\1latest\n", s)
+assert n==2, f"mutation did not land: {n} of the 2 readiness-checker pins moved"
 p.write_text(m)
+print("   both readiness-checker hooks on tag latest")
 PY
-run nonzero "image-pins: unpinned readiness-checker" ./scripts/check-image-pins.py
+run nonzero "image-pins: a readiness-checker on a moving tag" ./scripts/check-image-pins.py
 res $F
 
 # What the gate cannot read is not therefore absent, and the two ways it can
@@ -184,7 +201,7 @@ res $F
 # its `sha256:<hex>` tail — a single-segment shape a declaration by that name
 # passed over.
 F=addons/networking/external-dns/values.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 a="podAnnotations:\n"
@@ -209,7 +226,7 @@ run nonzero "image-pins: a chart that did not render cannot report a clean fleet
 res $F
 
 F=applicationsets/addons-agent-operator.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("oci://ghcr.io/nanohype/eks-agent-platform/charts/operator",
@@ -229,7 +246,7 @@ res $F
 # check would also catch, while repointing one leaves every other manager
 # matching, which is the shape a pooled check reports as covered.
 F=renovate.json; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]); c=json.loads(p.read_text())
 c["pip-compile"]["managerFilePatterns"]=["/^locks/requirements\\.txt$/"]
@@ -240,7 +257,7 @@ run nonzero "renovate-coverage: pip-compile reaches no file" ./scripts/check-ren
 res $F
 
 F=renovate.json; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]); c=json.loads(p.read_text())
 c["customManagers"][0]["managerFilePatterns"]=["/^nowhere/[^/]+$/"]
@@ -254,7 +271,7 @@ res $F
 # record scripts/renovate-manager-defaults.json holds is what makes these
 # provable offline, and configuring one is how a repo narrows what it reads.
 F=renovate.json; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]); c=json.loads(p.read_text())
 c["github-actions"]={"managerFilePatterns":["/^workflows/[^/]+\\.ya?ml$/"]}
@@ -270,7 +287,7 @@ res $F
 F=.github/workflows/ci.yml; mut $F
 add_file requirements-dev.txt
 printf 'pytest==8.4.2\nhypothesis==6.140.3\n' > requirements-dev.txt
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 a="          pip install --require-hashes -r requirements.txt"
@@ -292,7 +309,7 @@ res $F
 F=.github/workflows/ci.yml; mut $F
 add_file .ruby-version
 printf '3.4.1\n' > .ruby-version
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 a="      - name: No unfilled placeholders in deploy config\n"
@@ -327,7 +344,7 @@ run 2 "renovate-coverage: the version file a setup step names is gone" \
 res $F
 
 F=addons/ai-platform/agent-platform/base/platform.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("      modelId: us.anthropic.claude-sonnet-5",
@@ -345,7 +362,7 @@ res $F
 # the destination it asked for. The rule and the policy never name each other,
 # so nothing else in this tree can see it.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("        severity: page\n", "        severity: urgent\n", 1)
@@ -359,7 +376,7 @@ res $F
 
 # The other direction, and the one that rots: a destination nothing reaches.
 F=dashboards/base/alerting/notification-policy.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("      - receiver: platform-page\n", "      - receiver: platform-paige\n", 1)
@@ -376,7 +393,7 @@ res $F
 # rules are labelled, the routes match, the contact points are declared. What a
 # cluster receives is the rule groups and nothing to match them against.
 F=dashboards/base/kustomization.yaml; mut $F
-python3 - "$F" <<'PYX'
+plant "$F" <<'PYX'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("  - alerting/notification-policy.yaml\n", "", 1)
@@ -393,7 +410,7 @@ res $F
 # rule groups to hub clusters on the floor tier too, where dashboards/base and
 # its routing tree never land.
 F=applicationsets/dashboards.yaml; mut $F
-python3 - "$F" <<'PYH'
+plant "$F" <<'PYH'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("                  observability/tier: full\n                  environment: hub\n", "                  environment: hub\n", 1)
@@ -409,7 +426,7 @@ res $F
 # are held to the generators: one deleted takes its root off every cluster, and
 # the gates reading the roots refuse rather than read one fewer.
 F=applicationsets/dashboards.yaml; mut $F
-python3 - "$F" <<'PYD'
+plant "$F" <<'PYD'
 import pathlib,sys,yaml
 p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
 gone=doc["spec"]["generators"].pop(0)
@@ -423,7 +440,7 @@ run nonzero "dashboard roots: the generator delivering dashboards/base is delete
 res $F
 
 F=applicationsets/dashboards.yaml; mut $F
-python3 - "$F" <<'PYD'
+plant "$F" <<'PYD'
 import pathlib,sys,yaml
 p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
 gone=doc["spec"]["generators"].pop(1)
@@ -437,7 +454,7 @@ run nonzero "dashboard roots: the generator delivering dashboards/hub is deleted
 res $F
 
 F=applicationsets/dashboards.yaml; mut $F
-python3 - "$F" <<'PYD'
+plant "$F" <<'PYD'
 import pathlib,sys,yaml
 p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
 gone=doc["spec"]["generators"].pop(2)
@@ -455,7 +472,7 @@ res $F
 # consumer whose CRDs have arrived waits up to a day to sync. Each passed the
 # sync-wave gate while it held only the limit.
 F=applicationsets/kyverno-policies.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("            maxDuration: 3m\n", '            maxDuration: "0"\n', 1)
@@ -467,7 +484,7 @@ run nonzero "sync waves: a consumer retrying without end, uncapped" ./scripts/ch
 res $F
 
 F=applicationsets/kyverno-policies.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("            maxDuration: 3m\n", "            maxDuration: 24h\n", 1)
@@ -481,7 +498,7 @@ res $F
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
-python3 - "$F" <<'PYX'
+plant "$F" <<'PYX'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("budget burning slowest (10% in 3d)", "budget burning (100% over 3d)", 1)
@@ -499,7 +516,7 @@ res $F
 # they burn against does not, and every figure is then anchored to a document no
 # cluster receives.
 F=dashboards/base/kustomization.yaml; mut $F
-python3 - "$F" <<'PYZ'
+plant "$F" <<'PYZ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("  - platform/agent-operator.yaml\n", "", 1)
@@ -516,7 +533,7 @@ res $F
 # and the ExternalSecrets record SecretSyncedError on an object nothing in the
 # install path reads.
 F=addons/bootstrap/secret-stores/cluster-secret-store.yaml; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("  name: aws-secrets-manager\n", "  name: aws-sm\n", 1)
@@ -532,7 +549,7 @@ res $F
 # error: the build exits 0 and emits the base, so every cluster keeps us-west-2
 # and looks its secrets up in the wrong region.
 F=applicationsets/secret-stores.yaml; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("                name: aws-secrets-manager\n",
@@ -548,7 +565,7 @@ res $F
 # The published half. A contract that has drifted from the manifest is worse
 # than none, because the repositories asserting against it pass.
 F=contracts/secret-store.json; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys,json
 p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text())
 d["clusterSecretStore"]["name"]="aws-secretsmanager"
@@ -564,7 +581,7 @@ res $F
 # configured for, and at the one ArgoCD ships with the repo-server refuses to
 # generate the Application at all.
 F=contracts/repo-server.json; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace('"maxCombinedDirectoryManifestsSize": "20M"',
@@ -580,16 +597,21 @@ res $F
 # The shape a Renovate pull request has. Moving the tag changes what the
 # repo-server would combine, and the recorded measurement was taken against the
 # tag that was there before — so a bump that grows the directory past the
-# ceiling has to land its new size in the same diff.
+# ceiling has to land its new size in the same diff. The pin is found by shape
+# and moved by one patch release, so a bump that moves it leaves this mutation
+# landing.
 F=applicationsets/argo-workflows-crds.yaml; mut $F
-python3 - "$F" <<'PYQ'
-import pathlib,sys
+plant "$F" <<'PYQ'
+import pathlib,re,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("targetRevision: argo-workflows-1.0.23",
-            "targetRevision: argo-workflows-1.0.24", 1)
+pin=re.compile(r"^(\s*targetRevision: \S*?)(\d+)\.(\d+)\.(\d+)$", re.M)
+found=pin.findall(s)
+assert len(found)==1, f"mutation did not land: {len(found)} version pins, not one"
+_, major, minor, patch = found[0]
+m=pin.sub(lambda g: f"{g.group(1)}{major}.{minor}.{int(patch)+1}", s, count=1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   moved the pin and left the measurement where it was")
+print(f"   moved the pin from {major}.{minor}.{patch} to {major}.{minor}.{int(patch)+1} and left the measurement where it was")
 PYQ
 run nonzero "directory-manifest-size: a pin moves away from what was measured" \
   ./scripts/check-directory-manifest-size.py
@@ -598,7 +620,7 @@ res $F
 # A directory source nothing bounds. The Application is valid in every way the
 # rest of this repository can check and produces nothing on a cluster.
 F=scripts/directory-sources.json; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys,json
 p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text())
 d["sources"].pop("argo-workflows-crds")
@@ -615,7 +637,7 @@ res $F
 # the newer spelling — the private-subnet list on a load balancer the controller
 # puts on public subnets.
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("(!variables.isIngress && variables.internalannotation == 'false') ? 'internet-facing' :\n        ",
@@ -632,7 +654,7 @@ res $F
 # skip is satisfied by the policy never running, and the CLI counts those as
 # passes.
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("variables.lbclass == 'service.k8s.aws/nlb' || variables.lbtype == 'nlb-ip' ||",
@@ -648,7 +670,7 @@ res $F
 # The policy stops reading an input the controller still decides on. Renamed
 # rather than deleted: an annotation nobody sets is the same silence.
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F
-python3 - "$F" <<'PYQ'
+plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("aws-load-balancer-internal", "aws-load-balancer-private")
@@ -662,15 +684,20 @@ res $F
 
 # The shape a Renovate pull request has. Moving the chart pin moves the
 # controller, and every symbol in the record was derived from the version that
-# was there before.
+# was there before. The pin is found by shape and moved by one patch release, so
+# a bump that moves it leaves this mutation landing.
 F=applicationsets/addons-networking.yaml; mut $F
-python3 - "$F" <<'PYQ'
-import pathlib,sys
+plant "$F" <<'PYQ'
+import pathlib,re,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace('chartVersion: "3.5.0"', 'chartVersion: "3.6.0"', 1)
+pin=re.compile(r'(chart: aws-load-balancer-controller\n\s*chartVersion: "?)(\d+)\.(\d+)\.(\d+)')
+found=pin.findall(s)
+assert len(found)==1, f"mutation did not land: {len(found)} controller chart pins, not one"
+_, major, minor, patch = found[0]
+m=pin.sub(lambda g: f"{g.group(1)}{major}.{minor}.{int(patch)+1}", s, count=1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   moved the controller chart pin and left the derivation where it was")
+print(f"   moved the controller chart pin from {major}.{minor}.{patch} to {major}.{minor}.{int(patch)+1} and left the derivation where it was")
 PYQ
 run nonzero "lb-scheme-inputs: the controller moves and the derivation does not" \
   ./scripts/check-lb-scheme-inputs.py
@@ -681,7 +708,7 @@ run nonzero "env-coverage: deleted hub delta" ./scripts/check-env-coverage.py
 res $F
 
 F=policies/kyverno/best-practices/base/require-labels.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("apiVersion: policies.kyverno.io/v1","apiVersion: policies.kyverno.io/vBOGUS",1)
@@ -811,7 +838,7 @@ done
 # rc=1) and that proof is recorded in the report, not re-run here.
 
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("alb.ingress.kubernetes.io/subnets","alb.ingress.kubernetes.io/subnets-MUT",1)
@@ -826,7 +853,7 @@ res $F
 # asserts the behaviour. Turned off in the base, admission returns the pod with
 # the tag it arrived with.
 F=policies/kyverno/supply-chain/base/verify-images.yaml; mut $F
-python3 - "$F" <<'PY'
+plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("    mutateDigest: true\n", "    mutateDigest: false\n", 1)
