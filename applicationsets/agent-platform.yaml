@@ -84,11 +84,13 @@ spec:
           # cluster it can sync before that CRD exists, and a dry run of the
           # missing kind would fail the whole sync, so the dry run is skipped.
           - SkipDryRunOnMissingResource=true
-        # Ten retries, 5s doubling to a 3m cap: about 17 minutes for the
-        # provider to install that CRD. Automated sync does not retry a revision
-        # whose last sync failed, so a budget that runs out waits for a commit.
+        # Retried without end, 5s doubling to a 3m cap, until the provider has
+        # installed that CRD. Refresh makes each attempt sync the newest revision,
+        # so a commit that fixes the sync lands on the next attempt rather than
+        # waiting behind an operation that never ends.
         retry:
-          limit: 10
+          limit: -1
+          refresh: true
           backoff:
             duration: 5s
             factor: 2

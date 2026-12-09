@@ -6311,7 +6311,7 @@ assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "sync waves: retry without Argo CD's backoff cap" test_sync_waves \
-  test_the_consumer_retry_is_about_seventeen_minutes
+  test_ten_retries_are_about_seventeen_minutes
 res $F
 
 edit $F <<'PY'
@@ -6323,7 +6323,7 @@ p.write_text(m)
 PY
 rejects "sync waves: wait the second backoff before the first retry" test_sync_waves \
   test_the_five_retries_every_appset_carried \
-  test_the_consumer_retry_is_about_seventeen_minutes
+  test_ten_retries_are_about_seventeen_minutes
 res $F
 
 edit $F <<'PY'
@@ -6351,12 +6351,13 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("    if budget < CONSUMER_RETRY_SECONDS:\n", "    if budget < 0:\n", 1)
+m = s.replace("    if budget != math.inf:\n", "    if False:\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "sync waves: let a consumer retry for less than the budget" test_sync_waves \
+rejects "sync waves: let a consumer's retries end" test_sync_waves \
   test_a_consumer_with_the_old_retry \
+  test_a_consumer_with_the_bounded_retry_it_carried \
   test_a_consumer_with_no_retry_at_all
 res $F
 
@@ -6386,7 +6387,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("            if not field_ref:\n                return None\n", "            if not field_ref:\n                continue\n", 1)
+m = s.replace("                if not field_ref:\n                    raise _Unread\n", "                if not field_ref:\n                    continue\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -6403,6 +6404,167 @@ p.write_text(m)
 PY
 rejects "sync waves: take a removed syncPolicy for an untouched one" test_sync_waves \
   test_a_template_patch_that_removes_or_is_not_a_policy
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            out = out + sequence(depth)\n", "            sequence(depth)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read only a conditional's first arm" test_sync_waves \
+  test_the_keys_are_those_any_arm_writes \
+  test_each_arm_is_parsed_on_its_own
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                return out if final else out + [[]]\n", "                return out\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: always render one arm of a conditional with no else" test_sync_waves \
+  test_an_arm_left_out_can_move_the_lines_after_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for lines in renderings:\n", "    for lines in renderings[:1]:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read one rendering of a conditional patch" test_sync_waves \
+  test_the_keys_are_those_any_arm_writes \
+  test_each_arm_is_parsed_on_its_own \
+  test_an_arm_left_out_can_move_the_lines_after_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("(?<!-)", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a right-trimmed conditional as its arms" test_sync_waves \
+  test_what_is_not_read_as_a_conditional
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if final:\n                raise _Unread\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read an arm after a conditional's else" test_sync_waves \
+  test_a_conditional_that_does_not_close
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if depth == 0:\n                    raise _Unread\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: stop reading a patch at an arm no conditional opened" test_sync_waves \
+  test_a_conditional_that_does_not_close
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if depth:\n            raise _Unread\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a conditional that never closes" test_sync_waves \
+  test_a_conditional_that_does_not_close
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if len(out) * len(choices) > PATCH_RENDERINGS_READ:\n", "                if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: parse every rendering however many there are" test_sync_waves \
+  test_the_renderings_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if len(out) * len(choices) > PATCH_RENDERINGS_READ:\n",
+              "                if len(out) * len(choices) >= PATCH_RENDERINGS_READ:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: refuse a patch with exactly the renderings read" test_sync_waves \
+  test_the_renderings_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    limit = int(retry["limit"])\n',
+              '    limit = int(retry["limit"])\n    if limit < 0:\n        return math.inf\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a retry without end without its backoff" test_sync_waves \
+  test_a_retry_without_end_states_its_backoff_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if retry.get("refresh") is True:\n', "        if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: let a retry without end go without refresh" test_sync_waves \
+  test_a_retry_without_end_that_does_not \
+  test_a_template_patch_writing_other_keys_is_read_through
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            unbounded = int(retry["limit"]) < 0\n', '            unbounded = int(retry["limit"]) <= 0\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: hold a retry that makes none to refresh" test_sync_waves \
+  test_a_retry_that_ends_needs_no_refresh
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if "retry" in written:\n', "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a refresh past a templatePatch that writes the retry" test_sync_waves \
+  test_a_template_patch_writing_the_retry
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            written = patched_policy_keys(patch)\n            if written is None:\n",
+              "            written = patched_policy_keys(patch) or set()\n            if written is None:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: read a refresh past a templatePatch it cannot read" test_sync_waves \
+  test_a_template_patch_that_cannot_be_read
 res $F
 
 edit $F <<'PY'
