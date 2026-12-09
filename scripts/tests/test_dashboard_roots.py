@@ -127,6 +127,16 @@ class EveryRootAndWhereItLands(Planted):
         self.assertEqual(raised.exception.code, roots.gatelib.CANNOT_RUN)
         self.assertIn("gone.yaml does not exist", out.getvalue())
 
+    def test_a_root_in_the_tree_no_generator_delivers_is_refused(self):
+        for name in ("base", "hub"):
+            (self.tree / "dashboards" / name / "kustomization.yaml").write_text("resources: []\n")
+        out = self.refused(appset(generator(FULL, "dashboards/base")))
+        self.assertIn(
+            "dashboards/hub is a kustomize root no generator in dashboards.yaml delivers", out
+        )
+        both = appset(generator(FULL, "dashboards/base"), generator(HUB, "dashboards/hub"))
+        self.assertEqual([r.name for r in self.read(both)], ["dashboards/base", "dashboards/hub"])
+
     def test_one_applicationset_and_only_one_delivers_the_roots(self):
         out = self.refused({"kind": "ConfigMap"})
         self.assertIn("holds 0 ApplicationSets", out)
