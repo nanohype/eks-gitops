@@ -81,7 +81,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
-  test_alert_rule_tests test_values_keys test_cilium_policies)
+  test_alert_rule_tests test_values_keys test_cilium_policies
+  test_secret_store_refs)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -114,6 +115,16 @@ rejects() {
   local label="$1" modules=() only=() t rc alone whole
   IFS=, read -ra modules <<<"$2"
   shift 2
+  # A module outside ALL_MODULES is one the clean-tree check never ran, so its
+  # suite may be red before anything is planted, and a red suite rejects every
+  # mutant. A probe names only modules that check found green.
+  for t in "${modules[@]}"; do
+    case " ${ALL_MODULES[*]} " in
+      *" $t "*) ;;
+      *) printf "  HARNESS %-56s %s is not in ALL_MODULES, so the clean tree never ran it\n" "$label" "$t"
+         fail=$((fail+1)); return ;;
+    esac
+  done
   # An identifier carries no glob or regex metacharacter, so the selection
   # below and the FAIL: lines read after it both match the name exactly.
   for t in "$@"; do
