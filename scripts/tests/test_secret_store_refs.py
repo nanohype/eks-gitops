@@ -30,13 +30,38 @@ gate = load("check-secret-store-refs")
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 
-def store(name="aws-secrets-manager", api="external-secrets.io/v1", kind="ClusterSecretStore"):
+def refusing(key, value):
+    """A condition admitting every namespace that does not carry `key: value`."""
     return {
-        "apiVersion": api,
-        "kind": kind,
-        "metadata": {"name": name},
-        "spec": {"provider": {"aws": {"service": "SecretsManager", "region": "us-west-2"}}},
+        "namespaceSelector": {
+            "matchExpressions": [{"key": key, "operator": "NotIn", "values": [value]}]
+        }
     }
+
+
+# The pair the shipped store carries: a namespace lacking either tenant label.
+NOT_A_TENANT = [
+    refusing("app.kubernetes.io/managed-by", "eks-agent-platform"),
+    refusing("app.kubernetes.io/component", "tenant"),
+]
+
+# The labels the shipped tenant fence selects a tenant's namespace by.
+TENANT = {
+    "app.kubernetes.io/managed-by": "eks-agent-platform",
+    "app.kubernetes.io/component": "tenant",
+}
+
+
+def store(
+    name="aws-secrets-manager",
+    api="external-secrets.io/v1",
+    kind="ClusterSecretStore",
+    conditions=NOT_A_TENANT,
+):
+    spec: dict = {"provider": {"aws": {"service": "SecretsManager", "region": "us-west-2"}}}
+    if conditions is not None:
+        spec["conditions"] = conditions
+    return {"apiVersion": api, "kind": kind, "metadata": {"name": name}, "spec": spec}
 
 
 def external_secret(name, store_name="aws-secrets-manager", api="external-secrets.io/v1"):
@@ -51,7 +76,12 @@ def external_secret(name, store_name="aws-secrets-manager", api="external-secret
     }
 
 
-def appset(name, target_name="aws-secrets-manager", target_kind="ClusterSecretStore"):
+def appset(
+    name,
+    target_name="aws-secrets-manager",
+    target_kind="ClusterSecretStore",
+    patch="- op: replace\n  path: /spec/x\n  value: y",
+):
     return {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "ApplicationSet",
@@ -65,7 +95,7 @@ def appset(name, target_name="aws-secrets-manager", target_kind="ClusterSecretSt
                             "patches": [
                                 {
                                     "target": {"kind": target_kind, "name": target_name},
-                                    "patch": "- op: replace\n  path: /spec/x\n  value: y",
+                                    "patch": patch,
                                 }
                             ]
                         },
@@ -294,6 +324,218 @@ class TheVerdict(unittest.TestCase):
         rc, out, _ = self.verdict([store()], contract=self.contract_for())
         self.assertEqual(rc, gate.gatelib.CANNOT_RUN, out)
         self.assertIn("read no consumer", out)
+
+
+class TheStoreRefusesATenant(TheVerdict):
+    """A tenant naming the cluster store reads whatever its controller can.
+
+    External Secrets admits a namespace that any one condition matches, so each
+    condition is held to the tenant fence's selector on its own, and the store
+    must still admit the namespaces this catalog's own consumers run in.
+    """
+
+    def judge(self, conditions, appsets=()):
+        docs = [store(conditions=conditions), external_secret("a")]
+        return self.verdict(docs, appsets=appsets, contract=self.contract_for())[:2]
+
+    def test_the_shipped_fence_names_the_tenant_labels(self):
+        self.assertEqual(gate.tenant_labels(gate.TENANT_FENCE), TENANT)
+
+    def test_a_store_without_conditions_admits_every_namespace(self):
+        absent: list[list[dict] | None] = [None, []]
+        for conditions in absent:
+            with self.subTest(conditions=conditions):
+                rc, out = self.judge(conditions)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("declares no conditions", out)
+
+    def test_one_condition_the_tenant_labels_pass_is_reported(self):
+        """Either condition alone would admit a tenant's namespace."""
+        weakened: list[dict] = [
+            refusing("app.kubernetes.io/managed-by", "helm"),
+            refusing("app.kubernetes.io/team", "tenant"),
+            {"namespaceSelector": {}},
+        ]
+        for weak in weakened:
+            with self.subTest(condition=weak):
+                rc, out = self.judge([NOT_A_TENANT[0], weak])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("condition 1 admits a namespace carrying the labels", out)
+                self.assertNotIn("condition 0", out)
+
+    def test_a_condition_naming_namespaces_is_reported(self):
+        for named in ({"namespaces": ["monitoring"]}, {"namespaceRegexes": ["^monitoring$"]}):
+            with self.subTest(condition=named):
+                rc, out = self.judge([*NOT_A_TENANT, named])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("condition 2 admits namespaces by name", out)
+
+    def test_an_operator_no_selector_has_is_reported(self):
+        typo = {
+            "namespaceSelector": {
+                "matchExpressions": [
+                    {
+                        "key": "app.kubernetes.io/component",
+                        "operator": "Notin",
+                        "values": ["tenant"],
+                    }
+                ]
+            }
+        }
+        rc, out = self.judge([NOT_A_TENANT[0], typo])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("condition 1 has a requirement whose operator", out)
+
+    def test_conditions_admitting_no_unlabelled_namespace_are_reported(self):
+        """Refusing every tenant by admitting only a label nothing carries."""
+        only = {"namespaceSelector": {"matchLabels": {"app.kubernetes.io/component": "platform"}}}
+        rc, out = self.judge([only])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("admit no namespace that carries no label", out)
+        self.assertNotIn("admits a namespace carrying the labels", out)
+
+    def test_a_condition_selecting_nothing_admits_nothing(self):
+        rc, out = self.judge([*NOT_A_TENANT, {}, "not a condition"])
+        self.assertEqual(rc, 0, out)
+
+    def test_a_requirement_rules_a_tenant_out_only_on_the_tenants_own_labels(self):
+        rules_out = [
+            {"matchLabels": {"app.kubernetes.io/component": "platform"}},
+            {
+                "matchExpressions": [
+                    {"key": "app.kubernetes.io/component", "operator": "In", "values": ["x"]}
+                ]
+            },
+            {
+                "matchExpressions": [
+                    {
+                        "key": "app.kubernetes.io/component",
+                        "operator": "NotIn",
+                        "values": ["tenant"],
+                    }
+                ]
+            },
+            {
+                "matchExpressions": [
+                    {"key": "app.kubernetes.io/component", "operator": "DoesNotExist"}
+                ]
+            },
+            {
+                "matchExpressions": [
+                    {"key": "app.kubernetes.io/team", "operator": "Exists"},
+                    {
+                        "key": "app.kubernetes.io/managed-by",
+                        "operator": "NotIn",
+                        "values": ["eks-agent-platform"],
+                    },
+                ]
+            },
+        ]
+        lets_in = [
+            {},
+            {"matchLabels": {"app.kubernetes.io/component": "tenant"}},
+            {"matchLabels": {"app.kubernetes.io/team": "platform"}},
+            {
+                "matchExpressions": [
+                    {"key": "app.kubernetes.io/component", "operator": "In", "values": ["tenant"]}
+                ]
+            },
+            {
+                "matchExpressions": [
+                    {"key": "app.kubernetes.io/component", "operator": "NotIn", "values": ["x"]}
+                ]
+            },
+            {"matchExpressions": [{"key": "app.kubernetes.io/component", "operator": "Exists"}]},
+            {"matchExpressions": [{"key": "app.kubernetes.io/team", "operator": "DoesNotExist"}]},
+        ]
+        for selector in rules_out:
+            with self.subTest(rules_out=selector):
+                self.assertTrue(gate.rules_out(selector, TENANT))
+        for selector in lets_in:
+            with self.subTest(lets_in=selector):
+                self.assertFalse(gate.rules_out(selector, TENANT))
+
+    def test_one_condition_refusing_the_pair_passes(self):
+        """Stricter than the shipped pair: it refuses the operator's own
+        namespace too, which nothing here holds against it."""
+        both = {
+            "namespaceSelector": {
+                "matchExpressions": [
+                    *NOT_A_TENANT[0]["namespaceSelector"]["matchExpressions"],
+                    *NOT_A_TENANT[1]["namespaceSelector"]["matchExpressions"],
+                ]
+            }
+        }
+        rc, out = self.judge([both])
+        self.assertEqual(rc, 0, out)
+
+    def test_a_patch_reaching_the_conditions_is_reported(self):
+        for patch in (
+            "- op: remove\n  path: /spec/conditions",
+            "- op: replace\n  path: /spec/conditions/0/namespaceSelector\n  value: {}",
+            "- op: add\n  path: /spec/conditions/-\n  value: {namespaces: [tenants-a]}",
+            "- op: replace\n  path: /spec\n  value: {}",
+            "- op: move\n  from: /spec/conditions/1\n  path: /metadata/annotations/x",
+            "spec:\n  conditions: []",
+            "spec:\n  $patch: replace",
+            "spec: none",
+            "- op: [",
+            "- not an op",
+            "a scalar",
+            None,
+        ):
+            with self.subTest(patch=patch):
+                rc, out = self.judge(NOT_A_TENANT, appsets=[appset("s", patch=patch)])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("a kustomize patch on the ClusterSecretStore can change", out)
+
+    def test_a_patch_elsewhere_on_the_store_is_not_reported(self):
+        for patch in (
+            "- op: replace\n  path: /spec/provider/aws/region\n  value: eu-west-1",
+            "- op: replace\n  path: /spec/conditionsAside\n  value: x\n- {}",
+            "spec:\n  provider: {aws: {region: eu-west-1}}",
+        ):
+            with self.subTest(patch=patch):
+                rc, out = self.judge(NOT_A_TENANT, appsets=[appset("s", patch=patch)])
+                self.assertEqual(rc, 0, out)
+
+    def test_a_namespaced_stores_patch_is_not_the_cluster_stores(self):
+        docs = [store(), store(kind="SecretStore"), external_secret("a")]
+        rc, out, _ = self.verdict(
+            docs,
+            appsets=[appset("s", target_kind="SecretStore", patch="- op: remove\n  path: /spec")],
+            contract=self.contract_for(),
+        )
+        self.assertEqual(rc, 0, out)
+
+    def test_the_store_is_read_out_of_the_document_declaring_it(self):
+        """Its file can hold other documents, and a store read as nothing is
+        one with no conditions, which is refused."""
+        path = pathlib.Path(tempfile.mkdtemp()) / "stores.yaml"
+        path.write_text(
+            yaml.safe_dump_all([{"kind": "ConfigMap", "metadata": {"name": "x"}}, store()])
+        )
+        self.assertEqual(gate.declared_store(path, "aws-secrets-manager"), store())
+        self.assertEqual(gate.declared_store(path, "another"), {})
+        self.assertIn("declares no conditions", gate.condition_problems({}, path, TENANT)[0])
+
+    def test_a_fence_selecting_no_namespace_by_label_cannot_run(self):
+        """Without the fence's labels there is no tenant to hold the store to."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        unselecting = root / "fence.yaml"
+        unselecting.write_text(
+            yaml.safe_dump({"kind": "ValidatingPolicy", "spec": {"matchConstraints": {}}})
+        )
+        for fence in (unselecting, root / "absent.yaml"):
+            with self.subTest(fence=fence.name):
+                saved = gate.TENANT_FENCE
+                gate.TENANT_FENCE = fence
+                try:
+                    rc, out = self.judge(NOT_A_TENANT)
+                finally:
+                    gate.TENANT_FENCE = saved
+                self.assertEqual(rc, gate.gatelib.CANNOT_RUN, out)
+                self.assertIn("selects no namespace by label", out)
 
 
 HOSTILE = "AKIAIOSFODNN7EXAMPLE/wJalrXUtnFEMI+K7MDENG+bPxRfiCY"

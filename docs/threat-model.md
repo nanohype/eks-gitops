@@ -283,6 +283,18 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`applicationsets/addons-agent-operator.yaml:"eks.amazonaws.com/role-arn: '{{ index .metadata.annotations "eks-agent-platform/operator-role-arn" }}'"`).
   `no-placeholders.sh` blocks the JVM `changeit` default and `FILL_ME`-class
   sentinels from shipping as config.
+- **Elevation of privilege — a tenant naming the cluster store.** The External
+  Secrets controller reads Secrets Manager with one identity for every
+  namespace, so an ExternalSecret in an agent-platform tenant's namespace naming
+  the cluster store would read any secret that identity can, another tenant's
+  included. Mitigated: the store's conditions admit every namespace but one
+  carrying both of the labels the tenant fence selects a tenant's namespace by
+  (`addons/bootstrap/secret-stores/cluster-secret-store.yaml:"values: [eks-agent-platform]"`),
+  and the secret-store gate holds each condition to that fence's selector, and
+  fails an ApplicationSet patch that reaches them
+  (`scripts/check-secret-store-refs.py:"def rules_out("`). A tenant's secret
+  material comes from its own role, scoped to its own prefix, never through the
+  cluster store.
 - **Residual** — the architecture is backstopped by an enforced scan: a
   **gitleaks** job scans the working tree on every PR and push (`ci.yml`
   `secrets` job), failing the build on a committed credential — so a raw secret

@@ -130,7 +130,7 @@ task validate:policy-admission     # Prove no addon is denied by the Deny-tier K
 task validate:pod-security         # Every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it
 task validate:druid-runtime        # The catalog's Druid chart renders what Druid needs to run: whole properties lines, numbers where Druid binds one, the peon log container, the root log level, TLS hosts
 task validate:externalsecret-keys  # Each ExternalSecret names its remote secret once, and the delivering appset patches it
-task validate:secret-store-refs    # Every secret-store reference names the one store this catalog declares, and the published contract states it
+task validate:secret-store-refs    # Every secret-store reference names the one store this catalog declares, the store admits no agent-platform tenant's namespace, and the published contract states it
 task validate:directory-manifest-size # Every directory-source Application fits the repo-server's combined-manifest ceiling
 task validate:lb-scheme-inputs     # Every input the AWS LB Controller decides a scheme on is one the injection policy reads
 task validate:dashboards           # grafana.com dashboards exist at their pinned revision and are AMG-saveable

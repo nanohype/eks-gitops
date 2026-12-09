@@ -192,6 +192,141 @@ echo
 
 echo "── One behaviour reverted at a time; the suite must name it ──"
 
+# The store admits no tenant's namespace. Each probe weakens how its conditions
+# are read, and the tests that plant the weakness it lets through must fail.
+F=scripts/check-secret-store-refs.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if key not in tenant:\n            continue\n",
+              "        if key not in tenant:\n            return True\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: take a requirement on a label a tenant lacks as refusing it" test_secret_store_refs \
+  test_one_condition_the_tenant_labels_pass_is_reported \
+  test_a_requirement_rules_a_tenant_out_only_on_the_tenants_own_labels
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('or (op == "NotIn" and tenant[key] in values)',
+              'or (op == "NotIn" and tenant[key] not in values)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: read NotIn as In" test_secret_store_refs \
+  test_a_requirement_rules_a_tenant_out_only_on_the_tenants_own_labels \
+  test_the_catalog_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not conditions:\n        return [\n", "    if not conditions:\n        return []\n        return [\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: pass a store that declares none" test_secret_store_refs \
+  test_a_store_without_conditions_admits_every_namespace
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if condition.get("namespaces") or condition.get("namespaceRegexes"):\n',
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: let a condition admit namespaces by name" test_secret_store_refs \
+  test_a_condition_naming_namespaces_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not any(admits_unlabelled(selector) for selector in selectors):\n",
+              "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: refuse the catalog's own namespaces unread" test_secret_store_refs \
+  test_conditions_admitting_no_unlabelled_namespace_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not operators <= {"In", "NotIn", "Exists", "DoesNotExist"}:\n',
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: read an operator no selector has as a requirement" test_secret_store_refs \
+  test_an_operator_no_selector_has_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('for key in ("path", "from")', 'for key in ("path",)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: read where an op writes and not where it moves from" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        return not isinstance(spec, dict) or "conditions" in spec or "$patch" in spec\n',
+              "        return False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: take a strategic merge patch for one that reaches nothing" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('REACHES_CONDITIONS = ("", "/", "/spec", CONDITIONS)',
+              "REACHES_CONDITIONS = (CONDITIONS,)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: miss an op replacing the object that holds the conditions" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    except yaml.YAMLError:\n        return True\n",
+              "    except yaml.YAMLError:\n        return False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: pass a patch the gate cannot read" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not tenant:\n        print(\n", "    if False:\n        print(\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: hold the store to a fence that selects nothing" test_secret_store_refs \
+  test_a_fence_selecting_no_namespace_by_label_cannot_run
+res $F
+
 F=scripts/check-policy-admission.py
 edit $F <<'PY'
 import pathlib, sys

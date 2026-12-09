@@ -713,6 +713,49 @@ run nonzero "secret-store-refs: the published contract drifts from the tree" \
   ./scripts/check-secret-store-refs.py
 res $F
 
+# The store's scope. A tenant naming the cluster store reads whatever the
+# External Secrets controller's identity can read, and nothing at sync time
+# says so: the store is valid with any conditions or none.
+F=addons/bootstrap/secret-stores/cluster-secret-store.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys,re
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"  conditions:\n(?:    .*\n)+", "", s, count=1)
+assert m!=s and "conditions:" not in m, "mutation did not land"
+p.write_text(m)
+print("   dropped the conditions, so the store admits every namespace")
+PYQ
+run nonzero "secret-store-refs: the store admits a tenant's namespace" \
+  ./scripts/check-secret-store-refs.py
+res $F
+
+F=addons/bootstrap/secret-stores/cluster-secret-store.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            values: [tenant]\n", "            values: [tenants]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   refused a component label no tenant namespace carries")
+PYQ
+run nonzero "secret-store-refs: one condition stops refusing a tenant's namespace" \
+  ./scripts/check-secret-store-refs.py
+res $F
+
+F=applicationsets/secret-stores.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("                  path: /spec/provider/aws/region\n",
+            "                  path: /spec/conditions\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   pointed the per-cluster patch at the store's conditions")
+PYQ
+run nonzero "secret-store-refs: an ApplicationSet patch rewrites the store's conditions" \
+  ./scripts/check-secret-store-refs.py
+res $F
+
 # The configuration the incident arrived under. Nothing about the source
 # changes — same eight files, same pin — only the ceiling the host is
 # configured for, and at the one ArgoCD ships with the repo-server refuses to

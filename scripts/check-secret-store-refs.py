@@ -34,6 +34,15 @@ Everything is derived from the declaration, and nothing is listed here:
   * every ApplicationSet patch whose `target.kind` is a store kind names it too,
     which is the reference no render can fail on;
   * every `ExternalSecret` agrees on an apiVersion, so there is one to publish;
+  * the store admits no agent-platform tenant's namespace. A tenant naming it
+    would read any secret the External Secrets controller's identity can read,
+    another tenant's included, so its `conditions` are held to the namespace
+    selector of the tenant fence
+    (`policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`):
+    every condition must refuse a namespace carrying the labels the fence
+    selects, whatever else that namespace carries, one must still admit a
+    namespace carrying no label, which is what this catalog's own consumers
+    run in, and no ApplicationSet patch on the store may reach them;
   * `contracts/secret-store.json` states what the tree states. That file is the
     published half — the four repositories this seat cannot edit read it to
     assert their chart defaults, the way the other cross-repo pins in this org
@@ -69,11 +78,25 @@ import re
 import sys
 
 import gatelib
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPSET_DIR = ROOT / "applicationsets"
 CONTRACT = ROOT / "contracts" / "secret-store.json"
 STORE_DIR = ROOT / "addons" / "bootstrap" / "secret-stores"
+
+# The policy whose namespace selector says which namespaces are an agent-platform
+# tenant's: the labels eks-agent-platform's operator puts on every namespace it
+# creates for one. The store's conditions are held to that selector rather than
+# to a second statement of it.
+TENANT_FENCE = (
+    ROOT / "policies" / "kyverno" / "networking" / "base" / "restrict-tenant-network-policies.yaml"
+)
+
+# Where a JSON patch on the store would change what its conditions admit: the
+# conditions themselves, or an object holding them.
+CONDITIONS = "/spec/conditions"
+REACHES_CONDITIONS = ("", "/", "/spec", CONDITIONS)
 
 CLUSTER_STORE = "ClusterSecretStore"
 NAMESPACED_STORE = "SecretStore"
@@ -175,6 +198,11 @@ def helm_store_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, str, str]]:
 
 def patch_targets() -> list[tuple[pathlib.Path, str, str]]:
     """(appset, kind, name) for every kustomize patch target naming a store."""
+    return [(path, kind, name) for path, kind, name, _body in store_patches()]
+
+
+def store_patches() -> list[tuple[pathlib.Path, str, str, object]]:
+    """(appset, kind, name, patch) for every kustomize patch targeting a store."""
     out = []
     for path in sorted(APPSET_DIR.rglob("*.y*ml")):
         for doc in documents(path):
@@ -191,8 +219,132 @@ def patch_targets() -> list[tuple[pathlib.Path, str, str]]:
                     target = (patch or {}).get("target") or {}
                     kind = str(target.get("kind") or "")
                     if kind in STORE_KINDS and target.get("name"):
-                        out.append((path, kind, str(target["name"])))
+                        out.append((path, kind, str(target["name"]), patch.get("patch")))
     return out
+
+
+def tenant_labels(path: pathlib.Path) -> dict[str, str]:
+    """The labels the tenant fence selects a namespace by, or {} if it selects by none."""
+    for doc in documents(path) if path.exists() else []:
+        constraints = (doc.get("spec") or {}).get("matchConstraints") or {}
+        labels = (constraints.get("namespaceSelector") or {}).get("matchLabels")
+        if isinstance(labels, dict) and labels:
+            return {str(k): str(v) for k, v in labels.items()}
+    return {}
+
+
+def rules_out(selector: dict, tenant: dict[str, str]) -> bool:
+    """Whether `selector` matches no namespace carrying `tenant`, whatever else it carries.
+
+    A requirement on a key the tenant labels do not set is met by a namespace
+    that adds a label, so only a requirement the tenant's own labels fail rules
+    a tenant out.
+    """
+    for key, value in (selector.get("matchLabels") or {}).items():
+        if key in tenant and tenant[key] != str(value):
+            return True
+    for req in selector.get("matchExpressions") or []:
+        key, op = str(req.get("key")), req.get("operator")
+        values = [str(v) for v in req.get("values") or []]
+        if key not in tenant:
+            continue
+        if (
+            op == "DoesNotExist"
+            or (op == "In" and tenant[key] not in values)
+            or (op == "NotIn" and tenant[key] in values)
+        ):
+            return True
+    return False
+
+
+def admits_unlabelled(selector: dict) -> bool:
+    """Whether `selector` matches a namespace carrying no label at all."""
+    return not selector.get("matchLabels") and all(
+        req.get("operator") in ("NotIn", "DoesNotExist")
+        for req in selector.get("matchExpressions") or []
+    )
+
+
+def condition_problems(doc: dict, path: pathlib.Path, tenant: dict[str, str]) -> list[str]:
+    """What lets the store be named from a tenant's namespace, or from none of the catalog's.
+
+    External Secrets admits a namespace that any one condition matches, by its
+    selector, by name, or by a name pattern, and admits every namespace when
+    there is no condition.
+    """
+    where = f"{rel(path)}: the {CLUSTER_STORE}"
+    conditions = (doc.get("spec") or {}).get("conditions")
+    if not conditions:
+        return [
+            f"{where} declares no conditions, so External Secrets admits every "
+            f"namespace to it, an agent-platform tenant's included. A tenant "
+            f"naming it reads any secret the controller's identity can read."
+        ]
+    problems = []
+    selectors = []
+    for i, condition in enumerate(conditions):
+        condition = condition if isinstance(condition, dict) else {}
+        if condition.get("namespaces") or condition.get("namespaceRegexes"):
+            problems.append(
+                f"{where}'s condition {i} admits namespaces by name, and a "
+                f"tenant's namespace is a tenant's by its labels, whatever it is "
+                f"called. Select by label, so the condition can be held to the "
+                f"tenant fence's selector."
+            )
+            continue
+        selector = condition.get("namespaceSelector")
+        if not isinstance(selector, dict):
+            continue  # selects by nothing, so admits nothing
+        selectors.append(selector)
+        operators = {req.get("operator") for req in selector.get("matchExpressions") or []}
+        if not operators <= {"In", "NotIn", "Exists", "DoesNotExist"}:
+            problems.append(
+                f"{where}'s condition {i} has a requirement whose operator a "
+                f"label selector does not have, so External Secrets cannot "
+                f"evaluate it."
+            )
+        elif not rules_out(selector, tenant):
+            problems.append(
+                f"{where}'s condition {i} admits a namespace carrying the labels "
+                f"{rel(TENANT_FENCE)} selects a tenant's namespace by. A tenant "
+                f"naming the store reads any secret the controller's identity "
+                f"can read."
+            )
+    if not any(admits_unlabelled(selector) for selector in selectors):
+        problems.append(
+            f"{where}'s conditions admit no namespace that carries no label, "
+            f"which is what this catalog's own consumers run in: their "
+            f"ExternalSecrets would stop syncing, and each workload would mount "
+            f"a Secret that is not there."
+        )
+    return problems
+
+
+def reaches_conditions(patch: object) -> bool:
+    """Whether a kustomize patch on the store can change what its conditions admit."""
+    try:
+        parsed = yaml.safe_load(patch) if isinstance(patch, str) else None
+    except yaml.YAMLError:
+        return True
+    if isinstance(parsed, dict):
+        spec = parsed.get("spec")
+        return not isinstance(spec, dict) or "conditions" in spec or "$patch" in spec
+    if not isinstance(parsed, list):
+        return True
+    for op in parsed:
+        for pointer in (op.get(key) for key in ("path", "from")) if isinstance(op, dict) else [""]:
+            if isinstance(pointer, str) and (
+                pointer in REACHES_CONDITIONS or pointer.startswith(CONDITIONS + "/")
+            ):
+                return True
+    return False
+
+
+def declared_store(path: pathlib.Path, name: str) -> dict:
+    for doc in documents(path):
+        if doc.get("kind") == CLUSTER_STORE and (doc.get("metadata") or {}).get("name") == name:
+            return doc
+    return {}
 
 
 def survey():
@@ -280,6 +432,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         return gatelib.CANNOT_RUN
 
+    tenant = tenant_labels(TENANT_FENCE)
+    if not tenant:
+        print(
+            f"Cannot run: {rel(TENANT_FENCE)} selects no namespace by label, so "
+            f"which namespaces are an agent-platform tenant's, and so which the "
+            f"store must refuse, is unknown."
+        )
+        return gatelib.CANNOT_RUN
+
     failures: list[str] = []
 
     cluster_stores = {k: v for k, v in declared.items() if k[0] == CLUSTER_STORE}
@@ -309,6 +470,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"object, records SecretSyncedError on its status, and never "
                 f"creates the target Secret — the workload mounts a Secret that "
                 f"is not there."
+            )
+
+    (_kind, store_name), (store_path, _api) = next(iter(cluster_stores.items()))
+    failures.extend(condition_problems(declared_store(store_path, store_name), store_path, tenant))
+    for path, kind, name, patch in store_patches():
+        if (kind, name) == (CLUSTER_STORE, store_name) and reaches_conditions(patch):
+            failures.append(
+                f"{rel(path)}: a kustomize patch on the {CLUSTER_STORE} can change "
+                f"its conditions, or is not one this gate can read to tell, so "
+                f"what the manifest refuses a tenant's namespace need not be what "
+                f"a cluster receives."
             )
 
     for path, kind, name in patch_targets():
@@ -421,6 +593,11 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(consumers)} secretStoreRef(s) "
         f"and {len(patch_targets())} ApplicationSet patch target(s), published "
         f"in {rel(CONTRACT)}"
+    )
+    print(
+        f"✓ the store admits no namespace carrying the labels "
+        f"{rel(TENANT_FENCE)} selects a tenant's namespace by, and admits one "
+        f"carrying no label"
     )
     print(
         "  whether repositories outside this one read that contract, and "

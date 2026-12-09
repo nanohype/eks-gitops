@@ -319,7 +319,7 @@ tasks:
       - ./scripts/check-externalsecret-keys.py
 
   validate:secret-store-refs:
-    desc: "Secret-store gate — every reference names the one store this catalog declares, and the published contract states it"
+    desc: "Secret-store gate — every reference names the one store this catalog declares, the store admits no agent-platform tenant's namespace, and the published contract states it"
     cmds:
       - ./scripts/check-secret-store-refs.py
 

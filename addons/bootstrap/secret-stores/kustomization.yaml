@@ -10,9 +10,5 @@ kind: Kustomization
 # so it lives in secret-stores-managed and is delivered by a tier-gated
 # generator. Delivered cluster-wide it would leave every floor cluster with a
 # permanently Degraded wave-1 Application.
-# remoteRef resolves to a Secrets Manager entry only managed-monitoring creates —
-# so it lives in secret-stores-managed and is delivered by a tier-gated
-# generator. Cluster-wide, it left every floor cluster with a permanently
-# Degraded wave-1 Application.
 resources:
   - cluster-secret-store.yaml
