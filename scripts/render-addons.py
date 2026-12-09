@@ -38,6 +38,14 @@ SOURCE OF TRUTH
     reproduced with synthetic values so the render matches what ArgoCD does at
     sync (e.g. aws-load-balancer-controller refuses to render without clusterName).
 
+    Each unit renders under the release ArgoCD installs it as: the source's
+    ``helm.releaseName``, else the Application's name, filled in from the list
+    element's fields (release_name). A chart builds its names and its
+    ``app.kubernetes.io/instance`` label from the release, so a render under the
+    chart's own name carries names and labels no cluster runs, and every gate
+    reading a render would read those. A unit whose release reads anything else,
+    such as a cluster label, is refused rather than rendered under another name.
+
 CUSTOM RESOURCE DEFINITIONS
     ArgoCD renders a Helm source with ``--include-crds`` unless the source sets
     ``helm.skipCrds: true`` (argo-cd util/helm/cmd.go), so a chart's ``crds/``
@@ -221,6 +229,11 @@ class Unit:
     # select different clusters. A gate that reads placement refuses to run on
     # such a unit; every other gate reads it as usual.
     placement_refused: str = ""
+    # The Helm release Argo CD installs the chart as (release_name), which names
+    # and labels what the chart renders. Empty when it cannot be read, with the
+    # reason in release_refused, and such a unit does not render.
+    release: str = ""
+    release_refused: str = ""
 
     @property
     def owner(self) -> str:
@@ -248,6 +261,47 @@ class Unit:
 
 def _is_template(value) -> bool:
     return isinstance(value, str) and "{{" in value
+
+
+# An action in a template string that reads one of a list element's fields,
+# such as `{{ .appName }}`, with the white space its trim markers take: a
+# `{{- ` removes the white space before it and a ` -}}` the white space after
+# (text/template), so the match holds that white space and only that.
+FIELD_REF = re.compile(
+    r"(?:[ \t\r\n]*\{\{-[ \t\r\n]+|\{\{[ \t\r\n]*)"
+    r"\.(\w+)"
+    r"(?:[ \t\r\n]+-\}\}[ \t\r\n]*|[ \t\r\n]*\}\})"
+)
+
+
+def release_name(template: dict, helm: dict, fields: dict) -> tuple[str, str]:
+    """The Helm release Argo CD installs a source's chart as, or why it cannot be read.
+
+    Argo CD names the release after the Application, unless the source's
+    helm.releaseName names one (reposerver/repository/repository.go, helmTemplate,
+    at v3.6.4). A chart builds most of its names and its
+    app.kubernetes.io/instance label from the release, so a render under any
+    other name carries names and labels no cluster runs. Either may be a template
+    over the list element's fields, which `fields` holds (Generated.shadowed says
+    which of an element's fields a template cannot reach). One reading anything
+    else, such as a cluster label, can name a different release on each cluster,
+    so no one render can carry it. (release, "") or ("", why).
+    """
+    raw = helm.get("releaseName") or (template.get("metadata") or {}).get("name")
+    if not raw:
+        return ("", "the template names neither a release nor an Application")
+    name = FIELD_REF.sub(
+        lambda ref: str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0),
+        str(raw),
+    )
+    if "{{" in name:
+        return (
+            "",
+            f"its release name {raw!r} comes to {name!r}, which reads more than its "
+            f"list element's own fields, so it can name a different release on each "
+            f"cluster",
+        )
+    return (name, "")
 
 
 def _chart_source(sources: list[dict]) -> dict | None:
@@ -291,6 +345,12 @@ def _path_from_valuefiles(helm: dict) -> str | None:
 SECRET_TYPE = ("argocd.argoproj.io/secret-type", "cluster")
 
 
+# The parameters a clusters generator hands the template in goTemplate mode,
+# with `values` only when it lists some (getClusterParameters and
+# appendTemplatedValues in applicationset/generators, at v3.6.4).
+CLUSTER_PARAMS = frozenset({"name", "nameNormalized", "server", "project", "metadata"})
+
+
 class Generated(NamedTuple):
     """One generator's cluster selector, read whole, and the list elements it carries."""
 
@@ -299,6 +359,11 @@ class Generated(NamedTuple):
     # what an entry means is the reader's to decide (dashboard_roots).
     expressions: list[object]
     elements: list[dict]
+    # The element fields a template cannot read, because a clusters member ahead
+    # of the list sets the same parameter: a matrix merges its second member's
+    # parameters under its first's (applicationset/generators/matrix.go, at
+    # v3.6.4), so there a template reads the cluster's value, not the element's.
+    shadowed: frozenset[str] = frozenset()
 
 
 def generators_of(doc: dict) -> list[Generated]:
@@ -321,9 +386,15 @@ def generators_of(doc: dict) -> list[Generated]:
         labels: dict[str, str] = {}
         expressions: list[object] = []
         elements: list[dict] = []
+        shadowed: frozenset[str] = frozenset()
+        after_list = False
         for member in members:
             if not isinstance(member, dict):
                 continue
+            if "clusters" in member and not after_list:
+                values = (member.get("clusters") or {}).get("values")
+                shadowed |= CLUSTER_PARAMS | ({"values"} if values else set())
+            after_list = after_list or "list" in member
             selector = (member.get("clusters") or {}).get("selector") or {}
             for key, value in (selector.get("matchLabels") or {}).items():
                 if (str(key), str(value)) != SECRET_TYPE:
@@ -332,7 +403,7 @@ def generators_of(doc: dict) -> list[Generated]:
             expressions += written if isinstance(written, list) else [written]
             items = (member.get("list") or {}).get("elements") or []
             elements += [el for el in items if isinstance(el, dict)]
-        generated.append(Generated(labels, expressions, elements))
+        generated.append(Generated(labels, expressions, elements, shadowed))
     return generated
 
 
@@ -391,23 +462,26 @@ def discover() -> list[Unit]:
         if not doc or doc.get("kind") != "ApplicationSet":
             continue
         spec = doc.get("spec", {})
-        sources = (spec.get("template", {}).get("spec", {}) or {}).get("sources", [])
+        template_doc = spec.get("template", {}) or {}
+        sources = (template_doc.get("spec", {}) or {}).get("sources", [])
         chart_src = _chart_source(sources)
         if chart_src is None:
             continue  # kustomize / git-sourced / local-chart appset — not ours
         helm = chart_src.get("helm", {}) or {}
         params = _synth_params(helm)
         skip_crds = helm.get("skipCrds") is True
-        placements = generator_placements(doc)
+        generated = generators_of(doc)
         name = appset_file.name
 
         if _is_template(chart_src["chart"]):
             # Matrix appset — one render unit per list element, placed by the
             # generator the element sits in.
-            for cluster_labels, elements in placements:
-                for el in elements:
+            for gen in generated:
+                for el in gen.elements:
                     if "chart" not in el:
                         continue
+                    fields = {k: v for k, v in el.items() if k not in gen.shadowed}
+                    release, release_refused = release_name(template_doc, helm, fields)
                     units.append(
                         Unit(
                             appset=name,
@@ -418,7 +492,9 @@ def discover() -> list[Unit]:
                             params=params,
                             namespace=str(el.get("namespace", "")),
                             skip_crds=skip_crds,
-                            cluster_labels=cluster_labels,
+                            cluster_labels=gen.labels,
+                            release=release,
+                            release_refused=release_refused,
                         )
                     )
         else:
@@ -427,8 +503,9 @@ def discover() -> list[Unit]:
             path = _path_from_valuefiles(helm)
             if path is None:
                 continue
-            dest = (spec.get("template", {}).get("spec", {}) or {}).get("destination", {}) or {}
-            placement = one_placement(f"{name} {path}", [labels for labels, _ in placements])
+            dest = (template_doc.get("spec", {}) or {}).get("destination", {}) or {}
+            placement = one_placement(f"{name} {path}", [gen.labels for gen in generated])
+            release, release_refused = release_name(template_doc, helm, {})
             units.append(
                 Unit(
                     appset=name,
@@ -441,6 +518,8 @@ def discover() -> list[Unit]:
                     skip_crds=skip_crds,
                     cluster_labels=placement.labels,
                     placement_refused=placement.refused,
+                    release=release,
+                    release_refused=release_refused,
                 )
             )
     # Units are owned by name, so two that share one are placed together. An
@@ -646,7 +725,18 @@ def helm_template(unit: Unit, value_files: Sequence[pathlib.Path]) -> tuple[bool
     the way ArgoCD renders it: (ok, message, manifest), as template returns.
 
     scripts/check-values-keys.py renders through this with one file more, which
-    sets the key it is probing over what the values files set."""
+    sets the key it is probing over what the values files set.
+
+    The release is the one Argo CD installs the chart as (release_name). A unit
+    whose release cannot be read is not rendered under some other name, since
+    every name and label the chart builds from it would be one no cluster runs."""
+    if not unit.release:
+        why = unit.release_refused or "it carries no release name"
+        return (
+            False,
+            f"{unit.owner} cannot be rendered under the release Argo CD gives it: {why}",
+            "",
+        )
     archive = gatelib.chart_archive_or_exit(unit.source, unit.chart, unit.version)
 
     # Render into the namespace ArgoCD will actually sync into. `helm template`
@@ -655,7 +745,7 @@ def helm_template(unit: Unit, value_files: Sequence[pathlib.Path]) -> tuple[bool
     # refuses to install into `default` at all — renders differently here than
     # at sync, which is the one thing this gate exists to rule out. The appset's
     # destination namespace was already being collected and then dropped.
-    cmd = ["helm", "template", unit.chart, str(archive)]
+    cmd = ["helm", "template", unit.release, str(archive)]
     if unit.namespace:
         cmd += ["--namespace", unit.namespace]
     # What ArgoCD does with a Helm source (argo-cd util/helm/cmd.go): crds/ is

@@ -448,13 +448,140 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('    cmd = ["helm", "template", unit.chart, str(archive)]',
-              '    cmd = ["helm", "template", unit.chart, unit.source, "--version", unit.version]', 1)
+m = s.replace('    cmd = ["helm", "template", unit.release, str(archive)]',
+              '    cmd = ["helm", "template", unit.release, unit.source, "--version", unit.version]', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "render: hand helm the registry reference, not the archive" test_render_addons \
   test_the_archive_is_fetched_from_the_unit_source_and_rendered
+res $F
+
+# Release names: a unit renders under the release Argo CD installs, read the way
+# the ApplicationSet controller fills the template in, or it does not render.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    cmd = ["helm", "template", unit.release, str(archive)]',
+              '    cmd = ["helm", "template", unit.chart, str(archive)]', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: render under the chart's own name" test_render_addons \
+  test_the_chart_renders_under_the_release_argo_cd_names
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not unit.release:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: render a unit whose release cannot be read" test_render_addons \
+  test_a_unit_whose_release_cannot_be_read_is_refused_before_anything_is_fetched \
+  test_a_unit_built_without_a_release_is_refused_the_same_way
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    raw = helm.get("releaseName") or (template.get("metadata") or {}).get("name")\n',
+    '    raw = helm.get("releaseName")\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: name no release after its Application" test_render_addons \
+  test_without_one_the_release_is_the_application_name
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if "{{" in name:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: take a name still reading a cluster as a release" test_render_addons \
+  test_a_name_reading_anything_but_the_element_is_refused \
+  test_an_element_field_that_is_itself_a_template_is_refused \
+  test_a_chart_pinned_on_the_source_reads_no_element
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''    r"(?:[ \t\r\n]*\{\{-[ \t\r\n]+|\{\{[ \t\r\n]*)"''',
+              r'''    r"\{\{-?[ \t\r\n]*"''', 1)
+m = m.replace(r'''    r"(?:[ \t\r\n]+-\}\}[ \t\r\n]*|[ \t\r\n]*\}\})"''',
+              r'''    r"[ \t\r\n]*-?\}\}"''', 1)
+assert m.count(r'''-?''') == s.count(r'''-?''') + 2, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: leave the white space a trim marker takes" test_render_addons \
+  test_a_trim_marker_takes_the_white_space_beside_it_and_no_more
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "                    fields = {k: v for k, v in el.items() if k not in gen.shadowed}\n",
+    "                    fields = dict(el)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: read an element field a clusters member sets over" test_render_addons \
+  test_an_element_field_a_clusters_member_ahead_of_it_sets_is_the_clusters \
+  test_a_clusters_member_sets_values_only_when_it_lists_some
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if "clusters" in member and not after_list:\n',
+              '            if "clusters" in member:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: let a clusters member after the list set over it" test_render_addons \
+  test_an_element_field_a_clusters_member_ahead_of_it_sets_is_the_clusters
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('                shadowed |= CLUSTER_PARAMS | ({"values"} if values else set())\n',
+              '                shadowed |= CLUSTER_PARAMS | {"values"}\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: take values as set by a clusters member listing none" test_render_addons \
+  test_a_clusters_member_sets_values_only_when_it_lists_some
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("\n                            release=release,\n", "\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: discover a listed unit without its release" test_render_addons \
+  test_a_release_name_reading_an_element_field_takes_its_value \
+  test_a_catalog_rendering_one_owner_per_object_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("\n                    release=release,\n", "\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "release: discover a pinned unit without its release" test_render_addons \
+  test_a_chart_pinned_on_the_source_reads_no_element
 res $F
 
 edit $F <<'PY'
