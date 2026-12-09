@@ -559,6 +559,46 @@ PY
 run 1 "cilium policies: the probe port widened to every port" ./scripts/check-cilium-policies.py
 res $F
 
+# Each peer is held to the one workload the policy names, by the labels that
+# workload's controller selects its pods by. Each of these still selects a
+# pod that exists, so the checks above pass them.
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            k8s:io.kubernetes.pod.namespace: otel-agent\n            app.kubernetes.io/name: opentelemetry-collector\n            app.kubernetes.io/instance: otel-agent\n            component: agent-collector\n", "            k8s:io.kubernetes.pod.namespace: falco\n            app.kubernetes.io/name: falco\n            app.kubernetes.io/instance: falco\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper peer swapped to Falco's own pods")
+PYP
+run 1 "cilium policies: a peer swapped to a workload the policy does not name" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            k8s:io.kubernetes.pod.namespace: otel-agent\n            app.kubernetes.io/name: opentelemetry-collector\n            app.kubernetes.io/instance: otel-agent\n            component: agent-collector\n", "            k8s:io.kubernetes.pod.namespace: otel-agent\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper peer narrowed to the agent's namespace")
+PYQ
+run 1 "cilium policies: a peer narrowed to its namespace alone" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            k8s:io.kubernetes.pod.namespace: otel-agent\n            app.kubernetes.io/name: opentelemetry-collector\n            app.kubernetes.io/instance: otel-agent\n            component: agent-collector\n", "            k8s:io.kubernetes.pod.namespace: falco\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper peer narrowed to Falco's namespace")
+PYR
+run 1 "cilium policies: a peer admitting every workload in a namespace" ./scripts/check-cilium-policies.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F

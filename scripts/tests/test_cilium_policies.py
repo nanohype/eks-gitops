@@ -27,6 +27,7 @@ AGENT_LABELS = {
     "component": "agent-collector",
 }
 WEB = [{"containerPort": 8765, "name": "web", "protocol": "TCP"}]
+AGENT = "DaemonSet otel-agent/otel-agent-agent"
 
 # The two observability tiers' ApplicationSets select their clusters by one
 # label with two values, so no cluster holds both.
@@ -44,7 +45,10 @@ def daemonset(name: str, namespace: str | None, labels: dict[str, str], ports: A
     return {
         "kind": "DaemonSet",
         "metadata": meta,
-        "spec": {"template": {"metadata": {"labels": labels}, "spec": {"containers": [container]}}},
+        "spec": {
+            "selector": {"matchLabels": dict(labels)},
+            "template": {"metadata": {"labels": labels}, "spec": {"containers": [container]}},
+        },
     }
 
 
@@ -52,7 +56,11 @@ def policy(**spec: Any) -> dict:
     return {
         "apiVersion": "cilium.io/v2",
         "kind": "CiliumNetworkPolicy",
-        "metadata": {"name": "falco", "namespace": "falco"},
+        "metadata": {
+            "name": "falco",
+            "namespace": "falco",
+            "annotations": {cp.PEERS: AGENT},
+        },
         "spec": spec,
     }
 
@@ -71,6 +79,7 @@ def falco_spec(**overrides: Any) -> dict:
                     {
                         "matchLabels": {
                             "k8s:io.kubernetes.pod.namespace": "otel-agent",
+                            "app.kubernetes.io/name": "opentelemetry-collector",
                             "app.kubernetes.io/instance": "otel-agent",
                             "component": "agent-collector",
                         }
@@ -90,13 +99,20 @@ def pod(
     ports: Any = None,
     cluster: dict[str, str] | None = None,
     owner: str = "DaemonSet falco/falco",
+    selector: dict[str, str] | None = None,
+    unread: str = "",
 ) -> Any:
     containers = [{"name": "c", "ports": WEB if ports is None else ports}]
-    return cp.Pod(owner, "s", namespace, labels, {"containers": containers}, cluster or {})
+    return cp.Pod(
+        owner, "s", namespace, labels, {"containers": containers}, cluster or {}, selector, unread
+    )
 
 
-def placed(spec: Any, cluster: dict[str, str] | None = None) -> Any:
-    doc = {"kind": "CiliumNetworkPolicy", "metadata": {"name": "falco"}, "spec": spec}
+def placed(spec: Any, cluster: dict[str, str] | None = None, peers: str | None = AGENT) -> Any:
+    meta: dict[str, Any] = {"name": "falco"}
+    if peers is not None:
+        meta["annotations"] = {cp.PEERS: peers}
+    doc = {"kind": "CiliumNetworkPolicy", "metadata": meta, "spec": spec}
     return cp.db.Placed("addons/security/falco-resources", "falco", doc, cluster or {})
 
 
@@ -361,28 +377,75 @@ class Ports(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
-    SELECTED = (pod(FALCO_LABELS),)
+    SELECTED = (pod(FALCO_LABELS, selector=FALCO_LABELS),)
     PODS = (
-        pod(FALCO_LABELS),
-        pod(AGENT_LABELS, namespace="otel-agent", owner="DaemonSet otel-agent/otel-agent-agent"),
+        pod(FALCO_LABELS, selector=FALCO_LABELS),
+        pod(
+            {"app.kubernetes.io/name": "k8s-metacollector"},
+            owner="Deployment falco/falco-k8s-metacollector",
+            selector={"app.kubernetes.io/name": "k8s-metacollector"},
+        ),
+        pod(AGENT_LABELS, namespace="otel-agent", owner=AGENT, selector=AGENT_LABELS),
     )
 
-    def rule(self, body: Any) -> tuple[str, list[str]]:
-        return cp.rule_problems("r", body, "falco", self.SELECTED, self.PODS)
+    def rule(self, body: Any, pods: Any = None) -> tuple[str, list[str], set[str]]:
+        return cp.rule_problems("r", body, "falco", self.SELECTED, pods or self.PODS)
+
+    def peer(self, labels: dict[str, str], pods: Any = None) -> tuple[str, list[str], set[str]]:
+        body = {
+            "fromEndpoints": [{"matchLabels": labels}],
+            "toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}],
+        }
+        return self.rule(body, pods)
 
     def test_falcos_two_rules_admit_the_node_and_the_agent(self):
         host, agent = falco_spec()["ingress"]
-        self.assertEqual(self.rule(host), ("host on 8765/TCP", []))
+        self.assertEqual(self.rule(host), ("host on 8765/TCP", [], set()))
+        self.assertEqual(self.rule(agent), (f"{AGENT} on 8765/TCP", [], {AGENT}))
+
+    def test_a_peer_admitting_two_workloads_is_refused(self):
+        _, problems, workloads = self.peer({"k8s:io.kubernetes.pod.namespace": "falco"})
         self.assertEqual(
-            self.rule(agent), ("DaemonSet otel-agent/otel-agent-agent on 8765/TCP", [])
+            workloads, {"DaemonSet falco/falco", "Deployment falco/falco-k8s-metacollector"}
         )
+        self.assertEqual(
+            problems,
+            [
+                "r has a peer, falco {}, that admits the pods of 2 workloads (DaemonSet falco/falco, "
+                "Deployment falco/falco-k8s-metacollector). A peer admits one workload, by the "
+                "labels its controller selects it by"
+            ],
+        )
+
+    def test_a_peer_without_its_workloads_selector_labels_is_refused(self):
+        _, problems, workloads = self.peer({"k8s:io.kubernetes.pod.namespace": "otel-agent"})
+        self.assertEqual(workloads, {AGENT})
+        self.assertEqual(
+            problems,
+            [
+                f"r admits {AGENT} without the labels its controller selects it by "
+                "(app.kubernetes.io/instance=otel-agent, app.kubernetes.io/name=opentelemetry-collector, "
+                "component=agent-collector), so another workload carrying the peer's labels would "
+                "be admitted too"
+            ],
+        )
+
+    def test_a_workload_selecting_by_expression_is_refused(self):
+        pods = (pod(AGENT_LABELS, namespace="otel-agent", owner=AGENT, unread="selects by x"),)
+        _, problems, _ = self.peer({"k8s:io.kubernetes.pod.namespace": "otel-agent"}, pods)
+        self.assertEqual(problems, [f"r admits {AGENT}, which selects by x"])
+
+    def test_a_peer_of_an_owner_that_selects_no_pods_is_held_to_that_one_owner(self):
+        pods = (pod(AGENT_LABELS, namespace="otel-agent", owner="Pod otel-agent/one"),)
+        _, problems, workloads = self.peer({"k8s:io.kubernetes.pod.namespace": "otel-agent"}, pods)
+        self.assertEqual((problems, workloads), ([], {"Pod otel-agent/one"}))
 
     def test_an_entity_past_the_node_is_refused(self):
         body = {
             "fromEntities": ["host", "all"],
             "toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}],
         }
-        admits, problems = self.rule(body)
+        admits, problems, _ = self.rule(body)
         self.assertEqual(admits, "host on 8765/TCP")
         self.assertEqual(
             problems,
@@ -398,7 +461,7 @@ class Rules(unittest.TestCase):
             {"component": "agent-collector"},  # scoped to the policy's own namespace
         ):
             with self.subTest(labels=labels):
-                _, problems = self.rule(
+                _, problems, _ = self.rule(
                     {
                         "fromEndpoints": [{"matchLabels": labels}],
                         "toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}],
@@ -408,13 +471,13 @@ class Rules(unittest.TestCase):
                 self.assertIn("admits no pod", problems[0])
 
     def test_a_rule_naming_no_source_admits_every_one(self):
-        _, problems = self.rule({"toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}]})
+        _, problems, _ = self.rule({"toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}]})
         self.assertEqual(len(problems), 1)
         self.assertIn("names no source, so it admits every one", problems[0])
 
     def test_what_a_rule_sets_beyond_this_gate_is_named(self):
-        self.assertEqual(self.rule("x"), ("", ["r is not a rule"]))
-        _, problems = self.rule(
+        self.assertEqual(self.rule("x"), ("", ["r is not a rule"], set()))
+        _, problems, _ = self.rule(
             {
                 "fromEntities": ["host"],
                 "fromCIDR": ["0.0.0.0/0"],
@@ -422,7 +485,7 @@ class Rules(unittest.TestCase):
             }
         )
         self.assertEqual(problems, ["r sets fromCIDR, which this gate does not hold"])
-        _, problems = self.rule(
+        _, problems, _ = self.rule(
             {
                 "fromEndpoints": [{"matchLabels": {"reserved:world": ""}}],
                 "toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}],
@@ -438,13 +501,8 @@ class Rules(unittest.TestCase):
 
 class Policies(unittest.TestCase):
     PODS = (
-        pod(FALCO_LABELS, cluster=FULL),
-        pod(
-            AGENT_LABELS,
-            namespace="otel-agent",
-            owner="DaemonSet otel-agent/otel-agent-agent",
-            cluster=FULL,
-        ),
+        pod(FALCO_LABELS, cluster=FULL, selector=FALCO_LABELS),
+        pod(AGENT_LABELS, namespace="otel-agent", owner=AGENT, cluster=FULL, selector=AGENT_LABELS),
     )
 
     def test_falcos_policy_holds(self):
@@ -458,9 +516,41 @@ class Policies(unittest.TestCase):
 
     def test_a_pod_on_clusters_the_policy_cannot_share_is_not_selected(self):
         _, problems = cp.policy_problems(placed(falco_spec(), FLOOR), self.PODS)
-        self.assertEqual(len(problems), 2)
+        self.assertEqual(len(problems), 3)
         self.assertIn("selects no pod", problems[0])
         self.assertIn("admits no pod", problems[1])
+        self.assertIn(f"names {AGENT} in {cp.PEERS}, and no peer admits it", problems[2])
+
+    def test_a_policy_naming_no_peer_workload_is_refused(self):
+        _, problems = cp.policy_problems(placed(falco_spec(), FULL, peers=None), self.PODS)
+        self.assertEqual(
+            problems,
+            [
+                "CiliumNetworkPolicy falco/falco (addons/security/falco-resources) names no workload "
+                f"its peers are written for. Set {cp.PEERS} to the ones meant, which would read "
+                f"{AGENT} if those are they"
+            ],
+        )
+
+    def test_a_peer_swapped_to_a_workload_the_policy_does_not_name_is_refused(self):
+        own = {"k8s:io.kubernetes.pod.namespace": "falco", **FALCO_LABELS}
+        ingress = [
+            {
+                "fromEndpoints": [{"matchLabels": own}],
+                "toPorts": [{"ports": [{"port": "8765", "protocol": "TCP"}]}],
+            }
+        ]
+        _, problems = cp.policy_problems(
+            placed(falco_spec(ingress=ingress), FULL, peers=f" {AGENT}, ,"), self.PODS
+        )
+        name = "CiliumNetworkPolicy falco/falco (addons/security/falco-resources)"
+        self.assertEqual(
+            problems,
+            [
+                f"{name} admits DaemonSet falco/falco through a peer, and {cp.PEERS} does not name it",
+                f"{name} names {AGENT} in {cp.PEERS}, and no peer admits it",
+            ],
+        )
 
     def test_a_selector_no_pod_carries_holds_nothing(self):
         spec = falco_spec(endpointSelector={"matchLabels": {"app.kubernetes.io/name": "falko"}})
@@ -482,7 +572,9 @@ class Policies(unittest.TestCase):
         absent: tuple[Any, ...] = ([], None)
         for ingress in absent:
             with self.subTest(ingress=ingress):
-                _, problems = cp.policy_problems(placed(falco_spec(ingress=ingress)), self.PODS)
+                _, problems = cp.policy_problems(
+                    placed(falco_spec(ingress=ingress), peers=None), self.PODS
+                )
                 self.assertEqual(
                     problems,
                     [
@@ -508,6 +600,69 @@ class Collecting(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(clusters["development"].policies, [])
         self.assertEqual([p.owner for p in clusters["development"].pods], ["DaemonSet n/d"])
+
+    def test_a_workloads_controller_selector_is_read_with_its_pods(self):
+        by_expression = {
+            "kind": "Deployment",
+            "metadata": {"name": "e", "namespace": "n"},
+            "spec": {
+                "selector": {"matchExpressions": [{"key": "a", "operator": "Exists"}]},
+                "template": {"spec": {"containers": [{"name": "c"}]}},
+            },
+        }
+        bare = {
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "n"},
+            "spec": {"containers": []},
+        }
+        service = {"kind": "Service", "metadata": {"name": "s"}, "spec": {"selector": {"a": "1"}}}
+        # A selector beside a template that is not the object's own: not a
+        # workload's, so its pods carry none.
+        wrapped = {
+            "kind": "Wrapper",
+            "metadata": {"name": "w", "namespace": "n"},
+            "spec": {
+                "selector": {"matchLabels": {"a": "1"}},
+                "jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "c"}]}}}},
+            },
+        }
+        unselected = {
+            "kind": "Deployment",
+            "metadata": {"name": "u", "namespace": "n"},
+            "spec": {"template": {"spec": {"containers": [{"name": "c"}]}}},
+        }
+        work = [
+            (
+                rendering(
+                    "a",
+                    "development",
+                    [
+                        daemonset("d", "n", {"a": "1"}),
+                        by_expression,
+                        bare,
+                        service,
+                        unselected,
+                        wrapped,
+                    ],
+                ),
+                False,
+            )
+        ]
+        clusters, _ = cp.collect(work)
+        read = {p.owner: (p.selector, p.selector_unread) for p in clusters["development"].pods}
+        self.assertEqual(
+            read,
+            {
+                "DaemonSet n/d": ({"a": "1"}, ""),
+                "Deployment n/e": (
+                    None,
+                    "selects its pods by expression, which this gate does not read",
+                ),
+                "Pod n/p": (None, ""),
+                "Deployment n/u": (None, ""),
+                "Wrapper n/w": (None, ""),
+            },
+        )
 
     def test_a_source_for_every_environment_lands_in_each_and_a_skip_in_none(self):
         work = [

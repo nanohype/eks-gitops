@@ -278,7 +278,7 @@ tasks:
     cmds:
       - ./scripts/check-disruption-budgets.py
   validate:cilium-policies:
-    desc: "Cilium policy gate — every CiliumNetworkPolicy the catalog writes selects pods that exist, admits only pods that exist and the node, and opens only ports those pods serve"
+    desc: "Cilium policy gate — every CiliumNetworkPolicy the catalog writes selects pods that exist, admits only the node and the workloads it names, and opens only ports those pods serve"
     cmds:
       - ./scripts/check-cilium-policies.py
   validate:node-images:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cilium policy gate — every CiliumNetworkPolicy the catalog writes selects
-pods that exist, admits only pods that exist and the node, and opens only ports
-those pods serve.
+pods that exist, admits only the node and the workloads it names, and opens
+only ports those pods serve.
 
 WHY
     The API server, and every schema the catalog checks, accept a
@@ -31,9 +31,16 @@ WHAT IT HOLDS
     - fromEntities admits `host` alone: the node the pod runs on, which is its
       kubelet's probes and any process or pod on its host network. Every other
       entity reaches past the node.
-    - Each fromEndpoints selector selects a pod template in the namespace it
-      names (k8s:io.kubernetes.pod.namespace), or in the policy's own where it
-      names none, which is how Cilium scopes it.
+    - Each fromEndpoints selector selects the pods of one workload, in the
+      namespace it names (k8s:io.kubernetes.pod.namespace) or in the policy's
+      own where it names none, which is how Cilium scopes it. It carries every
+      label the workload's controller selects its pods by, so a peer narrowed to
+      a namespace, or to a label another workload shares, is refused. The policy
+      names the workloads its peers are written for, in its nanohype.dev/peers
+      annotation, and the workloads its peers select are exactly those: a peer
+      swapped to another workload's pods, the policy's own included, is refused.
+      A workload whose controller selects its pods by expression is refused
+      rather than read.
     - Each port is a number from 1 to 65535 or a port name, with TCP, UDP or
       SCTP named as its protocol, and every pod template the endpointSelector
       selects serves it: a container declares that port, by number or by name,
@@ -93,6 +100,9 @@ PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 # The sources a selector key may name a pod's own labels by.
 SOURCES = frozenset({"k8s", "any"})
 NAMESPACE_LABEL = "io.kubernetes.pod.namespace"
+# The annotation a policy names the workloads its peers are written for in:
+# a comma-separated list, each as "<Kind> <namespace>/<name>".
+PEERS = "nanohype.dev/peers"
 HIGHEST_PORT = 65535
 
 
@@ -106,6 +116,11 @@ class Pod:
     labels: Mapping[str, str]
     spec: Mapping[str, Any]
     cluster_labels: Mapping[str, str] = field(default_factory=dict)
+    # The labels the owning workload's controller selects its pods by, or None
+    # for an owner that selects none (a Pod, a CronJob, a custom resource).
+    selector: Mapping[str, str] | None = None
+    # Why that selector cannot be read, when it cannot.
+    selector_unread: str = ""
 
     def serves(self, port: str, protocol: str) -> bool:
         """Whether a container declares the port, by number or name, with that protocol."""
@@ -136,6 +151,21 @@ def pod_templates(node: Any) -> Iterator[tuple[Mapping[str, Any], Mapping[str, A
             yield from pod_templates(value)
 
 
+def controller_selector(doc: Mapping[str, Any]) -> tuple[dict[str, str] | None, str]:
+    """(the labels a workload's controller selects its pods by, why they cannot
+    be read). A workload is an object whose spec carries a pod template beside
+    its selector; anything else selects no pods of its own."""
+    spec = doc.get("spec")
+    if not isinstance(spec, Mapping) or "template" not in spec:
+        return None, ""
+    selector = spec.get("selector")
+    if not isinstance(selector, Mapping):
+        return None, ""
+    if selector.get("matchExpressions"):
+        return None, "selects its pods by expression, which this gate does not read"
+    return {str(k): str(v) for k, v in (selector.get("matchLabels") or {}).items()}, ""
+
+
 @dataclass
 class Cluster:
     """What one environment's renders put in a cluster."""
@@ -154,10 +184,20 @@ class Cluster:
                     db.Placed(rendering.source, namespace, doc, rendering.cluster_labels)
                 )
             owner = f"{doc.get('kind')} {namespace}/{meta.get('name')}"
+            selector, unread = controller_selector(doc)
             for labels, spec in pod_templates(doc):
                 named = {str(k): str(v) for k, v in labels.items()}
                 self.pods.append(
-                    Pod(owner, rendering.source, namespace, named, spec, rendering.cluster_labels)
+                    Pod(
+                        owner,
+                        rendering.source,
+                        namespace,
+                        named,
+                        spec,
+                        rendering.cluster_labels,
+                        selector,
+                        unread,
+                    )
                 )
 
 
@@ -295,12 +335,44 @@ def ports_of(rule: str, to_ports: Any, selected: Sequence[Pod]) -> tuple[list[st
     return opened, problems
 
 
+def peer_problems(
+    rule: str, selector: Selector, pods: Sequence[Pod]
+) -> tuple[list[str], list[str]]:
+    """(the workloads one fromEndpoints selector admits, what is wrong with it)."""
+    admitted = [p for p in pods if selector.selects(p)]
+    owners = sorted({p.owner for p in admitted})
+    if not owners:
+        return [], [
+            f"{rule} admits no pod: no pod template rendered beside it in {selector} "
+            "carries those labels, so the caller it was written for is refused"
+        ]
+    if len(owners) > 1:
+        return owners, [
+            f"{rule} has a peer, {selector}, that admits the pods of {len(owners)} workloads "
+            f"({', '.join(owners)}). A peer admits one workload, by the labels its "
+            "controller selects it by"
+        ]
+    pod = admitted[0]
+    if pod.selector_unread:
+        return owners, [f"{rule} admits {pod.owner}, which {pod.selector_unread}"]
+    labels = selector.match["matchLabels"]
+    missing = sorted(f"{k}={v}" for k, v in (pod.selector or {}).items() if labels.get(k) != v)
+    if missing:
+        return owners, [
+            f"{rule} admits {pod.owner} without the labels its controller selects it by "
+            f"({', '.join(missing)}), so another workload carrying the peer's labels would "
+            "be admitted too"
+        ]
+    return owners, []
+
+
 def rule_problems(
     rule: str, body: Any, namespace: str, selected: Sequence[Pod], pods: Sequence[Pod]
-) -> tuple[str, list[str]]:
-    """(what one ingress rule admits, what is wrong with it)."""
+) -> tuple[str, list[str], set[str]]:
+    """(what one ingress rule admits, what is wrong with it, the workloads its
+    peers admit)."""
     if not isinstance(body, dict):
-        return "", [f"{rule} is not a rule"]
+        return "", [f"{rule} is not a rule"], set()
     problems: list[str] = []
     unread = sorted(set(body) - RULE_KEYS)
     if unread:
@@ -321,21 +393,40 @@ def rule_problems(
                 f"{rule} admits the {entity} entity, which reaches past the node the pod runs "
                 "on. host is the one entity a policy here admits"
             )
+    workloads: set[str] = set()
     for peer in peers:
         selector = read_selector(peer, namespace)
         if isinstance(selector, str):
             problems.append(f"{rule} has a fromEndpoints selector that {selector}")
             continue
-        admitted = [str(p.owner) for p in pods if selector.selects(p)]
-        if not admitted:
-            problems.append(
-                f"{rule} admits no pod: no pod template rendered beside it in {selector} "
-                "carries those labels, so the caller it was written for is refused"
-            )
-        sources += sorted(set(admitted))
+        owners, found = peer_problems(rule, selector, pods)
+        problems += found
+        workloads.update(owners)
+        sources += owners
     opened, found = ports_of(rule, body.get("toPorts"), selected)
     problems += found
-    return f"{', '.join(sources)} on {', '.join(opened)}", problems
+    return f"{', '.join(sources)} on {', '.join(opened)}", problems, workloads
+
+
+def named_peer_problems(policy: Any, peers: set[str]) -> list[str]:
+    """What is wrong between the workloads a policy's peers admit and the ones
+    its nanohype.dev/peers annotation names."""
+    annotations = (policy.doc.get("metadata") or {}).get("annotations") or {}
+    named = {n.strip() for n in str(annotations.get(PEERS) or "").split(",") if n.strip()}
+    if peers and not named:
+        return [
+            f"{policy} names no workload its peers are written for. Set {PEERS} to the ones "
+            f"meant, which would read {', '.join(sorted(peers))} if those are they"
+        ]
+    problems = [
+        f"{policy} admits {owner} through a peer, and {PEERS} does not name it"
+        for owner in sorted(peers - named)
+    ]
+    problems += [
+        f"{policy} names {owner} in {PEERS}, and no peer admits it"
+        for owner in sorted(named - peers)
+    ]
+    return problems
 
 
 def policy_problems(policy: Any, pods: Sequence[Pod]) -> tuple[str, list[str]]:
@@ -363,12 +454,15 @@ def policy_problems(policy: Any, pods: Sequence[Pod]) -> tuple[str, list[str]]:
         problems.append(f"{policy} has no ingress rule, so it holds no caller to anything")
         rules = []
     admits = []
+    peers: set[str] = set()
     for number, body in enumerate(rules, 1):
-        admitted, found = rule_problems(
+        admitted, found, workloads = rule_problems(
             f"{policy}'s ingress rule {number}", body, policy.namespace, selected, beside
         )
         admits.append(admitted)
         problems += found
+        peers |= workloads
+    problems += named_peer_problems(policy, peers)
     owners = ", ".join(sorted({p.owner for p in selected}))
     return f"{policy} selects {owners}; admits {'; '.join(admits)}", problems
 
@@ -422,8 +516,8 @@ def check(work_of: Callable[[], Sequence[tuple[Any, bool]]]) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 1
     print(
-        f"\nEvery one of the {policies} selects pods that exist, admits only pods that "
-        "exist and the node, and opens only ports those pods serve."
+        f"\nEvery one of the {policies} selects pods that exist, admits only the node "
+        "and the workloads it names, and opens only ports those pods serve."
     )
     return 0
 

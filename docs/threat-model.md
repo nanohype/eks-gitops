@@ -478,7 +478,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Cilium's `host` entity: the kubelet's probes, and any process or pod on that
   node's host network. `scripts/check-cilium-policies.py` holds the policy to
   the pods the fleet renders: its selector to Falco's, its peer to the node
-  agent's, its port to one Falco serves, and its entities to `host`.
+  agent's DaemonSet, which the policy names (`nanohype.dev/peers`) and selects
+  by every label that DaemonSet's controller selects its pods by, its port to
+  one Falco serves, and its entities to `host`.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.

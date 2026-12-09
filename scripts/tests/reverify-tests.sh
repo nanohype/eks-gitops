@@ -9357,9 +9357,9 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-assert s.count('        if not admitted:\n') == 1, "the mutant's anchor is not unique"
-m = s.replace('        if not admitted:\n',
-              '        if admitted is None:\n', 1)
+assert s.count('    if not owners:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not owners:\n',
+              '    if owners is None:\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -9495,6 +9495,97 @@ p.write_text(m)
 PY
 rejects "cilium policies: report a finding and pass the run" test_cilium_policies \
   test_a_finding_fails_the_run_and_names_the_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if len(owners) > 1:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if len(owners) > 1:\n',
+              '    if len(owners) > 99:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a peer that selects several workloads" test_cilium_policies \
+  test_a_peer_admitting_two_workloads_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if missing:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if missing:\n',
+              '    if False and missing:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a peer without the labels its workload's controller selects by" test_cilium_policies \
+  test_a_peer_without_its_workloads_selector_labels_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if pod.selector_unread:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if pod.selector_unread:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read a workload that selects its pods by expression" test_cilium_policies \
+  test_a_workload_selecting_by_expression_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if peers and not named:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if peers and not named:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a policy that names no workload its peers are for" test_cilium_policies \
+  test_a_policy_naming_no_peer_workload_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('sorted(peers - named)') == 1, "the mutant's anchor is not unique"
+m = s.replace('sorted(peers - named)',
+              'sorted(set[str]())', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a workload the policy does not name" test_cilium_policies \
+  test_a_peer_swapped_to_a_workload_the_policy_does_not_name_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('sorted(named - peers)') == 1, "the mutant's anchor is not unique"
+m = s.replace('sorted(named - peers)',
+              'sorted(set[str]())', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: keep a named workload no peer admits" test_cilium_policies \
+  test_a_peer_swapped_to_a_workload_the_policy_does_not_name_is_refused test_a_pod_on_clusters_the_policy_cannot_share_is_not_selected
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not isinstance(spec, Mapping) or "template" not in spec:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not isinstance(spec, Mapping) or "template" not in spec:\n',
+              '    if not isinstance(spec, Mapping):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read a selector beside a template that is not the object's own" test_cilium_policies \
+  test_a_workloads_controller_selector_is_read_with_its_pods
 res $F
 
 echo

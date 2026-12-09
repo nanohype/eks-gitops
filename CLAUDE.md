@@ -123,7 +123,7 @@ task validate:sync-waves           # The documented creation order, the README's
 task validate:render-determinism   # Every source rendered twice per environment renders the same objects, but for those listed with what removes them
 task validate:values-keys          # Every key an addon's values files set is one its pinned chart declares or reads, but for those listed with what removes them
 task validate:disruption-budgets   # Every PodDisruptionBudget the fleet renders allows an eviction at the fewest pods it covers, covers a pod, and shares none
-task validate:cilium-policies      # Every CiliumNetworkPolicy the catalog writes selects pods that exist, admits only pods that exist and the node, and opens only ports those pods serve
+task validate:cilium-policies      # Every CiliumNetworkPolicy the catalog writes selects pods that exist, admits only the node and the workloads it names, and opens only ports those pods serve
 task validate:node-images          # Every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, one per environment, none newer than the environment before it
 task validate:label-values         # Every k8s label value satisfies the API server's grammar
 task validate:policy-admission     # Prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity, and the networking group's boundary policy denying on every tier)
