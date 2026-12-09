@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The alert rule group of Falco, which runs on every spoke and not on the hub.
+# applicationsets/dashboards.yaml delivers this root only to full-tier clusters
+# whose `environment` is not `hub`, the clusters addons-security.yaml installs
+# Falco on, so FalcoMetricsAbsent cannot page on a hub that runs no Falco.
+#
+# The folder this group sits in, and the routing tree and contact points its
+# severity labels select, come from dashboards/base, which reaches every
+# full-tier cluster. scripts/check-alert-severity-routes.py holds that.
+
+namespace: grafana-operator
+
+resources:
+  - alerting/falco.yaml

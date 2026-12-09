@@ -1,6 +1,6 @@
 # Runbook — Falco critical detection
 
-**Severity**: page. **Alert**: `FalcoCriticalDetection` (`dashboards/base/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
+**Severity**: page. **Alerts**: `FalcoCriticalDetection`, and `FalcoMetricsAbsent` ([below](#falco-reports-nothing)) (`dashboards/falco/alerting/falco.yaml`). **Scope**: full-tier spoke clusters. Falco runs on every spoke node; Grafana-managed rules exist only where the cluster has Amazon Managed Grafana and AMP.
 
 ## What fired
 
@@ -67,11 +67,34 @@ On a floor-tier cluster the page comes from Falco's own event records, once per 
 
 A ticket with no page beside it is one of these. The event is the earlier one, already in the log group.
 
+## Falco reports nothing
+
+`FalcoMetricsAbsent` fires when no Falco pod's metrics have reached AMP for five minutes. It reads `falcosecurity_falco_version_info`, which Falco writes on every scrape. `FalcoCriticalDetection` reads the same scrape, so until the series is back a Critical match on this cluster pages nobody. Its page carries no `cluster` label, because `absent()` returns only the labels its selector fixes. Each cluster evaluates its rules in its own Amazon Managed Grafana workspace, and the incident's Grafana links go to the workspace that sent it, so they name the cluster.
+
+1. **Is Falco running?**
+
+   ```bash
+   kubectl get pods -n falco -o wide
+   kubectl get daemonset -n falco
+   ```
+
+   Pods crash-looping or pending on every node mean Falco itself is down. Read `kubectl logs -n falco <pod> -c falco` for a driver or rules load failure.
+2. **Can the node agent reach it?** `addons/security/falco-resources/` admits `:8765` to the kubelet's probes and the node agent's `falco` job only. A Falco that is up and ready while the series is absent points at that policy, or at the agent:
+
+   ```bash
+   kubectl get ciliumnetworkpolicy -n falco
+   kubectl logs -n otel-agent -l app.kubernetes.io/instance=otel-agent --tail=200 | grep -i falco
+   ```
+
+3. **Is the agent's job working?** A scrape error naming the falco job, or no falco target at all, means the job in `addons/observability/otel-agent/values.yaml` stopped finding Falco's pods.
+
+The alert resolves on its own once any Falco pod's series reaches AMP again. A Critical match during the gap is still in Loki, and in the Falco pod's own log if Loki missed it: read it back once the cause is fixed.
+
 ## What this alert does not cover
 
 - **Priorities below Critical.** Error, Warning, Notice and Informational matches are logged to Loki and page nobody.
 - **Floor-tier clusters.** Their metrics leave as CloudWatch EMF, and they carry no Grafana rules. landing-zone pages from Falco's event records instead: `<cluster>-falco-critical-event` alarms on a metric filter that counts records from the `falco` container at Emergency, Alert or Critical in the cluster's CloudWatch Logs group, `/aws/otel/<cluster>/logs`, where `contracts/falco-floor-page.json` says the floor gateway writes them. A second alarm, `<cluster>-falco-critical-count`, reads Falco's rule-match counter where `contracts/falco-floor-alarm.json` says the gateway writes it, and opens a ticket as a backup. `scripts/check-falco-floor-alarm.py` holds the node agent, the gateway and Falco to both contracts. landing-zone creates both only where its cluster alarms are on (`enable_cluster_alarms`); a floor-tier cluster with them off has no Falco page and no ticket. Answer the page with the steps above, reading the event from the log group rather than from Loki.
-- **A Falco that is not running or not keeping up.** The alert reads matches. A node whose Falco pod is down, or whose kernel ring buffer drops events, produces no matches and no page.
+- **One node's Falco, or a Falco not keeping up.** `FalcoMetricsAbsent` pages when no Falco on the cluster reports. A node whose Falco pod is down while the others report, or whose kernel ring buffer drops events, produces no matches and no page.
 
 ## Related
 
