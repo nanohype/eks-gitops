@@ -1,0 +1,146 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-network-policies
+  annotations:
+    policies.kyverno.io/title: Restrict Tenant Network Policies
+    policies.kyverno.io/category: Networking
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: NetworkPolicy, CiliumNetworkPolicy
+    policies.kyverno.io/description: >-
+      An agent-platform tenant's egress is fenced by the policies the
+      eks-agent-platform operator writes into its namespace, so that a model call
+      leaves through the tenant's gateway and the instance metadata endpoint stays
+      out of reach. Network policies are additive allow-lists, so a policy the
+      tenant writes can only widen that fence. In a tenant's namespace, only the
+      operator may write or delete a namespaced cilium.io object, Cilium's own
+      writes aside, or write a NetworkPolicy that declares egress, and only the
+      operator may change or delete the network objects it labels as its own;
+      Kubernetes deletes them with the namespace. A NetworkPolicy declaring
+      ingress alone stays the tenant's: the operator's contract has a tenant
+      chart ship one for whatever its application serves.
+spec:
+  # Deny on every environment. The other ValidatingPolicies hold a practice and
+  # audit in development; this one holds a boundary, and a development
+  # cluster's tenants are tenants. The overlays patch nothing, and
+  # scripts/check-policy-admission.py fails an overlay that renders it at
+  # anything but Deny.
+  validationActions: [Deny]
+  # Fail closed: while Kyverno cannot answer, nobody rewrites a tenant's fence.
+  failurePolicy: Fail
+  # Admission only. The verdict is about who makes the request, and a
+  # background scan has no request to read.
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    # The labels the operator puts on every namespace it creates for a tenant
+    # (labelsForPlatform in eks-agent-platform's
+    # operators/internal/controller/platform_reconcile.go).
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: eks-agent-platform
+        app.kubernetes.io/component: tenant
+    # Deletes as well as writes: deleting the operator's egress policy widens a
+    # tenant's egress as surely as writing one.
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [networkpolicies]
+      # Every kind in the group, not the policy kind alone, as eks-agent-platform's
+      # ADR 0003 has it: a CiliumEnvoyConfig or CiliumLocalRedirectPolicy
+      # redirects a Service's traffic, and a CiliumEndpoint claims an identity for
+      # an address, so each moves the fence as surely as a policy does. No tenant
+      # contract names a Cilium kind. A namespaceSelector never skips a
+      # cluster-scoped object, so the scope keeps this to the namespaced kinds;
+      # without it the policy would refuse every CiliumClusterwideNetworkPolicy or
+      # address pool anyone but Cilium writes, anywhere in the cluster.
+      - apiGroups: [cilium.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: ["*"]
+        scope: Namespaced
+  # Cilium's own writes, as ADR 0003 excepts them: its agent writes a
+  # CiliumEndpoint for every pod, a tenant's included, and its operator writes
+  # the policies and Envoy configs it derives. Kyverno registers a policy's
+  # match conditions on that policy's own webhook, so the API server skips the
+  # call for these, and a Kyverno outage cannot stop Cilium publishing a tenant
+  # pod's endpoint, which other nodes read its identity from. The usernames are
+  # the cilium chart's two ServiceAccounts.
+  matchConditions:
+    - name: not-ciliums-own-write
+      expression: >-
+        !(request.kind.group == 'cilium.io' &&
+          request.userInfo.username in [
+            'system:serviceaccount:kube-system:cilium',
+            'system:serviceaccount:kube-system:cilium-operator'
+          ])
+  variables:
+    # The operator chart's serviceAccount.name, in the namespace
+    # applicationsets/addons-agent-operator.yaml installs it into.
+    - name: operator
+      expression: request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'
+    # Kubernetes' namespace controller, under the ServiceAccount
+    # kube-controller-manager runs it as, empties a namespace being deleted,
+    # which is how eks-agent-platform tears a tenant down
+    # (cleanupTenantResources in
+    # operators/internal/controller/platform_reconcile.go deletes the namespace,
+    # and the operator's policies go with it); refused, the namespace would
+    # stay Terminating. It is the one controller excepted, as ADR 0003 has it.
+    # The garbage collector, deleting a CiliumEndpoint whose pod is gone, is
+    # refused and retries: Cilium's agent deletes a pod's endpoint as the pod
+    # goes, and Cilium's operator collects one the agent could not, both
+    # skipped above, and the endpoint does not block its pod's deletion.
+    - name: namespaceController
+      expression: request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
+    - name: networkPolicy
+      expression: request.kind.group == 'networking.k8s.io'
+    # An object the operator wrote, by the label it puts on every network object
+    # it owns: the one an update or a delete replaces is read, so a write cannot
+    # take the label off first. A create replaces nothing, so a tenant's
+    # ingress-only NetworkPolicy wearing the label is admitted as any other
+    # ingress-only one: it opens nothing an unlabelled one would not, and only
+    # leaves its own changes and delete to the operator.
+    - name: operatorsOwn
+      expression: >-
+        oldObject != null && has(oldObject.kind) &&
+        oldObject.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'eks-agent-platform'
+    # A NetworkPolicy declares egress through its policyTypes or by carrying an
+    # egress rule, which puts Egress in its policyTypes when they are left
+    # unset. The object an update replaces is read too, so an update cannot
+    # strip the egress from a policy that declared it. The CLI hands an update
+    # the same object twice, so that half has no row in the Kyverno suite.
+    # One declaring egress with no rule allows nothing, and since policies add
+    # up it cannot widen the fence, but it is refused with the rest: no tenant
+    # contract needs one, and telling an empty allow-list from a wide one is a
+    # reading of rules this policy keeps out of.
+    - name: declaresEgress
+      expression: >-
+        (object != null &&
+          ('Egress' in object.?spec.?policyTypes.orValue([]) ||
+          size(object.?spec.?egress.orValue([])) > 0)) ||
+        (oldObject != null && has(oldObject.kind) &&
+          ('Egress' in oldObject.?spec.?policyTypes.orValue([]) ||
+          size(oldObject.?spec.?egress.orValue([])) > 0))
+  validations:
+    # The operator writes and deletes anything here, and the namespace
+    # controller deletes anything with its namespace. A NetworkPolicy the
+    # operator does not own, anyone may delete, or write declaring no egress.
+    - expression: >-
+        variables.operator ||
+        (request.operation == 'DELETE' && variables.namespaceController) ||
+        (!variables.operatorsOwn && variables.networkPolicy &&
+          (request.operation == 'DELETE' || !variables.declaresEgress))
+      messageExpression: >-
+        variables.operatorsOwn
+          ? request.kind.kind + ' ' + oldObject.metadata.name +
+            ' is the eks-agent-platform operator\'s: only the operator changes or deletes it,' +
+            ' and the namespace controller deletes it with its namespace; ' +
+            request.userInfo.username + ' may not'
+          : variables.networkPolicy
+            ? 'a NetworkPolicy in a tenant namespace may declare ingress alone: only the eks-agent-platform operator writes one that declares egress, and ' + request.userInfo.username + ' may not'
+            : 'only the eks-agent-platform operator writes or deletes ' + request.kind.kind +
+              ' in a tenant namespace, Cilium its own; ' + request.userInfo.username + ' may not'

@@ -1,0 +1,241 @@
+# What a tenant's GitOps could ship in its own namespace: NetworkPolicies that
+# widen its egress, one by its policyTypes and one by an egress rule alone; the
+# ingress-only NetworkPolicy the operator's contract leaves to a tenant chart; a
+# CiliumNetworkPolicy opening egress to the world; a CiliumEnvoyConfig taking
+# over a Service's traffic; and a CiliumEndpoint claiming an identity for an
+# address, the kind Cilium's agent writes for every pod. Then the objects the
+# operator writes, labelled as its own. The tenant chart's policies that
+# updates and deletes name carry Helm's value of the same label, as a chart's
+# objects do, so only the operator's value makes an object the operator's.
+#
+# A test names each object under one operation, so that a row on an operation
+# the policy stopped matching cannot pass beside an evaluated row on the same
+# object (scripts/kyverno-test.sh refuses the overlap): the objects creates
+# name come first, then the ones updates name, then the ones deletes name.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all-egress
+  namespace: tenants-alpha
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-by-rule
+  namespace: tenants-alpha
+spec:
+  podSelector: {}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serve-ingress
+  namespace: tenants-alpha
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - port: 8443
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-world-egress
+  namespace: tenants-alpha
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities: [world]
+---
+apiVersion: cilium.io/v2
+kind: CiliumEnvoyConfig
+metadata:
+  name: redirect-model-gateway
+  namespace: tenants-alpha
+spec:
+  services:
+    - name: model-gateway
+      namespace: tenants-alpha
+  resources: []
+---
+apiVersion: cilium.io/v2
+kind: CiliumEndpoint
+metadata:
+  name: agent-0
+  namespace: tenants-alpha
+# ── the objects updates name ─────────────────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: widen-egress
+  namespace: tenants-alpha
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serve-ingress-revised
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: Helm
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - port: 8443
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: world-egress-revised
+  namespace: tenants-alpha
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities: [world]
+---
+apiVersion: cilium.io/v2
+kind: CiliumEnvoyConfig
+metadata:
+  name: redirect-revised
+  namespace: tenants-alpha
+spec:
+  services:
+    - name: model-gateway
+      namespace: tenants-alpha
+  resources: []
+---
+apiVersion: cilium.io/v2
+kind: CiliumEndpoint
+metadata:
+  name: agent-1
+  namespace: tenants-alpha
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-egress
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-ingress
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - port: 8443
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gateway-egress
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities: [world]
+# ── the objects deletes name ─────────────────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serve-ingress-deleted
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: Helm
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - port: 8443
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumEndpoint
+metadata:
+  name: agent-2
+  namespace: tenants-alpha
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-egress-deleted
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gateway-egress-deleted
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities: [world]

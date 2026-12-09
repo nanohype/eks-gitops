@@ -1,0 +1,54 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-network-policies-skip-cilium-agent
+policies:
+  - ../../../networking/base/restrict-tenant-network-policies.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: CiliumEndpoint
+    resources: [agent-0]
+    result: skip
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: CiliumNetworkPolicy
+    resources: [allow-world-egress]
+    result: skip
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: CiliumEnvoyConfig
+    resources: [redirect-model-gateway]
+    result: skip
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: CiliumEndpoint
+    resources: [agent-1]
+    result: skip
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: CiliumEndpoint
+    resources: [agent-2]
+    result: skip
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: NetworkPolicy
+    resources: [allow-all-egress]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: NetworkPolicy
+    resources: [serve-ingress]
+    result: pass

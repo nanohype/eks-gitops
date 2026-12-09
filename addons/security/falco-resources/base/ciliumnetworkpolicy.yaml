@@ -9,7 +9,9 @@
 #   - the node agent's `falco` scrape job (addons/observability/otel-agent/
 #     values.yaml), which reads /metrics from the otel-agent pod on the same
 #     node. Neither that pod nor Falco's runs on the host network, so the agent
-#     is matched by its namespace and pod labels.
+#     is matched by its namespace and the labels its DaemonSet selects its
+#     pods by, and nanohype.dev/peers names that DaemonSet, which
+#     scripts/check-cilium-policies.py holds the peer to.
 # The selector is the Falco DaemonSet's pod labels, read from the pinned chart's
 # render. Falco's k8s-metacollector runs in the same namespace under other
 # labels, and its ports are not this policy's to close.
@@ -26,6 +28,8 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: argocd
     app.kubernetes.io/component: falco
+  annotations:
+    nanohype.dev/peers: DaemonSet otel-agent/otel-agent-agent
 spec:
   endpointSelector:
     matchLabels:
@@ -41,6 +45,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: otel-agent
+            app.kubernetes.io/name: opentelemetry-collector
             app.kubernetes.io/instance: otel-agent
             component: agent-collector
       toPorts:

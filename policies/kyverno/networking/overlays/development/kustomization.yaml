@@ -4,8 +4,9 @@ kind: Kustomization
 resources:
   - ../../base
 
-# No per-environment patch. Unlike the ValidatingPolicies (whose overlays set
-# validationActions to [Audit] or [Deny] per environment), this is a
-# MutatingPolicy — it either injects the subnet annotation or, by its own
-# conditions, does nothing. Its behavior is driven by each cluster's adopt/create
-# mode, not by environment, so it is identical on every cluster.
+# No per-environment patch. inject-adopt-lb-subnets is a MutatingPolicy: it
+# either injects the subnet annotation or, by its own conditions, does nothing,
+# driven by each cluster's adopt/create mode rather than its environment.
+# restrict-tenant-network-policies holds a tenant's network boundary, so it
+# denies on every environment where the best-practice and pod-security groups
+# audit in development. Both are identical on every cluster.

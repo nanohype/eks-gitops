@@ -97,7 +97,7 @@ graph LR
 | 5 | Karpenter | `karpenter` (nodes ready before workloads) |
 | 10-12 | Security | `kyverno` (10), `trivy-operator` (11), `falco` (12), `falco-resources` (12) |
 | 13 | CRDs | `argo-workflows-crds`, ahead of the operator chart that declares argoproj.io CRs |
-| 20-23 | Policies | `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) |
+| 20-23 | Policies | `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23), `kyverno-identity` (23) |
 | 21-44 | AI Platform | The agent operator `eks-agent-platform-operator` (21), `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42), the agent platform's CRs `agent-platform` (44) |
 | 29-34 | Observability | `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34) |
 | 30 | CRDs | The Gateway API's: `gateway-api-crds` |
@@ -130,7 +130,7 @@ Some addons use pure Kustomize without Helm:
 - **storage-classes** — EBS gp3 StorageClass and gp2 default removal
 - **priority-classes** — PriorityClass resources for platform and tenant workload tiers
 - **karpenter-resources** — EC2NodeClass and NodePool CRDs with environment-specific patches: the `default` class, and the `druid` class the catalog's Druid NodePools launch from. Both boot a pinned Bottlerocket release, production's in the base and development's and staging's in their overlays, and no environment's release is newer than the one before it in that order (`scripts/check-node-images.py`). The release must ship a variant for the cluster's Kubernetes minor, so an EKS minor upgrade moves the pins first (`docs/runbooks/troubleshooting.md`)
-- **Kyverno policies** — CEL policy kinds (`policies.kyverno.io/v1`): ValidatingPolicies for best-practice and pod-security checks, a MutatingPolicy for adopt-mode load-balancer subnets, and the supply-chain ImageValidatingPolicy, with JSON patch overlays setting `validationActions` per environment
+- **Kyverno policies** — CEL policy kinds (`policies.kyverno.io/v1`): ValidatingPolicies for best-practice and pod-security checks, a MutatingPolicy for adopt-mode load-balancer subnets, and the supply-chain ImageValidatingPolicy, with JSON patch overlays setting `validationActions` per environment. A ValidatingPolicy in the networking group keeps a tenant's egress the eks-agent-platform operator's to widen, refusing in a tenant namespace a NetworkPolicy that declares egress, any write or delete of a `cilium.io` object, and any change to or delete of a network object the operator labels as its own, from anyone but the operator, with Cilium's own writes skipped and Kubernetes' deletes with the namespace admitted, and denies on every environment
 
 These use the `base/overlays` pattern:
 

@@ -283,6 +283,45 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`applicationsets/addons-agent-operator.yaml:"eks.amazonaws.com/role-arn: '{{ index .metadata.annotations "eks-agent-platform/operator-role-arn" }}'"`).
   `no-placeholders.sh` blocks the JVM `changeit` default and `FILL_ME`-class
   sentinels from shipping as config.
+- **Elevation of privilege — a tenant reading with the controller's identity.**
+  The External Secrets controller reads Secrets Manager, and its generators
+  mint tokens and call out, with one identity for every namespace: the Pod
+  Identity role landing-zone binds its ServiceAccount to. An agent-platform
+  tenant could borrow it two ways. An ExternalSecret in its namespace naming the
+  cluster store would read any secret that role can, another tenant's included,
+  and so would a SecretStore or generator of its own whose provider names no
+  credentials, which External Secrets falls back to the controller's for.
+  Mitigated, both halves together, since either alone leaves the other open.
+  The store's conditions admit every namespace but one carrying both of the
+  labels the tenant fence selects a tenant's namespace by
+  (`addons/bootstrap/secret-stores/cluster-secret-store.yaml:"values: [eks-agent-platform]"`),
+  and the secret-store gate holds each condition to that fence's selector, and
+  fails an ApplicationSet patch that reaches them
+  (`scripts/check-secret-store-refs.py:"def rules_out("`). A ValidatingPolicy
+  denies, on every environment, in a namespace carrying those labels, any
+  create or update of a SecretStore or of any kind in the generators group, by
+  anyone but the eks-agent-platform operator
+  (`policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml:"request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'"`),
+  and the same gate fails a tree where no Deny policy under that selector
+  refuses both, on create and on update, every generator kind and not a list
+  (`scripts/check-secret-store-refs.py:"def refuses_tenant_providers("`). The
+  Kyverno suite runs it as the operator, a tenant's workload, Argo CD's
+  application controller, a tenant ServiceAccount named like the operator's and
+  the External Secrets controller itself
+  (`policies/kyverno/tests/tenant-secret-providers/`). A tenant's secret
+  material comes from its own role, scoped to its own prefix, never through the
+  controller's.
+- **Residual** — a ClusterSecretStore or ClusterGenerator belongs to no
+  namespace, so the policy leaves both to RBAC, which grants a tenant on the
+  namespace tier no cluster-scoped kind; the catalog ships no ClusterGenerator,
+  and one it shipped would be open to any namespace's ExternalSecret, a
+  tenant's included. The controller's own GeneratorState records are refused in
+  a tenant's namespace with the rest of the group, which matters only where a
+  tenant's ExternalSecret names a ClusterGenerator. An ExternalSecret or
+  PushSecret is left alone, since it reads or writes only through a store, and
+  the policy reads the writer's username alone, as the fence does: a release
+  that renames the operator's ServiceAccount is refused here until the policy
+  moves with it.
 - **Residual** — the architecture is backstopped by an enforced scan: a
   **gitleaks** job scans the working tree on every PR and push (`ci.yml`
   `secrets` job), failing the build on a committed credential — so a raw secret
@@ -355,7 +394,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -389,6 +428,67 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   probe, stable FQDNs for the broker and router, and per-pod certificates that
   carry the pod IP for peons. `scripts/check-druid-runtime.py` fails a render
   that turns it on before then.
+
+- **Tampering / elevation of privilege — a tenant widening its own egress.** An
+  agent-platform tenant's egress is fenced by the policies the eks-agent-platform
+  operator writes into its namespace, so a model call leaves through the tenant's
+  gateway and the instance metadata endpoint stays out of reach. Network policies
+  are additive allow-lists, so one the tenant writes, through its GitOps or any
+  other way it reaches the API server, can only widen that fence: an allow-all
+  egress NetworkPolicy, a CiliumNetworkPolicy opening egress to the world, a
+  CiliumEnvoyConfig taking over a Service's traffic, a CiliumEndpoint claiming an
+  identity for an address. Deleting one of the operator's policies widens it as
+  surely. Mitigated: a ValidatingPolicy denies, on every environment, in a
+  namespace carrying the operator's tenant labels, any write or delete of a
+  namespaced `cilium.io` object, a create or update of a NetworkPolicy that
+  declares egress, and any change to or delete of a network object the operator
+  labels as its own, by anyone but the operator
+  (`policies/kyverno/networking/base/restrict-tenant-network-policies.yaml:"request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'"`).
+  Cilium's agent and operator writing the `cilium.io` kinds never reach Kyverno:
+  the policy's match condition skips them on its webhook, as eks-agent-platform's
+  ADR 0003 excepts them. Kubernetes deletes with the namespace: the namespace
+  controller deletes anything as it empties one, which is how eks-agent-platform
+  tears a tenant down. It is the one Kubernetes controller excepted, as the ADR
+  has it: the garbage collector, deleting a CiliumEndpoint whose pod is gone, is
+  refused and retries, since Cilium's agent deletes a pod's endpoint as the pod
+  goes and Cilium's operator collects one the agent could not. A
+  NetworkPolicy declaring ingress alone stays the tenant's, to write and to
+  delete, since the operator's contract has a tenant chart ship one for what its
+  application serves. It does not rest on the tenant's AppProject, which
+  eks-agent-platform owns. The Kyverno suite runs it as the operator, Cilium's
+  agent and operator, the namespace controller, the garbage collector, a
+  tenant's workload, tenant ServiceAccounts named like the operator's and
+  Cilium's, and Argo CD's application controller creating, overwriting and
+  deleting (`policies/kyverno/tests/tenant-network-policies/`), each test naming
+  an object under one operation, which the harness holds
+  (`scripts/kyverno-test.sh:"each test names an object under one operation"`),
+  and the policy-admission gate fails an overlay that renders it at anything but
+  Deny (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking", "identity"]"`).
+- **Residual** — the policy reads the namespace's labels, the writer's username,
+  the label the operator puts on its own objects and the policy's declared
+  directions. A CiliumClusterwideNetworkPolicy, which belongs to no namespace, is
+  left to RBAC. An update is refused when the object it replaces declared egress
+  or carried the operator's label, so it cannot strip either first, but the
+  Kyverno CLI hands an update one object twice, so no case shows that half; a
+  delete is read off the object it removes, and the suite's deletes show that. A
+  NetworkPolicy declaring egress with no rule allows nothing and could not widen
+  the fence, and is refused all the same, as the conservative reading. A tenant
+  may create an ingress-only NetworkPolicy wearing the operator's label, since a
+  create replaces nothing to read the label off; it opens nothing an unlabelled
+  one would not, and leaves only the operator to change or delete it. A
+  tenant's ingress policy can admit any caller to its own pods, which is the
+  contract. The exempt usernames are the ServiceAccounts the operator and cilium
+  charts create as this catalog installs them, and the one kube-controller-manager
+  runs the namespace controller as; a release that renames one is refused here
+  in every environment until the list moves with it. The policy fails closed, so while Kyverno cannot answer nobody but Cilium writes
+  these kinds in a tenant's namespace, and a tenant namespace's deletion waits
+  for it; Cilium's own writes are skipped before the call, so its endpoint
+  updates for tenant pods carry on. Until Argo CD syncs a tenant's
+  Applications as a ServiceAccount of the tenant's own (sync impersonation,
+  which landing-zone's Argo CD settings turn on), they write as the
+  application controller, which holds every verb, so a tenant Application can
+  bind itself any namespaced role; this policy holds the network kinds whoever
+  writes them.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 
@@ -437,7 +537,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Cilium's `host` entity: the kubelet's probes, and any process or pod on that
   node's host network. `scripts/check-cilium-policies.py` holds the policy to
   the pods the fleet renders: its selector to Falco's, its peer to the node
-  agent's, its port to one Falco serves, and its entities to `host`.
+  agent's DaemonSet, which the policy names (`nanohype.dev/peers`) and selects
+  by every label that DaemonSet's controller selects its pods by, its port to
+  one Falco serves, and its entities to `host`.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.

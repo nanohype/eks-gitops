@@ -81,7 +81,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
   test_dashboard_roots test_alert_severity_routes test_burn_rate_budgets
-  test_alert_rule_tests test_values_keys test_cilium_policies)
+  test_alert_rule_tests test_values_keys test_cilium_policies
+  test_secret_store_refs)
 
 # Bytecode caching keys on (mtime, size). A restore and the next mutation inside
 # the same second can hand the run the PREVIOUS mutant's module, and the suite
@@ -114,6 +115,16 @@ rejects() {
   local label="$1" modules=() only=() t rc alone whole
   IFS=, read -ra modules <<<"$2"
   shift 2
+  # A module outside ALL_MODULES is one the clean-tree check never ran, so its
+  # suite may be red before anything is planted, and a red suite rejects every
+  # mutant. A probe names only modules that check found green.
+  for t in "${modules[@]}"; do
+    case " ${ALL_MODULES[*]} " in
+      *" $t "*) ;;
+      *) printf "  HARNESS %-56s %s is not in ALL_MODULES, so the clean tree never ran it\n" "$label" "$t"
+         fail=$((fail+1)); return ;;
+    esac
+  done
   # An identifier carries no glob or regex metacharacter, so the selection
   # below and the FAIL: lines read after it both match the name exactly.
   for t in "$@"; do
@@ -191,6 +202,247 @@ echo "  ok    all ${#ALL_MODULES[@]} module(s) this harness mutates against are 
 echo
 
 echo "── One behaviour reverted at a time; the suite must name it ──"
+
+# The store admits no tenant's namespace. Each probe weakens how its conditions
+# are read, and the tests that plant the weakness it lets through must fail.
+F=scripts/check-secret-store-refs.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if key not in tenant:\n            continue\n",
+              "        if key not in tenant:\n            return True\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: take a requirement on a label a tenant lacks as refusing it" test_secret_store_refs \
+  test_one_condition_the_tenant_labels_pass_is_reported \
+  test_a_requirement_rules_a_tenant_out_only_on_the_tenants_own_labels
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('or (op == "NotIn" and tenant[key] in values)',
+              'or (op == "NotIn" and tenant[key] not in values)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: read NotIn as In" test_secret_store_refs \
+  test_a_requirement_rules_a_tenant_out_only_on_the_tenants_own_labels \
+  test_the_catalog_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not conditions:\n        return [\n", "    if not conditions:\n        return []\n        return [\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: pass a store that declares none" test_secret_store_refs \
+  test_a_store_without_conditions_admits_every_namespace
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if condition.get("namespaces") or condition.get("namespaceRegexes"):\n',
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: let a condition admit namespaces by name" test_secret_store_refs \
+  test_a_condition_naming_namespaces_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not any(admits_unlabelled(selector) for selector in selectors):\n",
+              "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: refuse the catalog's own namespaces unread" test_secret_store_refs \
+  test_conditions_admitting_no_unlabelled_namespace_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not operators <= {"In", "NotIn", "Exists", "DoesNotExist"}:\n',
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: read an operator no selector has as a requirement" test_secret_store_refs \
+  test_an_operator_no_selector_has_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('for key in ("path", "from")', 'for key in ("path",)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: read where an op writes and not where it moves from" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        return not isinstance(spec, dict) or "conditions" in spec or "$patch" in spec\n',
+              "        return False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: take a strategic merge patch for one that reaches nothing" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('REACHES_CONDITIONS = ("", "/", "/spec", CONDITIONS)',
+              "REACHES_CONDITIONS = (CONDITIONS,)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: miss an op replacing the object that holds the conditions" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    except yaml.YAMLError:\n        return True\n",
+              "    except yaml.YAMLError:\n        return False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store patches: pass a patch the gate cannot read" test_secret_store_refs \
+  test_a_patch_reaching_the_conditions_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not tenant:\n        print(\n", "    if False:\n        print(\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store conditions: hold the store to a fence that selects nothing" test_secret_store_refs \
+  test_a_fence_selecting_no_namespace_by_label_cannot_run
+res $F
+
+# A store the conditions keep out means nothing while a tenant can write a
+# store or generator of its own. Each probe loosens what the gate takes for a
+# policy refusing both.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(' or spec.get("validationActions") != ["Deny"]:', ":", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take an auditing policy for a refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if doc.get("kind") != "ValidatingPolicy" or ', "if ", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take any kind of policy for a refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if {str(k): str(v) for k, v in labels.items()} != tenant:\n        return False\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of other namespaces for one of a tenant's" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and set(rule.get("operations") or []) >= PROVIDER_WRITES\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of creates alone" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and resource in (rule.get("resources") or [])\n',
+              '            and (resource == "*" or resource in (rule.get("resources") or []))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take today's generator kinds for every one" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return all(\n        any(\n", "    return any(\n        any(\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of the store alone" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if any(refuses_tenant_providers(doc, tenant) for doc in documents(path)):\n            return path\n",
+              "        return path\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take the first policy found for the refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('POLICY_DIR.glob("*/base/*.y*ml")', 'POLICY_DIR.glob("networking/base/*.y*ml")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: look for the refusal in one policy group" test_secret_store_refs \
+  test_the_shipped_refusal_is_found \
+  test_a_policy_refusing_both_in_rules_of_their_own_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    refusal = provider_refusal(tenant)\n    if refusal is None:\n",
+              "    refusal = provider_refusal(tenant)\n    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: pass a tree nothing refuses a tenant's own store in" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
 
 F=scripts/check-policy-admission.py
 edit $F <<'PY'
@@ -943,13 +1195,103 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:",
-              "if parity_ok and coverage_ok and enforce_ok and audit_ok:", 1)
+m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
+              "if parity_ok and coverage_ok and boundary_ok and enforce_ok and audit_ok:", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "main: pass with the tier split broken" test_policy_admission \
   test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
+              "if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: pass with a boundary policy that only audits" test_policy_admission \
+  test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            for mode in EXPECTED_ACTIONS\n        }\n        boundary_ok",
+              "            for mode in [\"production\"]\n        }\n        boundary_ok", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: hold the boundary policies on production alone" test_policy_admission \
+  test_everything_holding_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for group in groups:\n", "    for group in POLICY_GROUPS:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "build: build the tiered groups whatever is asked for" test_policy_admission \
+  test_the_groups_asked_for_are_the_ones_built
+res $F
+
+# The boundary check repeats two of the tier split's conditions, so each edit
+# is made inside check_boundary_policies alone.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+m = head + sep + tail.replace('            if spec.get("validationActions") != ["Deny"]:\n',
+                              "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that only audits" test_policy_admission \
+  test_auditing_is_refused_in_development_too \
+  test_an_added_action_is_a_different_set \
+  test_each_wrong_policy_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+m = head + sep + tail.replace('            if spec.get("failurePolicy") != "Fail":\n',
+                              "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that fails open" test_policy_admission \
+  test_a_failure_policy_of_ignore_is_refused \
+  test_each_wrong_policy_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+head, sep, tail = s.partition("def check_boundary_policies(")
+old = '            if ((spec.get("evaluation") or {}).get("admission") or {}).get("enabled") is False:\n'
+m = head + sep + tail.replace(old, "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: accept a policy that evaluates nothing at admission" test_policy_admission \
+  test_admission_switched_off_is_refused_and_left_at_its_default_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not refusing:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: judge an overlay that rendered no policy" test_policy_admission \
+  test_an_overlay_rendering_none_is_not_vacuously_right
 res $F
 
 F=scripts/check-pod-security.py
@@ -5210,6 +5552,92 @@ rejects "bound: let the kill grace outlast the job" test_kyverno_test \
   test_every_attempt_fits_inside_the_jobs_timeout
 res $F
 
+# A test naming one object under two operations: an Excluded row on the one the
+# policy stopped matching passes beside the row that evaluated the other.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if [ -n "$shared" ]; then\n', "if false; then\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: let a test name one object under two" test_kyverno_test \
+  test_one_object_under_two_operations_fails_before_anything_runs \
+  test_a_row_naming_no_operation_is_a_create \
+  test_a_row_naming_its_object_alone_is_read_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('add(row.get("operation") or "CREATE")', 'add(row.get("operation") or "")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: read a row naming none as an operation of its own" test_kyverno_test \
+  test_a_row_naming_no_operation_is_a_create \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('names = row.get("resources") or [row.get("resource")]',
+              'names = row.get("resources") or []', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: skip a row naming its object in the singular" test_kyverno_test \
+  test_a_row_naming_its_object_alone_is_read_too
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('key = (str(path), row.get("policy") or "", row.get("kind") or "", name)',
+              'key = (row.get("policy") or "", name)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: take another kind or test file's object for the same one" test_kyverno_test \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('key = (str(path), row.get("policy") or "", row.get("kind") or "", name)',
+              'key = (str(path), row.get("kind") or "", name)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: take another policy's row on an object for the same one" test_kyverno_test \
+  test_each_object_under_one_operation_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("  echo \"one object under two operations is unknown. No policy was tested.\"\n  exit 2\n",
+              "  echo \"one object under two operations is unknown. No policy was tested.\"\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: run the suite over test files the scan could not read" test_kyverno_test \
+  test_a_test_file_it_cannot_read_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if ! python3 -c 'import yaml' >/dev/null 2>&1; then\n", "if false; then\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "operations: report a missing PyYAML as an unreadable test file" test_kyverno_test \
+  test_no_yaml_cannot_run_and_tests_nothing
+res $F
+
 # Neither gate words a transport failure or a refusal message of its own: a
 # phrase only one of them knew would be an outage one gate reports as a run
 # that could not verify and the other as a verdict on a signature.
@@ -9267,9 +9695,9 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-assert s.count('        if not admitted:\n') == 1, "the mutant's anchor is not unique"
-m = s.replace('        if not admitted:\n',
-              '        if admitted is None:\n', 1)
+assert s.count('    if not owners:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not owners:\n',
+              '    if owners is None:\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -9405,6 +9833,97 @@ p.write_text(m)
 PY
 rejects "cilium policies: report a finding and pass the run" test_cilium_policies \
   test_a_finding_fails_the_run_and_names_the_environment
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if len(owners) > 1:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if len(owners) > 1:\n',
+              '    if len(owners) > 99:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a peer that selects several workloads" test_cilium_policies \
+  test_a_peer_admitting_two_workloads_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if missing:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if missing:\n',
+              '    if False and missing:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a peer without the labels its workload's controller selects by" test_cilium_policies \
+  test_a_peer_without_its_workloads_selector_labels_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if pod.selector_unread:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if pod.selector_unread:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read a workload that selects its pods by expression" test_cilium_policies \
+  test_a_workload_selecting_by_expression_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if peers and not named:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if peers and not named:\n',
+              '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: take a policy that names no workload its peers are for" test_cilium_policies \
+  test_a_policy_naming_no_peer_workload_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('sorted(peers - named)') == 1, "the mutant's anchor is not unique"
+m = s.replace('sorted(peers - named)',
+              'sorted(set[str]())', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: admit a workload the policy does not name" test_cilium_policies \
+  test_a_peer_swapped_to_a_workload_the_policy_does_not_name_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('sorted(named - peers)') == 1, "the mutant's anchor is not unique"
+m = s.replace('sorted(named - peers)',
+              'sorted(set[str]())', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: keep a named workload no peer admits" test_cilium_policies \
+  test_a_peer_swapped_to_a_workload_the_policy_does_not_name_is_refused test_a_pod_on_clusters_the_policy_cannot_share_is_not_selected
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+assert s.count('    if not isinstance(spec, Mapping) or "template" not in spec:\n') == 1, "the mutant's anchor is not unique"
+m = s.replace('    if not isinstance(spec, Mapping) or "template" not in spec:\n',
+              '    if not isinstance(spec, Mapping):\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "cilium policies: read a selector beside a template that is not the object's own" test_cilium_policies \
+  test_a_workloads_controller_selector_is_read_with_its_pods
 res $F
 
 echo

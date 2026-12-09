@@ -1,0 +1,42 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-network-policies-allow-namespace-controller
+policies:
+  - ../../../networking/base/restrict-tenant-network-policies.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [tenant-egress-deleted]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: CiliumNetworkPolicy
+    resources: [gateway-egress-deleted]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [serve-ingress-deleted]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: CiliumEndpoint
+    resources: [agent-2]
+    result: pass
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: NetworkPolicy
+    resources: [tenant-egress]
+    result: fail

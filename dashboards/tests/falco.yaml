@@ -174,3 +174,23 @@ tests:
         firing: []
       - at: 40m
         firing: []
+
+  - rule: falco-nodes-unscraped
+    name: two kube-state-metrics series for one DaemonSet, as two replicas or a rollout write, read as one count
+    step: 1m
+    series:
+      # Two kube-state-metrics pods each report the DaemonSet, under their own
+      # instance and pod. Matched one to one on cluster, the subtraction would
+      # find two left-hand series for one right-hand one and fail.
+      - 'kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace="falco",daemonset="falco",cluster="alpha",instance="10.0.0.41:8080",pod="kube-state-metrics-a"} 2x40'
+      - 'kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace="falco",daemonset="falco",cluster="alpha",instance="10.0.0.42:8080",pod="kube-state-metrics-b"} 2x40'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x40'
+    alerts:
+      - at: 14m
+        firing: []
+      - at: 15m
+        firing:
+          - cluster: alpha
+      - at: 40m
+        firing:
+          - cluster: alpha

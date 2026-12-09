@@ -1,0 +1,8 @@
+# The eks-agent-platform operator, the one writer of a provider in a tenant's
+# namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-operator
+userInfo:
+  username: system:serviceaccount:eks-agent-platform:operator

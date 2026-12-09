@@ -1,0 +1,8 @@
+# A ServiceAccount the tenant named after Cilium's agent, in its own namespace:
+# Cilium's writes are skipped by its full username, namespace included.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-cilium-namesake
+userInfo:
+  username: system:serviceaccount:tenants-alpha:cilium

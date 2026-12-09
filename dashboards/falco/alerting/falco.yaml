@@ -246,6 +246,12 @@ spec:
     #    start, tickets the cluster. The ticket cannot name the node: neither
     #    count carries one. The runbook's query lists the nodes.
     #
+    #    The desired count is taken as its maximum per cluster: two
+    #    kube-state-metrics pods, as two replicas or a rollout run, each write
+    #    the DaemonSet's series under their own instance, and matched one to
+    #    one the subtraction would fail on the second, putting the rule in
+    #    Error.
+    #
     #    It fires only while some target exists: with none, the subtraction has
     #    no right-hand side and returns nothing, and FalcoMetricsAbsent pages
     #    for the cluster. With kube-state-metrics down there is no left-hand
@@ -286,7 +292,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "kube_daemonset_status_desired_number_scheduled{namespace=\"falco\",daemonset=\"falco\"} - on(cluster) count by (cluster) (up{job=\"falco\",namespace=\"falco\"})"
+            expr: "max by (cluster) (kube_daemonset_status_desired_number_scheduled{namespace=\"falco\",daemonset=\"falco\"}) - on(cluster) count by (cluster) (up{job=\"falco\",namespace=\"falco\"})"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}
