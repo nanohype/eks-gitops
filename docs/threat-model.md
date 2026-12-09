@@ -448,8 +448,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   the policy's match condition skips them on its webhook, as eks-agent-platform's
   ADR 0003 excepts them. Kubernetes deletes with the namespace: the namespace
   controller deletes anything as it empties one, which is how eks-agent-platform
-  tears a tenant down, and the garbage collector deletes what the operator does
-  not own once its owners are gone, a pod's CiliumEndpoint among them. A
+  tears a tenant down. It is the one Kubernetes controller excepted, as the ADR
+  has it: the garbage collector, deleting a CiliumEndpoint whose pod is gone, is
+  refused and retries, since Cilium's agent deletes a pod's endpoint as the pod
+  goes and Cilium's operator collects one the agent could not. A
   NetworkPolicy declaring ingress alone stays the tenant's, to write and to
   delete, since the operator's contract has a tenant chart ship one for what its
   application serves. It does not rest on the tenant's AppProject, which
@@ -469,15 +471,16 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   or carried the operator's label, so it cannot strip either first, but the
   Kyverno CLI hands an update one object twice, so no case shows that half; a
   delete is read off the object it removes, and the suite's deletes show that. A
+  NetworkPolicy declaring egress with no rule allows nothing and could not widen
+  the fence, and is refused all the same, as the conservative reading. A tenant
+  may create an ingress-only NetworkPolicy wearing the operator's label, since a
+  create replaces nothing to read the label off; it opens nothing an unlabelled
+  one would not, and leaves only the operator to change or delete it. A
   tenant's ingress policy can admit any caller to its own pods, which is the
   contract. The exempt usernames are the ServiceAccounts the operator and cilium
-  charts create as this catalog installs them, and the two kube-controller-manager
-  runs the namespace controller and the garbage collector as; a release that
-  renames one is refused here in every environment until the list moves with it.
-  The garbage collector is held to what the operator does not own because the
-  operator sets no owner on its network objects; one that did, naming an object
-  a tenant can delete, would still find its policy refused to the collector. The
-  policy fails closed, so while Kyverno cannot answer nobody but Cilium writes
+  charts create as this catalog installs them, and the one kube-controller-manager
+  runs the namespace controller as; a release that renames one is refused here
+  in every environment until the list moves with it. The policy fails closed, so while Kyverno cannot answer nobody but Cilium writes
   these kinds in a tenant's namespace, and a tenant namespace's deletion waits
   for it; Cilium's own writes are skipped before the call, so its endpoint
   updates for tenant pods carry on. Until Argo CD syncs a tenant's

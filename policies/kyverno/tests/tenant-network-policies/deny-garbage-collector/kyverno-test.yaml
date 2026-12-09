@@ -1,7 +1,7 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: tenant-network-policies-allow-garbage-collector
+  name: tenant-network-policies-deny-garbage-collector
 policies:
   - ../../../networking/base/restrict-tenant-network-policies.yaml
 resources:
@@ -15,6 +15,12 @@ results:
     operation: DELETE
     kind: CiliumEndpoint
     resources: [agent-2]
+    result: fail
+  - policy: restrict-tenant-network-policies
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: NetworkPolicy
+    resources: [serve-ingress-deleted]
     result: pass
   - policy: restrict-tenant-network-policies
     isValidatingPolicy: true

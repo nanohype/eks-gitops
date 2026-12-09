@@ -1004,12 +1004,20 @@ run 1 "kyverno: a NetworkPolicy declaring egress by a rule alone goes unrefused"
   ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
+# No planting drops the half of declaresEgress that reads the object an update
+# replaces. The Kyverno CLI hands an update one object twice, as object and as
+# oldObject, and `kyverno apply` takes no old resource either, so that half
+# reads exactly what the other half reads and a fence without it passes every
+# row the CLI can express. Only an API server hands a policy the two objects an
+# update is made of, and the policy's comment and the threat model's residual
+# say so rather than a planting that would pass unnoticed.
+
 F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("            : variables.networkPolicy && !variables.declaresEgress))\n",
-            "            : false))\n")
+m=s.replace("          (request.operation == 'DELETE' || !variables.declaresEgress))\n",
+            "          request.operation == 'DELETE')\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   refused every NetworkPolicy write, the tenant's ingress ones included")
@@ -1126,7 +1134,8 @@ import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
 m=s.replace("        (request.operation == 'DELETE' && variables.namespaceController) ||\n",
             "        (request.operation == 'DELETE' &&\n"
-            "          (variables.namespaceController || variables.garbageCollector)) ||\n")
+            "          (variables.namespaceController ||\n"
+            "           request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')) ||\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   let the garbage collector delete what the operator owns")
@@ -1139,13 +1148,15 @@ F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("            ? variables.garbageCollector || variables.networkPolicy\n",
-            "            ? variables.networkPolicy\n")
+m=s.replace("        (!variables.operatorsOwn && variables.networkPolicy &&\n",
+            "        (request.operation == 'DELETE' && !variables.operatorsOwn &&\n"
+            "          request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector') ||\n"
+            "        (!variables.operatorsOwn && variables.networkPolicy &&\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   refused the garbage collector a pod's orphaned endpoint")
+print("   excepted the garbage collector for what the operator does not own")
 PYQ
-run 1 "kyverno: the garbage collector is refused an endpoint whose pod is gone" \
+run 1 "kyverno: the garbage collector deletes a pod's endpoint, which ADR 0003 does not except" \
   ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
@@ -1153,8 +1164,11 @@ F=policies/kyverno/networking/base/restrict-tenant-network-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("            ? variables.garbageCollector || variables.networkPolicy\n",
-            "            ? true\n")
+m=s.replace("        (!variables.operatorsOwn && variables.networkPolicy &&\n"
+            "          (request.operation == 'DELETE' || !variables.declaresEgress))\n",
+            "        (!variables.operatorsOwn &&\n"
+            "          (request.operation == 'DELETE' ||\n"
+            "            variables.networkPolicy && !variables.declaresEgress))\n")
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   let anyone delete a cilium.io object the operator does not own")

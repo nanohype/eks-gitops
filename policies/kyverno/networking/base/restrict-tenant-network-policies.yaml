@@ -83,25 +83,27 @@ spec:
     # applicationsets/addons-agent-operator.yaml installs it into.
     - name: operator
       expression: request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'
-    # Kubernetes' two controllers that delete what nobody asked them to, each
-    # under the ServiceAccount kube-controller-manager runs it as. The namespace
-    # controller empties a namespace being deleted, which is how
-    # eks-agent-platform tears a tenant down (cleanupTenantResources in
+    # Kubernetes' namespace controller, under the ServiceAccount
+    # kube-controller-manager runs it as, empties a namespace being deleted,
+    # which is how eks-agent-platform tears a tenant down
+    # (cleanupTenantResources in
     # operators/internal/controller/platform_reconcile.go deletes the namespace,
     # and the operator's policies go with it); refused, the namespace would
-    # stay Terminating. The garbage collector deletes an object whose owners
-    # are gone, such as the CiliumEndpoint Cilium's agent makes each pod the
-    # owner of, and it is held to what the operator does not own: the operator
-    # sets no owner on its network objects, so nothing would hand it one.
+    # stay Terminating. It is the one controller excepted, as ADR 0003 has it.
+    # The garbage collector, deleting a CiliumEndpoint whose pod is gone, is
+    # refused and retries: Cilium's agent deletes a pod's endpoint as the pod
+    # goes, and Cilium's operator collects one the agent could not, both
+    # skipped above, and the endpoint does not block its pod's deletion.
     - name: namespaceController
       expression: request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
-    - name: garbageCollector
-      expression: request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector'
     - name: networkPolicy
       expression: request.kind.group == 'networking.k8s.io'
     # An object the operator wrote, by the label it puts on every network object
     # it owns: the one an update or a delete replaces is read, so a write cannot
-    # take the label off first.
+    # take the label off first. A create replaces nothing, so a tenant's
+    # ingress-only NetworkPolicy wearing the label is admitted as any other
+    # ingress-only one: it opens nothing an unlabelled one would not, and only
+    # leaves its own changes and delete to the operator.
     - name: operatorsOwn
       expression: >-
         oldObject != null && has(oldObject.kind) &&
@@ -111,6 +113,10 @@ spec:
     # unset. The object an update replaces is read too, so an update cannot
     # strip the egress from a policy that declared it. The CLI hands an update
     # the same object twice, so that half has no row in the Kyverno suite.
+    # One declaring egress with no rule allows nothing, and since policies add
+    # up it cannot widen the fence, but it is refused with the rest: no tenant
+    # contract needs one, and telling an empty allow-list from a wide one is a
+    # reading of rules this policy keeps out of.
     - name: declaresEgress
       expression: >-
         (object != null &&
@@ -121,16 +127,13 @@ spec:
           size(oldObject.?spec.?egress.orValue([])) > 0))
   validations:
     # The operator writes and deletes anything here, and the namespace
-    # controller deletes anything with its namespace. What the operator does
-    # not own, the garbage collector may delete, and anyone a NetworkPolicy:
-    # delete one, or write one that declares no egress.
+    # controller deletes anything with its namespace. A NetworkPolicy the
+    # operator does not own, anyone may delete, or write declaring no egress.
     - expression: >-
         variables.operator ||
         (request.operation == 'DELETE' && variables.namespaceController) ||
-        (!variables.operatorsOwn &&
-          (request.operation == 'DELETE'
-            ? variables.garbageCollector || variables.networkPolicy
-            : variables.networkPolicy && !variables.declaresEgress))
+        (!variables.operatorsOwn && variables.networkPolicy &&
+          (request.operation == 'DELETE' || !variables.declaresEgress))
       messageExpression: >-
         variables.operatorsOwn
           ? request.kind.kind + ' ' + oldObject.metadata.name +
