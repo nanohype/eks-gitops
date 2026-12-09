@@ -66,3 +66,26 @@ tests:
     alerts:
       - at: 20m
         firing: []
+
+  # An idle window. Each ratio divides by its rate filtered to positive, so a
+  # window with no reconciles has no ratio, the rule reads no data, and
+  # noDataState OK leaves it Normal.
+  - rule: fleet-vend-fast-burn
+    name: an idle provider reads no data and pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0x70'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0x70'
+    alerts:
+      - at: 1h10m
+        firing: []
+
+  - rule: fleet-vend-slow-burn
+    name: an idle provider reads no data and pages nobody
+    step: 5m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="crossplane-system",controller="managed/cluster"} 0x80'
+      - 'controller_runtime_reconcile_errors_total{namespace="crossplane-system",controller="managed/cluster"} 0x80'
+    alerts:
+      - at: 6h40m
+        firing: []

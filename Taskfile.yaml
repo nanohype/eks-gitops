@@ -190,6 +190,11 @@ tasks:
     cmds:
       - ./scripts/check-dashboard-placement.py
 
+  validate:rate-denominators:
+    desc: "Rate denominator gate — every ratio of rates divides by a rate filtered to positive, never one floored with clamp_min"
+    cmds:
+      - ./scripts/check-rate-denominators.py
+
   validate:alert-rule-tests:
     desc: "Alert rule tests — every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else"
     cmds:
@@ -388,6 +393,7 @@ tasks:
       - validate:gate-controls
       - validate:alert-severity-routes
       - validate:dashboard-placement
+      - validate:rate-denominators
       - validate:alert-rule-tests
       - validate:empty-corpus
       - validate:named-things

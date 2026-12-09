@@ -405,6 +405,15 @@ jobs:
       - name: Every board and rule group lands where the systems it reads run
         run: ./scripts/check-dashboard-placement.py
 
+      # A ratio of rates divides by an event rate, and a floor under that rate,
+      # clamp_min(..., 0.001), replaces it wherever the window holds fewer events
+      # than the floor: a bad-event ratio then reads smaller than it is and a
+      # good-event ratio larger, so an idle operator paged and a slow failure
+      # filed nothing. Every rule and board divides by the rate filtered to
+      # positive instead, so a window with no events reads no data.
+      - name: Every ratio of rates divides by a rate filtered to positive
+        run: ./scripts/check-rate-denominators.py
+
       # A burn-rate summary is the alert TITLE — the sentence that reaches a
       # human first and often the only one they read. The figure in it is prose
       # that nothing parses, so a rule can name a budget its own expression does

@@ -32,7 +32,7 @@ spec:
           "description": "Fraction of provider-opentofu reconciles that did not error over 30d. Each reconcile is a tofu plan/apply cycle on a cluster Workspace.",
           "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 4, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.99 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "1 - (sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[30d])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[30d])), 0.001))" }
+            { "expr": "1 - (sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[30d])) / (sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[30d])) > 0))" }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 0, "y": 1 }
         },
@@ -42,7 +42,7 @@ spec:
           "datasource": "managed-prometheus",
           "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "green", "value": 0.5 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "clamp_min(1 - ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[30d])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[30d])), 0.001)) / 0.01), 0)" }
+            { "expr": "clamp_min(1 - ((sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[30d])) / (sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[30d])) > 0)) / 0.01), 0)" }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 6, "y": 1 }
         },
@@ -53,7 +53,7 @@ spec:
           "description": "Reconcile-error burn over 1h. Pages at 14.4x (2% of budget in 1h).",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 14.4 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "(sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[1h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[1h])), 0.001)) / 0.01" }
+            { "expr": "(sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[1h])) / (sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[1h])) > 0)) / 0.01" }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 12, "y": 1 }
         },
@@ -64,7 +64,7 @@ spec:
           "description": "Reconcile-error burn over 6h. Pages at 6x (5% of budget in 6h).",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 6 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "(sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[6h])), 0.001)) / 0.01" }
+            { "expr": "(sum(rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[6h])) / (sum(rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[6h])) > 0)) / 0.01" }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 18, "y": 1 }
         },
@@ -89,7 +89,7 @@ spec:
           "datasource": "managed-prometheus",
           "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.05 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[5m])) / clamp_min(sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[5m])), 0.001)", "legendFormat": "{{controller}}" }
+            { "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"crossplane-system\"}[5m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"crossplane-system\"}[5m])) > 0)", "legendFormat": "{{controller}}" }
           ],
           "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 }
         },

@@ -131,6 +131,7 @@ task validate:dashboards           # grafana.com dashboards exist at their pinne
 task validate:athena-panel-columns # Every column a CUR panel names is one the export delivers
 task validate:alert-rule-tests     # Every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else
 task validate:dashboard-placement  # Every board and alert rule group lands where the systems it reads run, and on every full-tier cluster running them
+task validate:rate-denominators    # Every ratio of rates divides by a rate filtered to positive, never one floored with clamp_min
 task validate:fork-safety          # No hardcoded catalog repoURL in applied ApplicationSets (report-only locally)
 task validate:workflow-id-masking  # Every AWS account id / role ARN a workflow reads is a secret, masked first by the vendored mask-aws-ids.sh
 task validate:log-volume-budget    # Loki declares the fraction at which it stops ingesting, and the alert leads it

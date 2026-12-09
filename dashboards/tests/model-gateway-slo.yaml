@@ -112,3 +112,46 @@ tests:
     alerts:
       - at: 20m
         firing: []
+
+  # An idle window. Each ratio divides by its rate filtered to positive, so a
+  # window with no requests has no ratio, the rule reads no data, and
+  # noDataState OK leaves it Normal.
+  - rule: model-gateway-availability-fast-burn
+    name: an idle gateway reads no data and pages nobody
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0x70'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0x70'
+    alerts:
+      - at: 1h10m
+        firing: []
+
+  - rule: model-gateway-availability-slow-burn
+    name: an idle gateway reads no data and pages nobody
+    step: 5m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0x80'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0x80'
+    alerts:
+      - at: 6h40m
+        firing: []
+
+  - rule: model-gateway-first-token-fast-burn
+    name: an idle gateway reads no data and pages nobody
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0x70'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0x70'
+    alerts:
+      - at: 1h10m
+        firing: []
+
+  - rule: model-gateway-first-token-slow-burn
+    name: an idle gateway reads no data and pages nobody
+    step: 5m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0x80'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0x80'
+    alerts:
+      - at: 6h40m
+        firing: []

@@ -54,6 +54,9 @@ EXPECTED = (
     # Where each board and rule group lands against where the systems it reads
     # run, both ways, and the records of systems this catalog does not install.
     "test_dashboard_placement",
+    # Which divisors floor a rate, across every rule and every board the
+    # catalog writes, and the floors and shapes that are not one.
+    "test_rate_denominators",
     "test_gatelib",
     # The registry client every chart and OCI artifact is read through: which
     # statuses it retries, answers or reports, and the digest each archive is
@@ -331,6 +334,8 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # reaches is a placement nothing proves, so it is held at 100 as the roots
     # module it reads is.
     "scripts/check-dashboard-placement.py": (100, 100),
+    # A divisor no test reaches is a floor nothing proves is refused.
+    "scripts/check-rate-denominators.py": (100, 100),
     # Its tests reach every line and branch: the four checks, the version its
     # cited Druid source was read at, and the run. Held at 100 rather than a
     # ratchet, so a branch added without a test fails here.

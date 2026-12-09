@@ -120,3 +120,26 @@ tests:
     alerts:
       - at: 40m
         firing: []
+
+  # An idle window. Each ratio divides by its rate filtered to positive, so a
+  # window with no requests has no ratio, the rule reads no data, and
+  # noDataState OK leaves it Normal.
+  - rule: portal-fast-burn
+    name: an idle portal reads no data and pages nobody
+    step: 1m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0x70'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="503"} 0x70'
+    alerts:
+      - at: 1h10m
+        firing: []
+
+  - rule: portal-slow-burn
+    name: an idle portal reads no data and pages nobody
+    step: 5m
+    series:
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="200"} 0x80'
+      - 'portal_http_request_duration_seconds_count{route="/api/tenants",status="503"} 0x80'
+    alerts:
+      - at: 6h40m
+        firing: []

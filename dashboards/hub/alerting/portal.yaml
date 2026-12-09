@@ -5,20 +5,22 @@
 # a dual-window check (both the long and short window must exceed the factor),
 # encoded with PromQL `> bool` products so a single instant query yields 1/0.
 #
-# Each burn rule ends in two extra factors, and both are load-bearing:
+# Each burn rule divides by its request rate filtered to positive and ends in a
+# minimum-traffic gate, and both are load-bearing:
 #
-#   clamp_min(<denominator>, 0.001)  — the divide-by-zero guard, at the org's
-#     own sliDenominatorFloor. It must stay well below any real traffic rate.
-#     Floored at 1 instead, the denominator is pinned at 1 req/s whenever the
-#     portal is quieter than that, which is always, and the ratio silently
-#     degrades into an absolute error rate: the rule then needs ~52 5xx/hour to
-#     page no matter how few requests were served. A portal serving 40 req/hour
-#     and failing every one reads as perfectly healthy.
+#   (sum(rate(...)) > 0)  — the divisor. A window with no requests has no
+#     ratio, so the rule reads no data and stays Normal (noDataState OK), and a
+#     window with any has its true one. A floor under the rate instead,
+#     clamp_min(<denominator>, 0.001), replaces it wherever the window holds
+#     fewer than 3.6 requests an hour and the ratio reads wrong; floored at 1,
+#     the denominator is pinned at 1 req/s whenever the portal is quieter than
+#     that, which is always, and the ratio degrades into an absolute error rate:
+#     a portal serving 40 req/hour and failing every one reads as healthy.
+#     scripts/check-rate-denominators.py refuses a floored divisor.
 #
 #   (rate(...) > bool 0.0167)  — a minimum-traffic gate, ~1 request/minute over
 #     the long window. A ratio SLI over near-zero traffic is not a measurement;
 #     without this, one 5xx against an idle portal pages at a burn of 1000x.
-#     The gate is what makes the correct floor safe to use.
 #
 # The gate's cost is a silence window when traffic stops altogether, which is
 # why PortalHttpMetricsAbsent below is not optional.
@@ -65,7 +67,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[1h])) / clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001) / 0.001 > bool 14.4) * (sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[5m])) / clamp_min(sum(rate(portal_http_request_duration_seconds_count[5m])), 0.001) / 0.001 > bool 14.4) * (sum(rate(portal_http_request_duration_seconds_count[1h])) > bool 0.0167)"
+            expr: "(sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[1h])) / (sum(rate(portal_http_request_duration_seconds_count[1h])) > 0) / 0.001 > bool 14.4) * (sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[5m])) / (sum(rate(portal_http_request_duration_seconds_count[5m])) > 0) / 0.001 > bool 14.4) * (sum(rate(portal_http_request_duration_seconds_count[1h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -112,7 +114,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[6h])) / clamp_min(sum(rate(portal_http_request_duration_seconds_count[6h])), 0.001) / 0.001 > bool 6) * (sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[30m])) / clamp_min(sum(rate(portal_http_request_duration_seconds_count[30m])), 0.001) / 0.001 > bool 6) * (sum(rate(portal_http_request_duration_seconds_count[6h])) > bool 0.0167)"
+            expr: "(sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[6h])) / (sum(rate(portal_http_request_duration_seconds_count[6h])) > 0) / 0.001 > bool 6) * (sum(rate(portal_http_request_duration_seconds_count{status=~\"5..\"}[30m])) / (sum(rate(portal_http_request_duration_seconds_count[30m])) > 0) / 0.001 > bool 6) * (sum(rate(portal_http_request_duration_seconds_count[6h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:

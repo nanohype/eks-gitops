@@ -56,7 +56,7 @@ def burn_expr(
     def half(window):
         return (
             f"(sum(rate({num}[{window}])) / "
-            f"clamp_min(sum(rate({den}[{window}])), 0.001) / "
+            f"(sum(rate({den}[{window}])) > 0) / "
             f"{budget} > bool {factor})"
         )
 

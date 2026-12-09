@@ -1,8 +1,9 @@
 # eks-agent-platform model gateway — Grafana-managed SLO / burn-rate alert
 # rules, on the portal's pattern (dashboards/hub/alerting/portal.yaml): each burn
 # rule is a dual-window check encoded with PromQL `> bool` products, divides by
-# clamp_min(<denominator>, 0.001), the org's sliDenominatorFloor, and ends in a
-# minimum-traffic gate of about one request a minute over the long window.
+# the request rate filtered to positive, `(sum(rate(...)) > 0)`, so a window
+# with no requests reads no data, and ends in a minimum-traffic gate of about
+# one request a minute over the long window.
 #
 # Two objectives, both over 30 days, each measured on the dashboard that
 # displays it (dashboards/agent-platform/platform/agent-model-gateway.yaml):
@@ -78,7 +79,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[1h])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[5m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[5m])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > bool 0.0167)"
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > 0) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[5m])) / (sum(rate(gen_ai_server_request_duration_seconds_count[5m])) > 0) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -127,7 +128,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[6h])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30m])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > bool 0.0167)"
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > 0) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30m])) / (sum(rate(gen_ai_server_request_duration_seconds_count[30m])) > 0) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -177,7 +178,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])), 0.001) / 0.05 > bool 14.4) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[5m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])), 0.001) / 0.05 > bool 14.4) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > bool 0.0167)"
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > 0) / 0.05 > bool 14.4) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[5m]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) > 0) / 0.05 > bool 14.4) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -226,7 +227,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])), 0.001) / 0.05 > bool 6) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])), 0.001) / 0.05 > bool 6) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > bool 0.0167)"
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > 0) / 0.05 > bool 6) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30m]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) > 0) / 0.05 > bool 6) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:

@@ -81,7 +81,8 @@ ALL_MODULES=(test_policy_admission test_platform_crs test_dashboards
   test_pod_security
   test_druid_runtime test_sync_waves test_render_determinism
   test_disruption_budgets test_node_images test_named_things
-  test_dashboard_roots test_dashboard_placement test_alert_severity_routes
+  test_dashboard_roots test_dashboard_placement test_rate_denominators
+  test_alert_severity_routes
   test_burn_rate_budgets
   test_alert_rule_tests test_values_keys)
 
@@ -6457,6 +6458,176 @@ p.write_text(m)
 PY
 rejects "placement: pass a run with findings" test_dashboard_placement \
   test_a_finding_fails_the_run
+res $F
+
+# Which divisors floor a rate: a range in the floor's first argument, through any
+# vector matching and wrapping parentheses, in every rule and every board the
+# catalog writes, and the refusal that keeps a run over nothing from passing.
+F=scripts/check-rate-denominators.py
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    return any(t.kind == "other" and t.text == "[" for t in toks)\n',
+    '    return True\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: call any floor a rate floor" test_rate_denominators \
+  test_a_floor_under_an_instant_value_is_not_a_rate_denominator
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    for words in (MATCHING, GROUPING):\n',
+    '    for words in ():\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: stop at the vector matching after the division" test_rate_denominators \
+  test_vector_matching_and_wrapping_parentheses_are_looked_through
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    while j < len(toks) and toks[j].text == "(":\n',
+    '    while False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: stop at the first parenthesis around the divisor" test_rate_denominators \
+  test_vector_matching_and_wrapping_parentheses_are_looked_through
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if last + 1 != closing(toks, j):\n            return j\n',
+    '',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: look through parentheses holding more than the floor" test_rate_denominators \
+  test_parentheses_holding_more_than_the_floor_are_another_divisor
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            return call[:k]\n',
+    '            return call\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: read the floor's every argument as the first" test_rate_denominators \
+  test_a_floor_whose_value_is_read_from_a_rate_floors_no_rate
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    r"""(?P<string>"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|`[^`]*`)"""\n    r"""|(?P<word>',
+    '    r"""(?P<word>',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: read brackets inside quoted text" test_rate_denominators \
+  test_quoted_text_cannot_open_or_close_anything
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            if depth == 0:\n                return i\n',
+    '            return i\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: close a bracket at the first closing one" test_rate_denominators \
+  test_a_rate_divided_by_its_floored_total_is_found_as_written
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        elif doc.get("kind") == BOARD and isinstance(spec.get("json"), str):\n',
+    '        elif False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: read the rules alone" test_rate_denominators \
+  test_every_query_of_every_rule_and_every_board_expression
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '                yield from walk(value)\n',
+    '                pass\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: read a board's top level alone" test_rate_denominators \
+  test_walk_reads_expr_strings_at_any_depth
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    if failures:\n',
+    '    if False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: pass a run with a floored divisor" test_rate_denominators \
+  test_a_floored_divisor_fails_the_run_and_is_named
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    if not read:\n',
+    '    if False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "rate denominators: pass a run that read nothing" test_rate_denominators \
+  test_roots_rendering_no_expression_stop_the_gate
 res $F
 
 # The routing gate across roots: a rule group is matched against the tree on its

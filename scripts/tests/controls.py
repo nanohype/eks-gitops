@@ -144,6 +144,7 @@ IDENTIFIES["check-ai-config.py"] = f"route '{MARKER}'"
 # The placement gate reads each root's kustomize render too, and names the
 # object it holds by kind and name rather than by the file it sits in.
 IDENTIFIES["check-dashboard-placement.py"] = "GrafanaDashboard/loki"
+IDENTIFIES["check-rate-denominators.py"] = "GrafanaAlertRuleGroup/portal-slo"
 
 # Gates whose default invocation resolves a remote chart, registry or API. A
 # control for one of these would need the network, which the testing standard
@@ -612,6 +613,22 @@ def m_dashboard_placement(root):
     )
 
 
+def m_rate_denominators(root):
+    """Floor the portal's fast-burn denominator again.
+
+    The exact defect: the rule still parses, evaluates and passes its tests at
+    any real traffic, and the floor replaces the rate only in a window quieter
+    than 3.6 requests an hour, where the ratio then reads wrong.
+    """
+    return _sub(
+        root,
+        "dashboards/hub/alerting/portal.yaml",
+        "/ (sum(rate(portal_http_request_duration_seconds_count[1h])) > 0)",
+        "/ clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
+        marker="clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
+    )
+
+
 def m_burn_rate_budgets(root):
     """Put back the figure this gate was written for.
 
@@ -830,6 +847,10 @@ CONTROLS = {
     "check-dashboard-placement.py": (
         "a board reading a system that does not run everywhere its root lands",
         m_dashboard_placement,
+    ),
+    "check-rate-denominators.py": (
+        "a ratio dividing by a rate floored with clamp_min",
+        m_rate_denominators,
     ),
     "check-burn-rate-budgets.py": (
         "a summary claiming a budget its expression does not spend",
