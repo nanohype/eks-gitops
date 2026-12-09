@@ -59,6 +59,21 @@ spec:
   # match condition on the policy's webhook, so the API server calls Kyverno
   # for these writes alone, and while Kyverno cannot answer, every other write
   # in a tenant namespace goes on.
+  #
+  # A StatefulSet, DaemonSet, Job, CronJob or PodTemplate carrying the labels in
+  # its template is not matched: no proxy is made that way here, and a pod its
+  # controller makes carries the labels to the Pod rule, where only the
+  # ReplicaSet controller is admitted, so it is refused there.
+  #
+  # Envoy AI Gateway's controller annotates the proxy's Pods and its
+  # Deployment's pod template as an extproc config or its sidecar changes
+  # (annotateGatewayPods in internal/controller/gateway.go, ai-gateway v1.3.0),
+  # under the ai-gateway-helm chart's controller ServiceAccount, in the
+  # namespace applicationsets/addons-ai-platform.yaml installs it into. Its
+  # updates of a Pod or a Deployment that keep the three labels as they were,
+  # on the object and in its pod template, are skipped before the call, as the
+  # External Secrets controller's are; a create from it, or an update that
+  # adds or changes one of them, is refused with everyone's.
   matchConditions:
     - name: carries-the-proxy-labels
       expression: >-
@@ -69,6 +84,14 @@ spec:
           l[?'app.kubernetes.io/name'].orValue('') == 'envoy' &&
           l[?'app.kubernetes.io/component'].orValue('') == 'proxy' &&
           l[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway')
+    - name: not-ai-gateways-annotation
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&
+          request.kind.kind in ['Pod', 'Deployment'] &&
+          ['app.kubernetes.io/name', 'app.kubernetes.io/component', 'app.kubernetes.io/managed-by'].all(k,
+            object.metadata.?labels[?k] == oldObject.metadata.?labels[?k] &&
+            object.spec.?template.?metadata.?labels[?k] == oldObject.spec.?template.?metadata.?labels[?k]))
   variables:
     # Envoy Gateway's ServiceAccount, which the gateway-helm chart names
     # envoy-gateway, in the namespace applicationsets/addons-ai-platform.yaml

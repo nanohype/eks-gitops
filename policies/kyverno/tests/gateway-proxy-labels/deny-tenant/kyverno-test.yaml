@@ -58,3 +58,21 @@ results:
     kind: ReplicaSet
     resources: [relabelled-on-itself-5c4b]
     result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Pod
+    resources: [relabelled-pod]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: ReplicaSet
+    resources: [relabelled-replicaset]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [in-an-unlabelled-namespace]
+    result: skip

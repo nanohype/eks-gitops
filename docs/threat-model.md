@@ -530,11 +530,26 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Deployment from Envoy Gateway's ServiceAccount, a ReplicaSet from the
   deployment controller, and a Pod from the ReplicaSet controller
   (`policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml:"'system:serviceaccount:envoy-gateway-system:envoy-gateway'"`).
-  The Kyverno suite runs it as each link of that chain, writing its own kind and
-  the others, as a StatefulSet's controller, a tenant's workload and Argo CD's
-  application controller, with the labels on an object and on its pods
+  Envoy AI Gateway's controller annotates the proxy's Pods and its Deployment's
+  pod template as an extproc config or its sidecar changes; its updates of a
+  Pod or a Deployment that keep the three labels as they were, on the object
+  and in its pod template, are skipped in a match condition, and its creates,
+  and any update that adds or changes a label, are refused with everyone's
+  (`policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml:"- name: not-ai-gateways-annotation"`).
+  A StatefulSet, DaemonSet, Job, CronJob or PodTemplate wearing the labels in
+  its template is not matched; a pod its controller makes is refused at the
+  Pod link, where only the ReplicaSet controller is admitted. The Kyverno suite
+  runs it as each link of that chain, writing its own kind and the others, as a
+  StatefulSet's controller, Envoy AI Gateway's controller, a tenant's workload
+  and Argo CD's application controller, with the labels on an object and on its
+  pods, a tenant relabelling a Pod and a ReplicaSet already there, and an object
+  in a namespace the policy does not select
   (`policies/kyverno/tests/gateway-proxy-labels/`).
-- **Residual** — the chain is named by username, and the two controllers' are
+- **Residual** — the Kyverno CLI hands an update the same object as old and new,
+  so no suite row can show Envoy AI Gateway's controller adding a label in an
+  update; its match condition holds that, and was evaluated against such
+  updates under the API server's own CEL compiler, but no committed gate runs
+  that evaluation. The chain is named by username, and the two controllers' are
   the ones the controller manager writes as when each controller runs with its
   own ServiceAccount; a controller manager running on one identity would have
   every proxy Pod refused. A pod carrying two of the three labels is admitted,

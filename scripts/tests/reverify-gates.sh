@@ -1490,6 +1490,85 @@ run 1 "kyverno: a tenant's own Deployment and pods are skipped, not refused" \
   ./scripts/kyverno-test.sh "$GP"
 res $F
 
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('      - apiGroups: [""]\n        apiVersions: [v1]\n        operations: [CREATE, UPDATE]\n        resources: [pods]\n', '      - apiGroups: [""]\n        apiVersions: [v1]\n        operations: [CREATE]\n        resources: [pods]\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone in the Pod rule")
+PYQ
+run 1 "kyverno: a tenant relabels a Pod in its namespace to the proxy's labels unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('        operations: [CREATE, UPDATE]\n        resources: [deployments, replicasets]\n', '        operations: [CREATE]\n        resources: [deployments, replicasets]\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone in the Deployment and ReplicaSet rule")
+PYQ
+run 1 "kyverno: a tenant relabels a ReplicaSet in its namespace to the proxy's labels unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.operation == 'UPDATE' &&\n          request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", "        !(request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every operation")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller creates a proxy Pod unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          request.kind.kind in ['Pod', 'Deployment'] &&\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted Envoy AI Gateway's controller for every kind")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's controller updates a proxy ReplicaSet unrefused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username == 'system:serviceaccount:envoy-gateway-system:ai-gateway-controller' &&", "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':ai-gateway-controller' &&", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read Envoy AI Gateway's controller in the request's namespace")
+PYQ
+run 1 "kyverno: Envoy AI Gateway's annotation of the proxy is refused" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
+F=policies/kyverno/tests/gateway-proxy-labels/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: a proxy object in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$GP"
+res $F
+
 # The policy stops reading an input the controller still decides on. Renamed
 # rather than deleted: an annotation nobody sets is the same silence.
 F=policies/kyverno/networking/base/inject-adopt-lb-subnets.yaml; mut $F
