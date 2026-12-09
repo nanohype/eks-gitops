@@ -23,10 +23,10 @@ A root added there is a root every one of the three reads.
 
 And every kustomize root under dashboards/ is held to the ApplicationSet the
 other way. Delete a generator, and its root reaches no cluster while every gate
-reading the roots reads one fewer and still passes: the hub's generator gone,
-the severity-route gate went from 29 rules in 9 groups to 21 in 7, and the
-portal's and the vend pipeline's objectives went nowhere. So a root in the tree
-that no generator delivers is refused with the rest.
+reading the roots reads one fewer and still passes: with the hub's generator
+gone, the severity-route gate stopped reading the portal's and the vend
+pipeline's rule groups and passed, and their objectives reached no cluster. So
+a root in the tree that no generator delivers is refused with the rest.
 
 A tree this cannot read, such as an ApplicationSet that is not there, a root it
 names that is not a directory, or a root two generators place differently,
