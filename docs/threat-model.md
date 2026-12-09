@@ -472,11 +472,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   so (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`), and
   a node whose scrape has failed for ten minutes while the others report opens
   a ticket (`dashboards/falco/alerting/falco.yaml:"title: FalcoScrapeFailing"`).
-  A node with no Falco pod at all, or a kernel ring buffer that drops events,
-  produces no matches and so no page. trivy-operator's
-  findings stay in the cluster as report resources (VulnerabilityReport,
-  ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
-  so its dashboard shows nothing and no finding pages anyone.
+  Nodes Falco's DaemonSet should run on with no Falco target for fifteen
+  minutes, no Falco pod running there or no node agent, open a ticket naming
+  the cluster (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodesUnscraped"`).
+  A kernel ring buffer that drops events produces no matches and so no page.
+  trivy-operator's findings stay in the cluster as report resources
+  (VulnerabilityReport, ConfigAuditReport and their siblings): nothing scrapes
+  its metrics endpoint, so its dashboard shows nothing and no finding pages
+  anyone.
 
 ## What this model excludes
 

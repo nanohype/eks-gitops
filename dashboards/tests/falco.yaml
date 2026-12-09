@@ -133,3 +133,44 @@ tests:
     alerts:
       - at: 30m
         firing: []
+
+  - rule: falco-nodes-unscraped
+    name: a node Falco should run on with no target for fifteen minutes tickets the cluster, and the target's return clears it
+    step: 1m
+    series:
+      - 'kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace="falco",daemonset="falco",cluster="alpha"} 3x50'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x50'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",instance="10.0.0.12:8765"} 1x50'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-3",pod="falco-c",instance="10.0.0.13:8765"} 1x10 _x25 1x14'
+    alerts:
+      # The third target's last sample is at 10m, and the five-minute lookback
+      # drops it at 15m: one short from 15m, held for 15m, it tickets at 30m.
+      # Its return at 36m clears it.
+      - at: 29m
+        firing: []
+      - at: 30m
+        firing:
+          - cluster: alpha
+      - at: 35m
+        firing:
+          - cluster: alpha
+      - at: 36m
+        firing: []
+
+  - rule: falco-nodes-unscraped
+    name: a target whose scrape fails still counts, a new node's Falco found inside fifteen minutes stays quiet, and no target at all is FalcoMetricsAbsent's
+    step: 1m
+    series:
+      # The second target fails throughout: FalcoScrapeFailing's, not this one's.
+      # A third node joins at 10m and its Falco is found at 20m, ten minutes on.
+      - 'kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace="falco",daemonset="falco",cluster="alpha"} 2x10 3x30'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x40'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",instance="10.0.0.12:8765"} 0x40'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-3",pod="falco-c",instance="10.0.0.13:8765"} _x20 1x20'
+      # Another cluster's DaemonSet, with no target at all.
+      - 'kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace="falco",daemonset="falco",cluster="beta"} 2x40'
+    alerts:
+      - at: 20m
+        firing: []
+      - at: 40m
+        firing: []
