@@ -1,0 +1,8 @@
+# The eks-agent-platform operator, writing its binding of argocd-sync on every
+# pass. ADR 0003 excepts no writer of a binding that reaches outside.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: operator
+userInfo:
+  username: system:serviceaccount:eks-agent-platform:operator

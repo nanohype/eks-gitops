@@ -1,0 +1,9 @@
+# A tenant's Applications, synced as the Platform's own sync ServiceAccount once
+# sync impersonation is on. A binding within the namespace is skipped before
+# Kyverno is called; one reaching outside it is refused.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant
+userInfo:
+  username: system:serviceaccount:tenants-alpha:argocd-sync

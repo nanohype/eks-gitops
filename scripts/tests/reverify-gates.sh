@@ -1823,6 +1823,115 @@ run 1 "kyverno: a pod in a namespace the policy selects passes as excluded" \
   ./scripts/kyverno-test.sh "$PODS"
 res $F
 
+# A tenant's RoleBindings. Each planting leaves a policy Kyverno accepts that
+# admits a subject outside the namespace or refuses one inside it. Held to exit
+# 1 on the suite alone, as the token ones are.
+BINDINGS=policies/kyverno/tests/tenant-role-bindings
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("      expression: >-\n        object.?subjects.orValue([]).exists(s,\n          s.kind == 'User' ||\n", "      expression: >-\n        object.?subjects.orValue([]).exists(s,\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the User subject from the condition")
+PYQ
+run 1 "kyverno: a tenant binds its grants to a User unrefused" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          (s.kind == 'Group' && s.name != 'system:serviceaccounts:' + object.metadata.namespace) ||\n          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&\n            s.namespace != object.metadata.namespace))\n  variables:", "          (s.kind == 'Group' && !s.name.startsWith('system:serviceaccounts')) ||\n          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&\n            s.namespace != object.metadata.namespace))\n  variables:", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted every group of ServiceAccounts")
+PYQ
+run 1 "kyverno: a tenant binds its grants to every account in the cluster unrefused" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace(" ||\n          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&\n            s.namespace != object.metadata.namespace))\n  variables:", ")\n  variables:", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the ServiceAccount's namespace from the condition")
+PYQ
+run 1 "kyverno: a tenant binds its grants to another namespace's account unrefused" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&\n            s.namespace != object.metadata.namespace))\n  variables:", "          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != object.metadata.namespace))\n  variables:", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read a ServiceAccount named without a namespace as another namespace's")
+PYQ
+run 1 "kyverno: a tenant's binding of its own account is refused" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("      expression: >-\n        object.?subjects.orValue([]).exists(s,\n", "      expression: >-\n        object.?subjects.orValue([]).all(s,\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   refused a binding only when every subject reaches outside")
+PYQ
+run 1 "kyverno: a subject outside beside the namespace's own passes" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone")
+PYQ
+run 1 "kyverno: a tenant adds a subject outside to a binding already there unrefused" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('    - expression: "false"\n', '    - expression: "true"\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted whatever the condition lets through")
+PYQ
+run 1 "kyverno: the policy refuses no binding" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
+F=policies/kyverno/tests/tenant-role-bindings/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: a binding in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$BINDINGS"
+res $F
+
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
 # tier is held on the rendered overlay. A development patch the tiered groups
 # carry, applied to the boundary group.

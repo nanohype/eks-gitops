@@ -1,0 +1,6 @@
+# The pairs this test asserts its policy does not evaluate. The CLI prints such
+# a row as a pass with the reason Excluded, whatever it expects, so
+# scripts/kyverno-test.sh holds each pair listed here to being excluded: one the
+# policy evaluated, or one no row printed, fails the run.
+- policy: restrict-tenant-role-bindings
+  resource: rbac.authorization.k8s.io/v1/RoleBinding/tenants-beta/in-an-unlabelled-namespace
