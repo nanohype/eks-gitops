@@ -19,7 +19,7 @@ Plus:
 - **`applicationsets/`** — ApplicationSet generators that fan addons + tenant workloads out across clusters by label
 - **`catalog/`** — platform-specific tenant workloads (Druid)
 - **`dashboards/`** — `GrafanaDashboard` CRs that grafana-operator reconciles into the external Amazon Managed Grafana workspace
-- **`policies/`** — Kyverno policies (best-practices, pod-security-standards, networking, and the supply-chain `verify-images` ImageValidatingPolicy) enforced cluster-wide
+- **`policies/`** — Kyverno policies (best-practices, pod-security-standards, networking, identity, and the supply-chain `verify-images` ImageValidatingPolicy) enforced cluster-wide
 
 ## Contract surface
 

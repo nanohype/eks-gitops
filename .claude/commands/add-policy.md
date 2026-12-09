@@ -1,7 +1,7 @@
 Scaffold a new Kyverno ValidatingPolicy with all required files.
 
 Gather the following from the user (or from $ARGUMENTS if provided):
-1. **Policy group**: existing group (pod-security-standards, best-practices, networking, supply-chain) or new group name
+1. **Policy group**: existing group (pod-security-standards, best-practices, networking, identity, supply-chain) or new group name
 2. **Policy name**: kebab-case (e.g., `require-readonly-rootfs`)
 3. **Title**: human-readable title for the annotation
 4. **Category**: Kyverno policy category (e.g., Pod Security Standards, Best Practices)
@@ -16,6 +16,12 @@ Then create the policy following existing patterns in the codebase. Use
 One validation per policy. A ValidatingPolicy reports only the FIRST validation
 that fails, so a second could never be shown to fire by `kyverno test` or by the
 policy-admission canary; two checks are two policies.
+
+A ValidatingPolicy in the `networking` or `identity` group holds an agent-platform
+tenant's boundary rather than a practice. It is `[Deny]` in its base on every
+environment, its overlays patch nothing, and `scripts/check-policy-admission.py`
+fails an overlay that renders it otherwise (`BOUNDARY_GROUPS`), so leave out the
+Audit and Deny overlay patches below for those two groups.
 
 ### `policies/kyverno/<group>/base/<policy-name>.yaml`
 ```yaml
