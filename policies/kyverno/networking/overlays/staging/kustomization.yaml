@@ -7,6 +7,7 @@ resources:
 # No per-environment patch. inject-adopt-lb-subnets is a MutatingPolicy: it
 # either injects the subnet annotation or, by its own conditions, does nothing,
 # driven by each cluster's adopt/create mode rather than its environment.
-# restrict-tenant-network-policies holds a tenant's network boundary, so it
-# denies on every environment where the best-practice and pod-security groups
-# audit in development. Both are identical on every cluster.
+# restrict-tenant-network-policies and restrict-gateway-proxy-labels hold a
+# tenant's network boundary, so they deny on every environment where the
+# best-practice and pod-security groups audit in development. All three are
+# identical on every cluster.

@@ -1,0 +1,7 @@
+# The deployment controller, which writes the proxy Deployment's ReplicaSets.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-deployment-controller
+userInfo:
+  username: system:serviceaccount:kube-system:deployment-controller

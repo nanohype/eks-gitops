@@ -406,7 +406,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -501,6 +501,43 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   application controller, which holds every verb, so a tenant Application can
   bind itself any namespaced role; this policy holds the network kinds whoever
   writes them.
+
+- **Elevation of privilege — a tenant pod passing for its gateway.** The
+  operator's `gateway-egress` opens TCP 443 to any address for the pods carrying
+  Envoy Gateway's three proxy labels (`app.kubernetes.io/name: envoy`,
+  `app.kubernetes.io/component: proxy`, `app.kubernetes.io/managed-by:
+  envoy-gateway`), which is what makes a tenant's gateway its one route to a
+  model. Envoy Gateway runs a Gateway's proxies in the Gateway's own namespace, the
+  tenant's, so a tenant pod carrying the same labels would take the same egress,
+  and a path to Bedrock past the gateway's guardrail and attribution. Mitigated: a
+  ValidatingPolicy denies, on every environment, in a tenant namespace, a create
+  or update of an object carrying the three labels, on itself or, for a
+  Deployment or ReplicaSet, in its pod template, unless the link of the chain
+  that makes its kind wrote it, as eks-agent-platform's ADR 0003 specifies: a
+  Deployment from Envoy Gateway's ServiceAccount, a ReplicaSet from the
+  deployment controller, and a Pod from the ReplicaSet controller
+  (`policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml:"'system:serviceaccount:envoy-gateway-system:envoy-gateway'"`).
+  The Kyverno suite runs it as each link of that chain, writing its own kind and
+  the others, as a StatefulSet's controller, a tenant's workload and Argo CD's
+  application controller, with the labels on an object and on its pods
+  (`policies/kyverno/tests/gateway-proxy-labels/`).
+- **Residual** — the chain is named by username, and the two controllers' are
+  the ones the controller manager writes as when each controller runs with its
+  own ServiceAccount; a controller manager running on one identity would have
+  every proxy Pod refused. A pod carrying two of the three labels is admitted,
+  since `gateway-egress` does not select it. A Deployment written before the
+  policy landed is not read again, since background evaluation is off, and keeps
+  making labelled pods through the two controllers the policy admits. The label
+  test is a match condition, so the API server calls Kyverno for a write
+  carrying the labels alone. Those fail closed: while Kyverno cannot answer, no
+  proxy object is written in a tenant namespace, which stops the tenant's
+  gateway from scaling or recovering, while every other write goes on.
+  Kubernetes' garbage collector is not in the chain. A foreground or orphaning
+  delete of a proxy object, or of the Gateway that owns it, waits on the
+  collector to remove a finalizer or an owner reference from each proxy object
+  the delete reaches, and the policy refuses that update, so the delete waits
+  until the policy is lifted. Envoy Gateway, the operator and the namespace
+  controller all delete in the background, which waits on no such update.
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

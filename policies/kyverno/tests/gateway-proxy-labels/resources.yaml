@@ -1,0 +1,179 @@
+# A tenant's Envoy Gateway proxy as each link of its chain writes it (the
+# Deployment, its ReplicaSet and one of its Pods), a second proxy Deployment
+# the cases only update, so no update row shares a resource with a create row,
+# a tenant workload that carries none of the proxy labels, and a pod carrying
+# two of the three, which gateway-egress does not select. Then a Deployment and
+# a ReplicaSet wearing the three on themselves alone, over pods that carry none,
+# which ADR 0003 holds to the same chain.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envoy-tenants-alpha-gateway
+  namespace: tenants-alpha
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: envoy
+        app.kubernetes.io/component: proxy
+        app.kubernetes.io/managed-by: envoy-gateway
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat
+  namespace: tenants-alpha
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chat
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: envoy-tenants-alpha-gateway-7d9f
+  namespace: tenants-alpha
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: envoy
+        app.kubernetes.io/component: proxy
+        app.kubernetes.io/managed-by: envoy-gateway
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: envoy-tenants-alpha-gateway-7d9f-x2k8q
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+spec:
+  containers:
+    - name: envoy
+      image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: chat-0
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/name: chat
+spec:
+  containers:
+    - name: envoy
+      image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: two-of-three
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+spec:
+  containers:
+    - name: envoy
+      image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envoy-tenants-alpha-canary
+  namespace: tenants-alpha
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: envoy
+        app.kubernetes.io/component: proxy
+        app.kubernetes.io/managed-by: envoy-gateway
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relabelled-on-itself
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chat
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: relabelled-on-itself-5c4b
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: chat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chat
+    spec:
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.2

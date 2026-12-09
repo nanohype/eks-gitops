@@ -1,0 +1,8 @@
+# Another controller's pods: a tenant StatefulSet's pods carrying the proxy
+# labels.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-statefulset-controller
+userInfo:
+  username: system:serviceaccount:kube-system:statefulset-controller

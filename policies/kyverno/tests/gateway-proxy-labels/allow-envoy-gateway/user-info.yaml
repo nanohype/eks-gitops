@@ -1,0 +1,7 @@
+# Envoy Gateway, which writes a Gateway's proxy Deployment and nothing below it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: allow-envoy-gateway
+userInfo:
+  username: system:serviceaccount:envoy-gateway-system:envoy-gateway

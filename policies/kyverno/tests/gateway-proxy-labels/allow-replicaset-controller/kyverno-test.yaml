@@ -1,0 +1,24 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: gateway-proxy-labels-allow-replicaset-controller
+policies:
+  - ../../../networking/base/restrict-gateway-proxy-labels.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [envoy-tenants-alpha-gateway-7d9f-x2k8q]
+    result: pass
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [envoy-tenants-alpha-gateway-7d9f]
+    result: fail
