@@ -161,11 +161,12 @@ the ApplicationSets in the current one have generated their Applications, not on
 Applications have synced, and each then syncs on its own. So on a new cluster an
 Application can sync before the one that installs the CRDs it renders. Each such consumer,
 recorded in `CRD_PRECEDENCE` in `scripts/check-sync-waves.py`, carries
-`SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and ten retries (5s
-doubling to a 3m cap, about 17 minutes) for the provider to install them. The gate holds
-both, holds the record to what the fleet renders, and fails a rendered kind that is
-neither built into Kubernetes nor defined by a CRD some Application installs. It also
-fails a PriorityClass a rendered pod names unless the API server creates it or an
+`SkipDryRunOnMissingResource=true`, so the rest of its sync applies, and retries without
+end (5s doubling to a 3m cap) until the provider has installed them, with `refresh: true`
+so that each attempt syncs the newest revision. The gate holds both, holds every retry
+without end to refresh, holds the record to what the fleet renders, and fails a rendered
+kind that is neither built into Kubernetes nor defined by a CRD some Application installs.
+It also fails a PriorityClass a rendered pod names unless the API server creates it or an
 ApplicationSet does at a lower wave than the pod's own: the API server refuses to create a
 pod whose class it does not have, which is why the PriorityClasses come first, at -1.
 

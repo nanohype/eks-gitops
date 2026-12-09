@@ -152,8 +152,10 @@ class Durations(unittest.TestCase):
 class RetryBudget(unittest.TestCase):
     """Retry n waits duration * factor^n, from n = 0, capped at maxDuration."""
 
-    def test_the_consumer_retry_is_about_seventeen_minutes(self):
-        self.assertEqual(sw.CONSUMER_RETRY_SECONDS, 1035)
+    def test_ten_retries_are_about_seventeen_minutes(self):
+        # The bounded retry consumers carried before they retried without end.
+        retry = {"limit": 10, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+        self.assertEqual(sw.retry_budget(retry), 1035)
 
     def test_the_five_retries_every_appset_carried(self):
         retry = {"limit": 5, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
@@ -173,6 +175,14 @@ class RetryBudget(unittest.TestCase):
         with self.assertRaises(KeyError):
             sw.retry_budget({"limit": 10, "backoff": {"duration": "5s", "factor": 2}})
 
+    def test_a_retry_without_end_states_its_backoff_too(self):
+        # Its cap is how often it tries, so it is read before the limit ends the sum.
+        with self.assertRaises(KeyError):
+            sw.retry_budget({"limit": -1})
+        backoff = {"duration": "5x", "factor": 2, "maxDuration": "3m"}
+        with self.assertRaises(ValueError):
+            sw.retry_budget({"limit": -1, "backoff": backoff})
+
 
 class ConsumerProblems(unittest.TestCase):
     def test_a_protected_consumer_has_none(self):
@@ -187,7 +197,14 @@ class ConsumerProblems(unittest.TestCase):
         retry = {"limit": 5, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
         problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "retry": retry}))
         self.assertEqual(len(problems), 1)
-        self.assertIn("retries for 155s in all, under the 1035s", problems[0])
+        self.assertIn("retries for 155s in all and then stops", problems[0])
+
+    def test_a_consumer_with_the_bounded_retry_it_carried(self):
+        retry = {"limit": 10, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+        problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "retry": retry}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("retries for 1035s in all and then stops", problems[0])
+        self.assertIn("limit -1, refresh", problems[0])
 
     def test_a_consumer_with_no_retry_at_all(self):
         problems = sw.consumer_problems("a.yaml", appset({"syncOptions": [sw.SKIP_DRY_RUN]}))
@@ -255,6 +272,174 @@ class ConsumerProblems(unittest.TestCase):
 
     def test_an_appset_with_no_spec(self):
         self.assertEqual(len(sw.consumer_problems("a.yaml", {})), 2)
+
+
+class PatchedPolicyKeys(unittest.TestCase):
+    """Every choice of arms at a conditional is read as a rendering of its own."""
+
+    # The shape addons-bootstrap.yaml and addons-operations-helm.yaml carry.
+    POD_SECURITY = (
+        '{{- if hasKey . "podSecurity" }}\n'
+        "spec:\n"
+        "  syncPolicy:\n"
+        "    managedNamespaceMetadata:\n"
+        "      labels:\n"
+        "        pod-security.kubernetes.io/enforce: {{ .podSecurity }}\n"
+        "        pod-security.kubernetes.io/enforce-version: v1.36\n"
+        "{{- end }}\n"
+    )
+
+    def test_a_patch_a_conditional_wraps(self):
+        self.assertEqual(sw.patched_policy_keys(self.POD_SECURITY), {"managedNamespaceMetadata"})
+        self.assertEqual(
+            sw.patched_policy_keys(self.POD_SECURITY.replace("{{-", "{{")),
+            {"managedNamespaceMetadata"},
+        )
+
+    def test_the_keys_are_those_any_arm_writes(self):
+        patch = (
+            "spec:\n  syncPolicy:\n"
+            "{{- if .a }}\n    automated: {}\n"
+            "{{- else if .b }}\n    retry: {}\n"
+            "{{- else   if .c }}\n    syncOptions: []\n"
+            "{{- else }}\n    managedNamespaceMetadata: {}\n"
+            "{{- end }}\n"
+        )
+        self.assertEqual(
+            sw.patched_policy_keys(patch),
+            {"automated", "retry", "syncOptions", "managedNamespaceMetadata"},
+        )
+
+    def test_each_arm_is_parsed_on_its_own(self):
+        # Two arms that each write a whole spec: read together, the second spec
+        # would replace the first.
+        patch = (
+            "{{- if .a }}\nspec:\n  syncPolicy:\n    retry: {}\n"
+            "{{- else }}\nspec:\n  syncPolicy:\n    automated: {}\n{{- end }}\n"
+        )
+        self.assertEqual(sw.patched_policy_keys(patch), {"retry", "automated"})
+
+    def test_an_arm_left_out_can_move_the_lines_after_it(self):
+        # Without the arm, retry sits under syncPolicy rather than under other.
+        patch = (
+            "spec:\n  syncPolicy:\n    automated: {}\n"
+            "{{- if .x }}\n  other:\n{{- end }}\n"
+            "    retry: {limit: -1}\n"
+        )
+        self.assertEqual(sw.patched_policy_keys(patch), {"automated", "retry"})
+
+    def test_conditionals_inside_an_arm(self):
+        patch = (
+            "{{- if .a }}\n{{if .b}}\nspec:\n  syncPolicy:\n    retry: {}\n{{end}}\n{{- end }}\n"
+        )
+        self.assertEqual(sw.patched_policy_keys(patch), {"retry"})
+
+    def test_an_arm_that_is_not_a_policy(self):
+        patch = "spec:\n  syncPolicy:\n    automated: {}\n{{- if .x }}\n  syncPolicy: null\n{{- end }}\n"
+        self.assertIsNone(sw.patched_policy_keys(patch))
+
+    def test_what_is_not_read_as_a_conditional(self):
+        for patch in (
+            "{{- if .x -}}\nspec: {}\n{{- end }}\n",
+            "{{- if .x }}\nspec: {}\n{{- else -}}\n{{- end }}\n",
+            "{{- if .x }}\nspec: {}\n{{- end -}}\n",
+            "{{- range .xs }}\nspec: {}\n{{- end }}\n",
+            "{{- with .x }}\nspec: {}\n{{- end }}\n",
+            "{{/* a comment */}}\nspec: {}\n",
+            "{{ if .x }}{{ .y }}\nspec: {}\n{{ end }}\n",
+        ):
+            with self.subTest(patch=patch):
+                self.assertIsNone(sw.patched_policy_keys(patch))
+
+    def test_a_conditional_that_does_not_close(self):
+        for patch in (
+            "{{- if .x }}\nspec: {}\n",
+            "spec: {}\n{{- end }}\n",
+            "spec: {}\n{{- else if .y }}\n",
+            "{{ else }}\n",
+            "{{ if .x }}\n{{ else }}\n{{ else }}\n{{ end }}\n",
+            "{{ if .x }}\n{{ else }}\n{{ else if .y }}\n{{ end }}\n",
+        ):
+            with self.subTest(patch=patch):
+                self.assertIsNone(sw.patched_policy_keys(patch))
+
+    def test_the_renderings_read(self):
+        def conditionals(n: int) -> str:
+            arms = "".join(f"{{{{- if .x{i} }}}}\n    k{i}: v\n{{{{- end }}}}\n" for i in range(n))
+            return "spec:\n  syncPolicy:\n    automated: {}\n" + arms
+
+        self.assertEqual(sw.PATCH_RENDERINGS_READ, 2**8)
+        self.assertEqual(
+            sw.patched_policy_keys(conditionals(8)), {"automated"} | {f"k{i}" for i in range(8)}
+        )
+        self.assertIsNone(sw.patched_policy_keys(conditionals(9)))
+        nested = "{{- if .a }}\n" + conditionals(9) + "{{- end }}\n"
+        self.assertIsNone(sw.patched_policy_keys(nested))
+
+
+class RefreshProblems(unittest.TestCase):
+    """E: every ApplicationSet whose Applications retry without end refreshes."""
+
+    def test_a_retry_without_end_that_refreshes(self):
+        problems, lines = sw.refresh_problems({"a.yaml": appset(PROTECTED)})
+        self.assertEqual(problems, [])
+        self.assertEqual(lines, ["  ok          a.yaml retries without end, with refresh"])
+
+    def test_a_retry_without_end_that_does_not(self):
+        for retry in ({**sw.CONSUMER_RETRY, "refresh": False}, {"limit": -1}):
+            with self.subTest(retry=retry):
+                problems, lines = sw.refresh_problems({"a.yaml": appset({"retry": retry})})
+                self.assertEqual(len(problems), 1)
+                self.assertIn("retries without end and without refresh", problems[0])
+                self.assertEqual(
+                    lines, ["  CONFLICT    a.yaml retries without end, without refresh"]
+                )
+
+    def test_a_retry_that_ends_needs_no_refresh(self):
+        for limit in (0, 5, "5"):
+            retry = {**sw.CONSUMER_RETRY, "limit": limit, "refresh": False}
+            with self.subTest(limit=limit):
+                self.assertEqual(
+                    sw.refresh_problems({"a.yaml": appset({"retry": retry})}), ([], [])
+                )
+
+    def test_no_retry_or_no_limit_is_not_one_without_end(self):
+        for policy in (
+            {},
+            {"retry": "x"},
+            {"retry": {"backoff": {"duration": "5s"}}},
+            {"retry": {"limit": "x"}},
+            {"retry": {"limit": None}},
+        ):
+            with self.subTest(policy=policy):
+                self.assertEqual(sw.refresh_problems({"a.yaml": appset(policy)}), ([], []))
+        self.assertEqual(sw.refresh_problems({"a.yaml": {}}), ([], []))
+
+    def test_a_template_patch_writing_the_retry(self):
+        patch = "{{- if .x }}\nspec:\n  syncPolicy:\n    retry: {limit: -1}\n{{- end }}\n"
+        problems, lines = sw.refresh_problems({"a.yaml": appset(PROTECTED, patch=patch)})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("templatePatch writes syncPolicy retry, which replaces", problems[0])
+        self.assertEqual(lines, ["  CONFLICT    a.yaml: its templatePatch writes the retry"])
+
+    def test_a_template_patch_that_cannot_be_read(self):
+        patch = "spec:\n  syncPolicy:\n{{ toYaml .policy | indent 4 }}\n"
+        problems, lines = sw.refresh_problems({"a.yaml": appset(PROTECTED, patch=patch)})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("depends on what it renders", problems[0])
+        self.assertEqual(lines, ["  CONFLICT    a.yaml: its templatePatch cannot be read"])
+
+    def test_a_template_patch_writing_other_keys_is_read_through(self):
+        patch = PatchedPolicyKeys.POD_SECURITY
+        unbounded = {"retry": {"limit": -1}}
+        problems, _ = sw.refresh_problems({"a.yaml": appset(unbounded, patch=patch)})
+        self.assertIn("retries without end and without refresh", problems[0])
+        self.assertEqual(sw.refresh_problems({"a.yaml": appset(PROTECTED, patch=patch)})[0], [])
+
+    def test_every_appset_is_read_in_name_order(self):
+        docs = {"b.yaml": appset({"retry": {"limit": -1}}), "a.yaml": appset(PROTECTED)}
+        _, lines = sw.refresh_problems(docs)
+        self.assertEqual([line.split()[1] for line in lines], ["a.yaml", "b.yaml"])
 
 
 class CrdProblems(unittest.TestCase):
