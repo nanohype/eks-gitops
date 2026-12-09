@@ -125,7 +125,7 @@ eks-gitops/
 │
 ├── policies/                           # Kyverno policies (pure Kustomize)
 │   └── kyverno/{pod-security-standards,best-practices,networking,
-│                supply-chain,tests}/
+│                identity,supply-chain,tests}/
 │
 ├── catalog/                            # Platform-specific workloads (charts)
 │   └── druid/
@@ -153,7 +153,7 @@ eks-gitops/
 | 5 | `karpenter` | Nodes must be ready before workloads |
 | 10-12 | Security: `kyverno` (10), `trivy-operator` (11), `falco` (12), and the CiliumNetworkPolicy on Falco's port, `falco-resources` (12) | Policy engine before policies |
 | 13 | `argo-workflows-crds` | Ahead of the agent operator chart, which renders a WorkflowTemplate |
-| 20-23 | Kyverno policies: `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) | After Kyverno is ready |
+| 20-23 | Kyverno policies: `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23), `kyverno-identity` (23) | After Kyverno is ready |
 | 21 | The eks-agent-platform operator: `eks-agent-platform-operator` | Operator + CRDs before the agent platform consumes them |
 | 29-34 | Observability: `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34); the Gateway API CRDs: `gateway-api-crds` (30) | After security |
 | 40-42 | AI platform: `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42) | After operator + observability |

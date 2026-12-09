@@ -1,0 +1,82 @@
+# What could read or mint with the External Secrets controller's identity in a
+# tenant's namespace: a SecretStore whose AWS provider names no credentials, so
+# it falls back to the controller's own; generators that mint an ECR token,
+# assume a role, call an address (the instance metadata endpoint here), or only
+# make a password; and the GeneratorState record the controller keeps for a
+# generator an ExternalSecret names.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name.
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: borrowed-identity
+  namespace: tenants-alpha
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: registry-token
+  namespace: tenants-alpha
+spec:
+  region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: STSSessionToken
+metadata:
+  name: session
+  namespace: tenants-alpha
+spec:
+  region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Webhook
+metadata:
+  name: callout
+  namespace: tenants-alpha
+spec:
+  url: http://169.254.169.254/latest/meta-data/
+  result:
+    jsonPath: $
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: random
+  namespace: tenants-alpha
+spec:
+  length: 32
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GeneratorState
+metadata:
+  name: recorded
+  namespace: tenants-alpha
+spec:
+  resource: {}
+  state: {}
+---
+# ── the objects updates name ─────────────────────────────────────────────
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: borrowed-identity-revised
+  namespace: tenants-alpha
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-west-2
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: registry-token-revised
+  namespace: tenants-alpha
+spec:
+  region: us-east-1

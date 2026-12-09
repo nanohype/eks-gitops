@@ -22,6 +22,11 @@
 # material — they must ship with the charts that need them.
 !*externalsecret*.yaml
 !*external-secret*.yaml
+# A Kyverno policy about secrets holds none, and neither does a CRD its tests
+# load: the one names the kinds and writers it refuses, the other a kind's
+# schema. Both ship like every other policy and fixture.
+!policies/kyverno/*/base/*secret*.yaml
+!policies/kyverno/tests/*/crds/*secret*.yaml
 
 # IAM roles / sensitive AWS config
 *role-trust-policy*.json

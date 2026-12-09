@@ -338,6 +338,112 @@ rejects "store conditions: hold the store to a fence that selects nothing" test_
   test_a_fence_selecting_no_namespace_by_label_cannot_run
 res $F
 
+# A store the conditions keep out means nothing while a tenant can write a
+# store or generator of its own. Each probe loosens what the gate takes for a
+# policy refusing both.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(' or spec.get("validationActions") != ["Deny"]:', ":", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take an auditing policy for a refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if doc.get("kind") != "ValidatingPolicy" or ', "if ", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take any kind of policy for a refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if {str(k): str(v) for k, v in labels.items()} != tenant:\n        return False\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of other namespaces for one of a tenant's" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and set(rule.get("operations") or []) >= PROVIDER_WRITES\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of creates alone" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            and resource in (rule.get("resources") or [])\n',
+              '            and (resource == "*" or resource in (rule.get("resources") or []))\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take today's generator kinds for every one" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return all(\n        any(\n", "    return any(\n        any(\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take a refusal of the store alone" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if any(refuses_tenant_providers(doc, tenant) for doc in documents(path)):\n            return path\n",
+              "        return path\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: take the first policy found for the refusal" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('POLICY_DIR.glob("*/base/*.y*ml")', 'POLICY_DIR.glob("networking/base/*.y*ml")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: look for the refusal in one policy group" test_secret_store_refs \
+  test_the_shipped_refusal_is_found \
+  test_a_policy_refusing_both_in_rules_of_their_own_passes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    refusal = provider_refusal(tenant)\n    if refusal is None:\n",
+              "    refusal = provider_refusal(tenant)\n    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "store providers: pass a tree nothing refuses a tenant's own store in" test_secret_store_refs \
+  test_a_tenant_left_a_store_of_its_own_is_reported
+res $F
+
 F=scripts/check-policy-admission.py
 edit $F <<'PY'
 import pathlib, sys

@@ -911,11 +911,16 @@ class BoundaryPoliciesDenyOnEveryTier(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("renders no ValidatingPolicy to hold", out)
 
-    def test_the_shipped_boundary_policy_refuses(self):
-        """The overlays patch nothing, so the base is what every tier renders."""
-        base = gate.POLICY_DIR / "networking" / "base" / "restrict-tenant-network-policies.yaml"
-        ok, out = quietly(gate.check_boundary_policies, "development", [str(base)])
-        self.assertTrue(ok, out)
+    def test_the_shipped_boundary_policies_refuse(self):
+        """The overlays patch nothing, so each group's base is what every tier renders."""
+        for group in gate.BOUNDARY_GROUPS:
+            bases = sorted((gate.POLICY_DIR / group / "base").glob("*.yaml"))
+            with self.subTest(group=group):
+                self.assertTrue(bases, f"{group} has no base to hold")
+                ok, out = quietly(
+                    gate.check_boundary_policies, "development", list(map(str, bases))
+                )
+                self.assertTrue(ok, out)
 
 
 class TheExclusionCorpusIsReal(unittest.TestCase):
@@ -1204,10 +1209,14 @@ class BuildingAndApplyingThePolicies(unittest.TestCase):
         tools = Tools(kustomize=lambda cmd: completed(stdout=f"# {cmd[-1]}\n"))
         with mock.patch.object(gate, "_run", tools):
             files = gate.build_policies("staging", self.out, gate.BOUNDARY_GROUPS)
-        self.assertEqual([pathlib.Path(f).name for f in files], ["networking-staging.yaml"])
-        self.assertTrue(
-            pathlib.Path(files[0]).read_text().rstrip().endswith("networking/overlays/staging")
+        self.assertEqual(
+            [pathlib.Path(f).name for f in files],
+            [f"{g}-staging.yaml" for g in gate.BOUNDARY_GROUPS],
         )
+        for group, built in zip(gate.BOUNDARY_GROUPS, files, strict=True):
+            self.assertTrue(
+                pathlib.Path(built).read_text().rstrip().endswith(f"{group}/overlays/staging")
+            )
 
     def test_an_overlay_that_does_not_build_cannot_be_evaluated(self):
         tools = Tools(kustomize=completed(1, stderr="missing base"))

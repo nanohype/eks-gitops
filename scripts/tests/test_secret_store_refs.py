@@ -326,6 +326,32 @@ class TheVerdict(unittest.TestCase):
         self.assertIn("read no consumer", out)
 
 
+def rule(group, resource, operations=("CREATE", "UPDATE")):
+    return {"apiGroups": [group], "resources": [resource], "operations": list(operations)}
+
+
+def refusal(rules=None, operations=None, actions=("Deny",), labels=None):
+    """A ValidatingPolicy refusing a tenant its own SecretStore and generators."""
+    if rules is None:
+        ops = operations or ["CREATE", "UPDATE"]
+        rules = [
+            rule("external-secrets.io", "secretstores", ops),
+            rule("generators.external-secrets.io", "*", ops),
+        ]
+    return {
+        "apiVersion": "policies.kyverno.io/v1",
+        "kind": "ValidatingPolicy",
+        "metadata": {"name": "refusal"},
+        "spec": {
+            "validationActions": list(actions),
+            "matchConstraints": {
+                "namespaceSelector": {"matchLabels": labels or dict(TENANT)},
+                "resourceRules": rules,
+            },
+        },
+    }
+
+
 class TheStoreRefusesATenant(TheVerdict):
     """A tenant naming the cluster store reads whatever its controller can.
 
@@ -518,6 +544,53 @@ class TheStoreRefusesATenant(TheVerdict):
         self.assertEqual(gate.declared_store(path, "aws-secrets-manager"), store())
         self.assertEqual(gate.declared_store(path, "another"), {})
         self.assertIn("declares no conditions", gate.condition_problems({}, path, TENANT)[0])
+
+    def providers(self, *docs):
+        """main() over the healthy tree, with POLICY_DIR holding `docs` alone."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = root / "group" / "base"
+        base.mkdir(parents=True)
+        for i, doc in enumerate(docs):
+            (base / f"{i:02d}.yaml").write_text(yaml.safe_dump(doc))
+        saved = gate.POLICY_DIR
+        gate.POLICY_DIR = root
+        try:
+            return self.judge(NOT_A_TENANT)
+        finally:
+            gate.POLICY_DIR = saved
+
+    def test_a_tenant_left_a_store_of_its_own_is_reported(self):
+        """The conditions mean nothing while a tenant can write its own store."""
+        refusing = refusal()
+        cases = {
+            "no policy": [],
+            "the store alone": [refusal(rules=[rule("external-secrets.io", "secretstores")])],
+            "today's generators by name": [
+                refusal(
+                    rules=[
+                        rule("external-secrets.io", "secretstores"),
+                        rule("generators.external-secrets.io", "ecrauthorizationtokens"),
+                    ]
+                )
+            ],
+            "creates alone": [refusal(operations=["CREATE"])],
+            "auditing": [refusal(actions=["Audit"])],
+            "another selector": [refusal(labels={"app.kubernetes.io/component": "tenant"})],
+            "not a ValidatingPolicy": [{**refusing, "kind": "MutatingPolicy"}],
+        }
+        for name, docs in cases.items():
+            with self.subTest(case=name):
+                rc, out = self.providers(*docs)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("refuses a SecretStore and every generator kind", out)
+
+    def test_a_policy_refusing_both_in_rules_of_their_own_passes(self):
+        rc, out = self.providers({"kind": "ConfigMap"}, refusal())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("refuses such a namespace a store or generator of its own", out)
+
+    def test_the_shipped_refusal_is_found(self):
+        self.assertIsNotNone(gate.provider_refusal(TENANT))
 
     def test_a_fence_selecting_no_namespace_by_label_cannot_run(self):
         """Without the fence's labels there is no tenant to hold the store to."""

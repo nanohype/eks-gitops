@@ -46,8 +46,9 @@ WHAT IT DOES
        (`kyverno apply` reports a ValidatingPolicy
        violation as `fail` under either action; its --audit-warn does nothing for
        ValidatingPolicy in 1.20, so the action cannot be read off the report.)
-       The networking group's ValidatingPolicy holds a boundary instead, who
-       may write a tenant's network policy, and is held to [Deny], failurePolicy
+       The networking and identity groups' ValidatingPolicies hold a boundary
+       instead, who may write a tenant's network policy or a provider its
+       namespace reads secrets through, and are held to [Deny], failurePolicy
        Fail and admission on in every overlay, development's included.
     3. CANARY — the functional half is rendered alongside a deliberately
        non-compliant workload in a namespace on no exclusion list, and the run is
@@ -205,7 +206,7 @@ POLICY_GROUPS = ["best-practices", "pod-security-standards"]
 # who may write something, not how a workload is shaped. They deny on every
 # environment, because a development cluster's tenants are tenants, so the
 # Audit/Deny split above does not reach them.
-BOUNDARY_GROUPS = ["networking"]
+BOUNDARY_GROUPS = ["networking", "identity"]
 
 # Deny runs on staging + production; both set the base policies to [Deny].
 ENFORCE_ENVS = ["staging", "production"]

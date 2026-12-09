@@ -1,0 +1,24 @@
+# What the Kyverno CLI needs to map ECRAuthorizationToken to its resource: the group, names,
+# scope and served version of templates/crds/ecrauthorizationtoken.yaml in the external-secrets
+# chart 2.15.0 that addons-bootstrap.yaml installs. The schema is left open
+# because the CLI validates nothing against it.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ecrauthorizationtokens.generators.external-secrets.io
+spec:
+  group: generators.external-secrets.io
+  names:
+    kind: ECRAuthorizationToken
+    listKind: ECRAuthorizationTokenList
+    plural: ecrauthorizationtokens
+    singular: ecrauthorizationtoken
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

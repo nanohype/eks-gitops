@@ -71,7 +71,7 @@ Verify Kyverno policy overlays use the correct enforcement modes:
 - development: `validationActions: [Audit]` (ValidatingPolicy, ImageValidatingPolicy)
 - staging: `validationActions: [Deny]` (ValidatingPolicy, ImageValidatingPolicy)
 - production: `validationActions: [Deny]` (ValidatingPolicy, ImageValidatingPolicy)
-- the networking group's `restrict-tenant-network-policies`: `[Deny]` in every environment, development included, with no overlay patch
+- the networking group's `restrict-tenant-network-policies` and the identity group's `restrict-tenant-secret-providers`: `[Deny]` in every environment, development included, with no overlay patch
 - No legacy `kyverno.io` ClusterPolicy/Policy anywhere: Kyverno 1.20 does not execute them
 
 ## Output Format

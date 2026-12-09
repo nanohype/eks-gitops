@@ -283,18 +283,45 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`applicationsets/addons-agent-operator.yaml:"eks.amazonaws.com/role-arn: '{{ index .metadata.annotations "eks-agent-platform/operator-role-arn" }}'"`).
   `no-placeholders.sh` blocks the JVM `changeit` default and `FILL_ME`-class
   sentinels from shipping as config.
-- **Elevation of privilege — a tenant naming the cluster store.** The External
-  Secrets controller reads Secrets Manager with one identity for every
-  namespace, so an ExternalSecret in an agent-platform tenant's namespace naming
-  the cluster store would read any secret that identity can, another tenant's
-  included. Mitigated: the store's conditions admit every namespace but one
-  carrying both of the labels the tenant fence selects a tenant's namespace by
+- **Elevation of privilege — a tenant reading with the controller's identity.**
+  The External Secrets controller reads Secrets Manager, and its generators
+  mint tokens and call out, with one identity for every namespace: the Pod
+  Identity role landing-zone binds its ServiceAccount to. An agent-platform
+  tenant could borrow it two ways. An ExternalSecret in its namespace naming the
+  cluster store would read any secret that role can, another tenant's included,
+  and so would a SecretStore or generator of its own whose provider names no
+  credentials, which External Secrets falls back to the controller's for.
+  Mitigated, both halves together, since either alone leaves the other open.
+  The store's conditions admit every namespace but one carrying both of the
+  labels the tenant fence selects a tenant's namespace by
   (`addons/bootstrap/secret-stores/cluster-secret-store.yaml:"values: [eks-agent-platform]"`),
   and the secret-store gate holds each condition to that fence's selector, and
   fails an ApplicationSet patch that reaches them
-  (`scripts/check-secret-store-refs.py:"def rules_out("`). A tenant's secret
+  (`scripts/check-secret-store-refs.py:"def rules_out("`). A ValidatingPolicy
+  denies, on every environment, in a namespace carrying those labels, any
+  create or update of a SecretStore or of any kind in the generators group, by
+  anyone but the eks-agent-platform operator
+  (`policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml:"request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'"`),
+  and the same gate fails a tree where no Deny policy under that selector
+  refuses both, on create and on update, every generator kind and not a list
+  (`scripts/check-secret-store-refs.py:"def refuses_tenant_providers("`). The
+  Kyverno suite runs it as the operator, a tenant's workload, Argo CD's
+  application controller, a tenant ServiceAccount named like the operator's and
+  the External Secrets controller itself
+  (`policies/kyverno/tests/tenant-secret-providers/`). A tenant's secret
   material comes from its own role, scoped to its own prefix, never through the
-  cluster store.
+  controller's.
+- **Residual** — a ClusterSecretStore or ClusterGenerator belongs to no
+  namespace, so the policy leaves both to RBAC, which grants a tenant on the
+  namespace tier no cluster-scoped kind; the catalog ships no ClusterGenerator,
+  and one it shipped would be open to any namespace's ExternalSecret, a
+  tenant's included. The controller's own GeneratorState records are refused in
+  a tenant's namespace with the rest of the group, which matters only where a
+  tenant's ExternalSecret names a ClusterGenerator. An ExternalSecret or
+  PushSecret is left alone, since it reads or writes only through a store, and
+  the policy reads the writer's username alone, as the fence does: a release
+  that renames the operator's ServiceAccount is refused here until the policy
+  moves with it.
 - **Residual** — the architecture is backstopped by an enforced scan: a
   **gitleaks** job scans the working tree on every PR and push (`ci.yml`
   `secrets` job), failing the build on a committed credential — so a raw secret
@@ -434,7 +461,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   an object under one operation, which the harness holds
   (`scripts/kyverno-test.sh:"each test names an object under one operation"`),
   and the policy-admission gate fails an overlay that renders it at anything but
-  Deny (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking"]"`).
+  Deny (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking", "identity"]"`).
 - **Residual** — the policy reads the namespace's labels, the writer's username,
   the label the operator puts on its own objects and the policy's declared
   directions. A CiliumClusterwideNetworkPolicy, which belongs to no namespace, is

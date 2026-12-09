@@ -43,6 +43,11 @@ Everything is derived from the declaration, and nothing is listed here:
     selects, whatever else that namespace carries, one must still admit a
     namespace carrying no label, which is what this catalog's own consumers
     run in, and no ApplicationSet patch on the store may reach them;
+  * a tenant can name no other store. A SecretStore or a generator written in
+    a tenant's namespace reads with the controller's own identity when its
+    provider names no credentials, which keeps the store's conditions from
+    meaning anything, so a Deny ValidatingPolicy under `policies/kyverno` must
+    refuse both, on create and on update, under the same tenant selector;
   * `contracts/secret-store.json` states what the tree states. That file is the
     published half — the four repositories this seat cannot edit read it to
     assert their chart defaults, the way the other cross-repo pins in this org
@@ -92,6 +97,16 @@ STORE_DIR = ROOT / "addons" / "bootstrap" / "secret-stores"
 TENANT_FENCE = (
     ROOT / "policies" / "kyverno" / "networking" / "base" / "restrict-tenant-network-policies.yaml"
 )
+
+# The policies a tenant's own SecretStore or generator must be refused by, and
+# what refusing them means: the kinds' groups and resources, on create and on
+# update, every generator kind and not a list of today's.
+POLICY_DIR = ROOT / "policies" / "kyverno"
+TENANT_PROVIDERS = (
+    ("external-secrets.io", "secretstores"),
+    ("generators.external-secrets.io", "*"),
+)
+PROVIDER_WRITES = {"CREATE", "UPDATE"}
 
 # Where a JSON patch on the store would change what its conditions admit: the
 # conditions themselves, or an object holding them.
@@ -340,6 +355,35 @@ def reaches_conditions(patch: object) -> bool:
     return False
 
 
+def refuses_tenant_providers(doc: dict, tenant: dict[str, str]) -> bool:
+    """Whether a policy denies every write of a tenant's own store and generator."""
+    spec = doc.get("spec") or {}
+    constraints = spec.get("matchConstraints") or {}
+    labels = (constraints.get("namespaceSelector") or {}).get("matchLabels") or {}
+    if doc.get("kind") != "ValidatingPolicy" or spec.get("validationActions") != ["Deny"]:
+        return False
+    if {str(k): str(v) for k, v in labels.items()} != tenant:
+        return False
+    rules = [r for r in constraints.get("resourceRules") or [] if isinstance(r, dict)]
+    return all(
+        any(
+            group in (rule.get("apiGroups") or [])
+            and resource in (rule.get("resources") or [])
+            and set(rule.get("operations") or []) >= PROVIDER_WRITES
+            for rule in rules
+        )
+        for group, resource in TENANT_PROVIDERS
+    )
+
+
+def provider_refusal(tenant: dict[str, str]) -> pathlib.Path | None:
+    """The policy file refusing a tenant a store or generator of its own, if any."""
+    for path in sorted(POLICY_DIR.glob("*/base/*.y*ml")):
+        if any(refuses_tenant_providers(doc, tenant) for doc in documents(path)):
+            return path
+    return None
+
+
 def declared_store(path: pathlib.Path, name: str) -> dict:
     for doc in documents(path):
         if doc.get("kind") == CLUSTER_STORE and (doc.get("metadata") or {}).get("name") == name:
@@ -474,6 +518,15 @@ def main(argv: list[str] | None = None) -> int:
 
     (_kind, store_name), (store_path, _api) = next(iter(cluster_stores.items()))
     failures.extend(condition_problems(declared_store(store_path, store_name), store_path, tenant))
+    refusal = provider_refusal(tenant)
+    if refusal is None:
+        failures.append(
+            f"no Deny ValidatingPolicy under {rel(POLICY_DIR)} refuses a SecretStore "
+            f"and every generator kind in a namespace carrying the tenant labels, "
+            f"on create and on update. A store or generator a tenant writes reads "
+            f"with the External Secrets controller's own identity when it names no "
+            f"credentials, so the store's conditions keep nothing out."
+        )
     for path, kind, name, patch in store_patches():
         if (kind, name) == (CLUSTER_STORE, store_name) and reaches_conditions(patch):
             failures.append(
@@ -597,7 +650,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"✓ the store admits no namespace carrying the labels "
         f"{rel(TENANT_FENCE)} selects a tenant's namespace by, and admits one "
-        f"carrying no label"
+        f"carrying no label; {rel(refusal or POLICY_DIR)} refuses such a "
+        f"namespace a store or generator of its own"
     )
     print(
         "  whether repositories outside this one read that contract, and "

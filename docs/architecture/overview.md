@@ -97,7 +97,7 @@ graph LR
 | 5 | Karpenter | `karpenter` (nodes ready before workloads) |
 | 10-12 | Security | `kyverno` (10), `trivy-operator` (11), `falco` (12), `falco-resources` (12) |
 | 13 | CRDs | `argo-workflows-crds`, ahead of the operator chart that declares argoproj.io CRs |
-| 20-23 | Policies | `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) |
+| 20-23 | Policies | `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23), `kyverno-identity` (23) |
 | 21-44 | AI Platform | The agent operator `eks-agent-platform-operator` (21), `envoy-gateway-crds` (40), `envoy-ai-gateway-crds` (40), `envoy-gateway` (41), `envoy-ai-gateway` (42), its GatewayClass `gateway-classes` (42) and its seed ExternalSecrets `envoy-ai-gateway-seeds` (42), the agent platform's CRs `agent-platform` (44) |
 | 29-34 | Observability | `kube-state-metrics` (29), `loki` (30), `tempo` (31), `otel-agent` (32), `otel-gateway` (32), `opencost` (33), `grafana-operator` (34) |
 | 30 | CRDs | The Gateway API's: `gateway-api-crds` |
