@@ -298,7 +298,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   group under it, from any identity, as eks-agent-platform's ADR 0003
   specifies. The External Secrets controller's own updates, which add and
   remove its finalizers on what is already there, are skipped before Kyverno
-  is called, so a tenant's teardown never waits on Kyverno for them. The
+  is called, so a tenant's teardown never waits on Kyverno for them, once
+  Kyverno has registered the condition on the policy's own webhook, which a
+  live cluster has yet to show (`docs/runbooks/troubleshooting.md`, item 11). The
   policy matches every group and narrows to External Secrets' own by a match
   condition, so a group a later release adds is refused with the rest
   (`policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml:"request.kind.group.endsWith('.external-secrets.io')"`),
@@ -333,7 +335,18 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   whose conditions refuse it. It reads the writer's username alone, as the
   fence does: a release that renames the controller's ServiceAccount has its
   updates refused until the policy moves with it, which holds a tenant's
-  teardown on the finalizers the controller can no longer remove.
+  teardown on the finalizers the controller can no longer remove. Deletes are
+  not matched, as ADR 0003 words its rules for writes that create or change an
+  object, so a tenant's teardown never waits on Kyverno, and a tenant can
+  delete an External Secrets object already in its namespace. The one that
+  reaches past the namespace is a PushSecret written there before the policy
+  landed: with `deletionPolicy: Delete`, External Secrets 2.15.0's enum beside
+  the default `None`, the controller deletes the secret it pushed when the
+  PushSecret goes. No tenant can write a PushSecret now, so only one already
+  there is exposed. The rule's `resources: ["*"]` names no subresource, so a
+  write to an object's `/status` goes unmatched; only the controller writes
+  that status, what it reads and writes is named in the spec, and
+  eks-agent-platform's tenant sync role grants no External Secrets kind.
 - **Residual** — the architecture is backstopped by an enforced scan: a
   **gitleaks** job scans the working tree on every PR and push (`ci.yml`
   `secrets` job), failing the build on a committed credential — so a raw secret
@@ -529,7 +542,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   policy landed is not read again, since background evaluation is off, and keeps
   making labelled pods through the two controllers the policy admits. The label
   test is a match condition, so the API server calls Kyverno for a write
-  carrying the labels alone. Those fail closed: while Kyverno cannot answer, no
+  carrying the labels alone, once Kyverno has registered the condition on the
+  policy's own webhook, as above. Those fail closed: while Kyverno cannot answer, no
   proxy object is written in a tenant namespace, which stops the tenant's
   gateway from scaling or recovering, while every other write goes on.
   Kubernetes' garbage collector is not in the chain. A foreground or orphaning
