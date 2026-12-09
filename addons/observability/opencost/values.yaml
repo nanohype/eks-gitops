@@ -30,3 +30,9 @@ opencost:
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
+
+# platform-standard (value 100000, addons/bootstrap/priority-classes) for the one
+# Deployment, which runs both the exporter and the UI. The chart reads it at the
+# top level, not under `opencost`. At the default, tenant-standard (value 0), a
+# tenant-critical pod (value 10000) could preempt it.
+priorityClassName: platform-standard

@@ -16,11 +16,11 @@ ignore: |
   # The kyverno chart's own dashboard, inlined verbatim (see the file's header).
   dashboards/base/addons/kyverno.yaml
   # Alert rule groups carry long PromQL exprs in their query model.
-  dashboards/base/alerting/portal.yaml
-  dashboards/base/alerting/agent-operator.yaml
-  dashboards/base/alerting/fleet-vend.yaml
-  dashboards/base/alerting/ksm-health.yaml
-  dashboards/base/alerting/agent-platform.yaml
+  dashboards/hub/alerting/portal.yaml
+  dashboards/hub/alerting/fleet-vend.yaml
+  dashboards/agent-platform/alerting/agent-operator.yaml
+  dashboards/agent-platform/alerting/ksm-health.yaml
+  dashboards/agent-platform/alerting/agent-platform.yaml
 
 rules:
   line-length:

@@ -23,6 +23,7 @@ import yaml
 from gateloader import load
 
 gate = load("check-alert-coverage")
+roots = load("dashboard_roots")
 
 LAST_RUN = 'kube_customresource_status_field{customresource_kind="EvalSuite",field="lastRunAt"}'
 FIRED = (
@@ -58,15 +59,18 @@ class AlertFiles(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
-        self.alerting = self.root / "dashboards" / "base" / "alerting"
+        self.base = roots.Root(self.root / "dashboards" / "base")
+        self.hub = roots.Root(self.root / "dashboards" / "hub")
+        self.alerting = self.base.alerting
         self.alerting.mkdir(parents=True)
-        for name, value in (("REPO_ROOT", self.root), ("ALERT_DIR", self.alerting)):
-            patch = mock.patch.object(gate, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(roots, "roots", return_value=[self.base, self.hub])
+        patch.start()
+        self.addCleanup(patch.stop)
 
-    def write(self, name: str, *docs: dict) -> None:
-        (self.alerting / name).write_text(yaml.safe_dump_all(docs))
+    def write(self, name: str, *docs: dict, root: pathlib.Path | None = None) -> None:
+        directory = root or self.alerting
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_text(yaml.safe_dump_all(docs))
 
     def check(self) -> tuple[int, str]:
         out = io.StringIO()
@@ -161,7 +165,25 @@ class TheCorpus(AlertFiles):
     def test_no_alert_files_is_refused(self):
         with self.assertRaises(SystemExit) as raised:
             self.check()
-        self.assertIn("no alert files under dashboards/base/alerting", str(raised.exception.code))
+        self.assertIn(
+            "no alert files under any root applicationsets/dashboards.yaml delivers",
+            str(raised.exception.code),
+        )
+
+    def test_every_root_is_read(self):
+        """A group in a root that lands on some clusters only is checked the same."""
+        self.write("evals.yaml", group(COVERED))
+        self.write("agents.yaml", group(GUARDED), root=self.hub.alerting)
+        rc, said = self.check()
+        self.assertEqual(rc, 1, said)
+        self.assertIn("agents.yaml:AgentEvalBelowThreshold: excludes the zero state", said)
+
+    def test_the_files_are_every_roots_in_path_order(self):
+        self.write("b.yaml", group(COVERED))
+        self.write("a.yaml", group(COVERED), root=self.hub.alerting)
+        self.assertEqual(
+            gate.alert_files(), [self.alerting / "b.yaml", self.hub.alerting / "a.yaml"]
+        )
 
     def test_no_guard_anywhere_would_pass_vacuously(self):
         self.write("evals.yaml", group(COVERED))

@@ -21,11 +21,13 @@ import pathlib
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 from gateloader import load
 
 gate = load("check-alert-severity-routes")
+roots = load("dashboard_roots")
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
@@ -87,6 +89,41 @@ def runs_kustomize_build(source: str) -> bool:
     return False
 
 
+FULL = {"observability/tier": "full"}
+HUB = {"observability/tier": "full", "environment": "hub"}
+
+
+def plant(root: pathlib.Path, name: str, docs, unshipped=()) -> pathlib.Path:
+    """A kustomize root under `root`/dashboards holding `docs` in its alerting
+    directory, with every one but `unshipped` in its `resources`."""
+    base = root / "dashboards" / name
+    alerting = base / "alerting"
+    alerting.mkdir(parents=True)
+    resources = []
+    for i, doc in enumerate(docs):
+        file = f"{i:02d}-{doc['kind']}.yaml"
+        (alerting / file).write_text(yaml.safe_dump(doc))
+        if doc not in unshipped:
+            resources.append(f"  - alerting/{file}")
+    (base / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+        "kind: Kustomization\nresources:\n" + "\n".join(resources) + "\n"
+    )
+    return base
+
+
+def run_over(root: pathlib.Path, delivered: list) -> tuple[int, str]:
+    """main() with `delivered` as the roots the ApplicationSet delivers."""
+    with (
+        mock.patch.object(roots, "roots", return_value=delivered),
+        mock.patch.object(roots, "ROOT", root),
+        mock.patch.object(gate, "ROOT", root),
+        contextlib.redirect_stdout(io.StringIO()) as out,
+    ):
+        rc = gate.main()
+    return rc, out.getvalue()
+
+
 class PlantedAlerting:
     """An alerting directory planted for main(), and a catalog that routes."""
 
@@ -98,27 +135,8 @@ class PlantedAlerting:
         tree that stops being delivered looks like from disk.
         """
         root = pathlib.Path(tempfile.mkdtemp())
-        base = root / "dashboards" / "base"
-        alerting = base / "alerting"
-        alerting.mkdir(parents=True)
-        resources = []
-        for i, doc in enumerate(docs):
-            name = f"{i:02d}-{doc['kind']}.yaml"
-            (alerting / name).write_text(yaml.safe_dump(doc))
-            if doc not in unshipped:
-                resources.append(f"  - alerting/{name}")
-        (base / "kustomization.yaml").write_text(
-            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
-            "kind: Kustomization\nresources:\n" + "\n".join(resources) + "\n"
-        )
-        saved = (gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT)
-        gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT = root, alerting, base
-        try:
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                rc = gate.main()
-        finally:
-            gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT = saved
-        return rc, out.getvalue()
+        base = plant(root, "base", docs, unshipped)
+        return run_over(root, [roots.Root(base, FULL)])
 
     ROUTED = policy(
         {
@@ -242,14 +260,55 @@ class TheVerdict(PlantedAlerting, unittest.TestCase):
         self.assertIn("examined no rule", out)
 
     def test_a_missing_directory_cannot_run(self):
-        saved = gate.ALERTING
-        gate.ALERTING = pathlib.Path(tempfile.mkdtemp()) / "gone"
-        try:
-            with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(io.StringIO()):
-                gate.documents(gate.ALERTING)
-            self.assertEqual(caught.exception.code, gate.gatelib.CANNOT_RUN)
-        finally:
-            gate.ALERTING = saved
+        gone = pathlib.Path(tempfile.mkdtemp()) / "gone"
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stdout(io.StringIO()):
+            gate.documents(gone)
+        self.assertEqual(caught.exception.code, gate.gatelib.CANNOT_RUN)
+
+    def test_no_root_with_an_alerting_directory_cannot_run(self):
+        """Exit 2. Every root the ApplicationSet delivers holds boards and no
+        rules, which is a gate with nothing to examine."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        rc, out = run_over(root, [roots.Root(root / "dashboards" / "base", FULL)])
+        self.assertEqual(rc, gate.gatelib.CANNOT_RUN)
+        self.assertIn("keeps an alerting directory", out)
+
+
+@unittest.skipUnless(HAS_KUSTOMIZE, "kustomize is not on PATH")
+class WhereEachRootLands(PlantedAlerting, unittest.TestCase):
+    """The roots do not all land on the same clusters. A rule is matched against
+    the routing tree on the cluster it is on, so the tree has to be there."""
+
+    def split(self, base_docs, hub_docs):
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = plant(root, "base", base_docs)
+        hub = plant(root, "hub", hub_docs)
+        return run_over(root, [roots.Root(base, FULL), roots.Root(hub, HUB)])
+
+    def test_rules_where_the_tree_lands_pass(self):
+        """The control: the tree on every full-tier cluster, rules on the hub."""
+        healthy = self.healthy()
+        rc, out = self.split(healthy[:3], healthy[3:])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("rendered by dashboards/base, dashboards/hub", out)
+
+    def test_rules_where_the_tree_does_not_land_are_reported(self):
+        healthy = self.healthy()
+        rc, out = self.split(healthy[3:], healthy[:3])
+        self.assertEqual(rc, 1, out)
+        self.assertIn(
+            "dashboards/base delivers rule groups where observability/tier=full, and the "
+            "GrafanaNotificationPolicy comes from dashboards/hub, which lands only where "
+            "environment=hub, observability/tier=full",
+            out,
+        )
+
+    def test_a_contact_point_where_the_tree_does_not_reach_is_reported(self):
+        healthy = self.healthy()
+        rc, out = self.split((healthy[0], healthy[2], healthy[3]), (healthy[1],))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("declares the contact point 'urgent' in dashboards/hub", out)
+        self.assertIn("that route delivers nothing", out)
 
 
 @unittest.skipUnless(HAS_KUSTOMIZE, "kustomize is not on PATH")
@@ -312,15 +371,9 @@ class WhatShipsDecides(PlantedAlerting, unittest.TestCase):
             "apiVersion: kustomize.config.k8s.io/v1beta1\n"
             "kind: Kustomization\nresources:\n" + "\n".join(resources) + "\n"
         )
-        saved = (gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT)
-        gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT = root, alerting, base
-        try:
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                rc = gate.main()
-        finally:
-            gate.ROOT, gate.ALERTING, gate.KUSTOMIZE_ROOT = saved
-        self.assertEqual(rc, 1, out.getvalue())
-        self.assertIn("GrafanaNotificationPolicy/second-tree", out.getvalue())
+        rc, out = run_over(root, [roots.Root(base, FULL)])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("GrafanaNotificationPolicy/second-tree", out)
 
     def test_a_render_that_fails_cannot_run(self):
         """Exit 2. A kustomization that does not build says nothing about what
@@ -350,12 +403,14 @@ class WhatShipsDecides(PlantedAlerting, unittest.TestCase):
 
 
 class TheShippedRootIsTheOneDelivered(unittest.TestCase):
-    """Over the tree: the root the gate renders is the root an ApplicationSet
+    """Over the tree: every root the gate renders is a root an ApplicationSet
     hands ArgoCD. A gate rendering a root nothing delivers reports on a tree no
-    cluster has."""
+    cluster has. Read here without dashboard_roots, so a fault in how that
+    expands an ApplicationSet does not certify itself."""
 
-    def test_an_applicationset_delivers_the_rendered_root(self):
-        want = str(gate.KUSTOMIZE_ROOT.relative_to(ROOT))
+    def test_an_applicationset_delivers_every_rendered_root(self):
+        wanted = [str(r.path.relative_to(ROOT)) for r in roots.roots()]
+        self.assertIn("dashboards/base", wanted)
         delivered = set()
         for path in sorted((ROOT / "applicationsets").rglob("*.y*ml")):
             doc = yaml.safe_load(path.read_text())
@@ -369,13 +424,14 @@ class TheShippedRootIsTheOneDelivered(unittest.TestCase):
             for el in gate.gatelib.list_elements(doc):
                 if el.get("path"):
                     delivered.add(source_path.replace("{{ .path }}", str(el["path"])).strip("/"))
-        self.assertIn(
-            want,
-            delivered,
-            f"{want} is the root this gate renders and no ApplicationSet "
-            f"delivers it, so the gate is asserting over a tree that "
-            f"reaches no cluster",
-        )
+        for want in wanted:
+            self.assertIn(
+                want,
+                delivered,
+                f"{want} is a root this gate renders and no ApplicationSet "
+                f"delivers it, so the gate is asserting over a tree that "
+                f"reaches no cluster",
+            )
 
 
 class TheKeysComeFromThePolicy(unittest.TestCase):
@@ -445,7 +501,7 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_the_rules_carry_at_least_two_severities(self):
         """A catalog using one severity would pass a gate that routed only that
         one, so the corpus this runs over is asserted rather than assumed."""
-        docs = gate.documents(gate.ALERTING)
+        docs = [doc for r in roots.roots() for doc in gate.documents(r.alerting)]
         severities = {
             str(labels.get("severity"))
             for _, d in docs
@@ -457,7 +513,7 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_every_declared_contact_point_takes_its_secret_from_a_reference(self):
         """A credential in git is the other way to make a route resolve, and it
         is not one this catalog takes."""
-        for path, doc in gate.documents(gate.ALERTING):
+        for path, doc in (doc for r in roots.roots() for doc in gate.documents(r.alerting)):
             if doc.get("kind") != gate.CONTACT_POINT:
                 continue
             for receiver in (doc.get("spec") or {}).get("receivers") or []:

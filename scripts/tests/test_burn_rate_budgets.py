@@ -21,11 +21,16 @@ import shutil
 import tempfile
 import unittest
 from fractions import Fraction
+from unittest import mock
 
 import yaml
 from gateloader import load
 
 gate = load("check-burn-rate-budgets")
+roots = load("dashboard_roots")
+
+FULL = {"observability/tier": "full"}
+HUB = {"observability/tier": "full", "environment": "hub"}
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
@@ -213,27 +218,43 @@ class TheVerdict(unittest.TestCase):
         delivered looks like from disk.
         """
         root = pathlib.Path(tempfile.mkdtemp())
-        base = root / "dashboards" / "base"
-        alerts = base / "alerting"
-        boards = base / "platform"
-        alerts.mkdir(parents=True)
-        boards.mkdir(parents=True)
-        (alerts / "g.yaml").write_text(yaml.safe_dump(group("slo", *rules)))
-        (boards / "d.yaml").write_text(yaml.safe_dump(dashboard("d", *panel_exprs)))
-        resources = ["  - alerting/g.yaml"]
-        if ship_dashboard:
-            resources.append("  - platform/d.yaml")
+        base = self.plant(root, "base", rules, panel_exprs, ship_dashboard)
+        return self.run_over(root, [roots.Root(base, FULL)])
+
+    @staticmethod
+    def plant(root, name, rules=(), panel_exprs=(), ship_dashboard=True):
+        """A kustomize root under `root`/dashboards: `rules` in one group and a
+        dashboard of `panel_exprs`, either of them left out when empty."""
+        base = root / "dashboards" / name
+        base.mkdir(parents=True)
+        resources = []
+        if rules:
+            (base / "alerting").mkdir()
+            (base / "alerting" / "g.yaml").write_text(yaml.safe_dump(group("slo", *rules)))
+            resources.append("  - alerting/g.yaml")
+        if panel_exprs:
+            (base / "platform").mkdir()
+            (base / "platform" / "d.yaml").write_text(
+                yaml.safe_dump(dashboard(f"d-{name}", *panel_exprs))
+            )
+            if ship_dashboard:
+                resources.append("  - platform/d.yaml")
         (base / "kustomization.yaml").write_text(
             "apiVersion: kustomize.config.k8s.io/v1beta1\n"
             "kind: Kustomization\nresources:\n" + "\n".join(resources) + "\n"
         )
-        saved = (gate.ROOT, gate.ALERT_DIR, gate.KUSTOMIZE_ROOT)
-        gate.ROOT, gate.ALERT_DIR, gate.KUSTOMIZE_ROOT = root, alerts, base
-        try:
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                rc = gate.main()
-        finally:
-            gate.ROOT, gate.ALERT_DIR, gate.KUSTOMIZE_ROOT = saved
+        return base
+
+    @staticmethod
+    def run_over(root, delivered):
+        """main() with `delivered` as the roots the ApplicationSet delivers."""
+        with (
+            mock.patch.object(roots, "roots", return_value=delivered),
+            mock.patch.object(roots, "ROOT", root),
+            mock.patch.object(gate, "ROOT", root),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = gate.main()
         return rc, out.getvalue()
 
     def tiers(self):
@@ -337,7 +358,34 @@ class TheVerdict(unittest.TestCase):
         nothing."""
         rc, out = self.verdict(self.tiers(), ship_dashboard=False)
         self.assertEqual(rc, 1, out)
-        self.assertIn("no dashboard delivered by", out)
+        self.assertIn("no dashboard delivered wherever dashboards/base lands", out)
+
+    def test_rules_in_a_narrower_root_burn_against_the_wider_roots_panels(self):
+        """A system's rules on the hub, its panel on every full-tier cluster:
+        wherever the rules fire, the panel is there."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = self.plant(root, "base", panel_exprs=PANELS)
+        hub = self.plant(root, "hub", rules=self.tiers())
+        rc, out = self.run_over(root, [roots.Root(base, FULL), roots.Root(hub, HUB)])
+        self.assertEqual(rc, 0, out)
+
+    def test_a_panel_in_a_narrower_root_is_not_the_objective(self):
+        """The rules on every full-tier cluster, the panel on the hub alone: on
+        every other cluster the rule fires against an objective that is not
+        there."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = self.plant(root, "base", rules=self.tiers())
+        hub = self.plant(root, "hub", panel_exprs=PANELS)
+        rc, out = self.run_over(root, [roots.Root(base, FULL), roots.Root(hub, HUB)])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no dashboard delivered wherever dashboards/base lands", out)
+
+    def test_no_root_with_an_alerting_directory_cannot_run(self):
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = self.plant(root, "base", panel_exprs=PANELS)
+        rc, out = self.run_over(root, [roots.Root(base, FULL)])
+        self.assertEqual(rc, gate.gatelib.CANNOT_RUN, out)
+        self.assertIn("keeps an alerting directory", out)
 
     def test_a_render_that_fails_cannot_run(self):
         """Exit 2. A kustomization that does not build says nothing about which
@@ -380,39 +428,43 @@ class TheShippedCatalog(unittest.TestCase):
         derived the figure from any one of them, so the corpus this runs over is
         asserted rather than assumed."""
         seen = set()
-        for _p, _g, _r, expr in gate.burn_rules(gate.ALERT_DIR):
-            seen |= gate.factors(expr)
+        for root in roots.roots():
+            for _p, _g, _r, expr in gate.burn_rules(root.alerting):
+                seen |= gate.factors(expr)
         self.assertGreaterEqual(len(seen), 3, seen)
 
     def test_every_burn_rule_is_anchored_to_a_measured_objective(self):
         """The figure is only as good as the thing it is compared against."""
-        windows = gate.objective_windows()
-        for path, group_name, r, expr in gate.burn_rules(gate.ALERT_DIR):
-            with self.subTest(rule=f"{path.name}:{r.get('title')}"):
-                selectors = gate.long_window(expr)[1]
-                self.assertTrue(
-                    [s for s in selectors if s in windows],
-                    f"{group_name}/{r.get('title')} burns against "
-                    f"{selectors} and no dashboard panel measures any of them",
-                )
+        every = roots.roots()
+        panels = {root.path: gate.panel_windows(root.path) for root in every}
+        for root in every:
+            windows = gate.objective_windows(root, every, panels)
+            for path, group_name, r, expr in gate.burn_rules(root.alerting):
+                with self.subTest(rule=f"{path.name}:{r.get('title')}"):
+                    selectors = gate.long_window(expr)[1]
+                    self.assertTrue(
+                        [s for s in selectors if s in windows],
+                        f"{group_name}/{r.get('title')} burns against "
+                        f"{selectors} and no dashboard panel measures any of them",
+                    )
 
     def test_the_rules_this_reads_are_rules_the_catalog_delivers(self):
-        """This gate reads the alerting directory; a cluster receives what the
-        kustomization renders. It does not take the second reading itself,
+        """This gate reads each root's alerting directory; a cluster receives
+        what the root renders. It does not take the second reading itself,
         because check-alert-severity-routes.py already refuses a rule group on
-        disk that the same root does not render — so the corpus here is the
+        disk that its root does not render — so the corpus here is the
         delivered one by way of that gate.
 
-        Asserted rather than assumed. The two gates have to agree on the root
-        and on the kind, and a narrowing on either side would otherwise leave
-        this one reading files no cluster has, silently.
+        Asserted rather than assumed. The two gates have to take their roots
+        from one place and agree on the kind, and a narrowing on either side
+        would otherwise leave this one reading files no cluster has, silently.
         """
         routes = load("check-alert-severity-routes")
-        self.assertEqual(
-            routes.KUSTOMIZE_ROOT,
-            gate.KUSTOMIZE_ROOT,
-            "the two alerting gates render different roots, so one "
-            "of them is asserting over a tree the other does not",
+        self.assertIs(
+            routes.dashboard_roots,
+            gate.dashboard_roots,
+            "the two alerting gates take their roots from different places, so "
+            "one of them can come to assert over a tree the other does not",
         )
         self.assertIn(
             gate.RULE_GROUP,

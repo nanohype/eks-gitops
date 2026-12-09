@@ -1449,8 +1449,10 @@ jobs:
   # Secrets and asserts the subnetSelectorTerms shape for each. The same
   # package renders the other template strings an ApplicationSet carries: the
   # argo-workflows/loki/tempo bucket injection (with- and without-bucket
-  # fixtures) and the addons-ai-platform.yaml prune templatePatch (every
-  # element, plus a synthetic element on each autoPrune arm).
+  # fixtures), the addons-ai-platform.yaml prune templatePatch (every element,
+  # plus a synthetic element on each autoPrune arm), and the dashboards
+  # AgentBudgetSpendUnreadable severity, ticket on hub, development and staging
+  # and page on every other label, a missing, empty or unknown one included.
   appset-render:
     name: Appset render (ApplicationSet template strings)
     runs-on: ubuntu-latest
@@ -1536,7 +1538,7 @@ jobs:
           # Env-agnostic kustomize roots — identical on every cluster (their
           # per-environment values resolve through External Secrets and the
           # cluster generator), so they carry no per-env overlays.
-          for dir in dashboards/base addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
+          for dir in dashboards/base dashboards/hub dashboards/agent-platform addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
             echo "Rendering $dir ..."
             kustomize build --enable-helm "$dir" > "rendered/$(echo "$dir" | tr '/' '_').yaml" || exit 1
           done

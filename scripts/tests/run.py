@@ -165,6 +165,9 @@ EXPECTED = (
     # The one render of the catalog's own charts, which every renderer of them
     # goes through, the image gates included.
     "test_catalog",
+    # Where each dashboards root lands. The three alert gates read every root,
+    # and what a rule relies on from another one, from this derivation.
+    "test_dashboard_roots",
     # What Druid needs from the catalog's Druid chart: whole properties lines,
     # the container it reads a peon's log from, a root log level, and the hosts
     # a strict SNI host check would require.
@@ -304,6 +307,10 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # What the image gates scan of a catalog chart is what this renders, so a
     # branch no test reaches here is a population nothing proves.
     "scripts/catalog.py": (100, 100),
+    # The alert gates read every root, and where each lands, from this. A root
+    # it misses is one none of them reads, so a branch no test reaches is a
+    # tree nothing proves.
+    "scripts/dashboard_roots.py": (100, 100),
     # Its tests reach every line and branch: the four checks, the version its
     # cited Druid source was read at, and the run. Held at 100 rather than a
     # ratchet, so a branch added without a test fails here.
