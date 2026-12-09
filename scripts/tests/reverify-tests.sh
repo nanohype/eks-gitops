@@ -528,14 +528,30 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    "                    fields = {k: v for k, v in el.items() if k not in gen.shadowed}\n",
-    "                    fields = dict(el)\n", 1)
+    "    return {k: v for k, v in element.items() if k not in gen.shadowed}\n",
+    "    return dict(element)\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "release: read an element field a clusters member sets over" test_render_addons \
+rejects "fields: read an element field a clusters member sets over" test_render_addons,test_sync_waves \
   test_an_element_field_a_clusters_member_ahead_of_it_sets_is_the_clusters \
-  test_a_clusters_member_sets_values_only_when_it_lists_some
+  test_a_clusters_member_sets_values_only_when_it_lists_some \
+  test_a_field_a_clusters_generator_ahead_of_the_list_sets_is_the_clusters
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        lambda ref: str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0),\n",
+    "        lambda ref: ref.group(0),\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "fields: leave a list element's fields out of what they fill" test_render_addons,test_sync_waves \
+  test_a_release_name_reading_an_element_field_takes_its_value \
+  test_a_list_element_fills_in_the_fields_the_name_reads \
+  test_every_application_is_named_as_argo_cd_names_it
 res $F
 
 edit $F <<'PY'
@@ -7010,13 +7026,12 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('        return str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0)\n', '        return ref.group(0)\n', 1)
+m = s.replace("                fields = ra.template_fields(gen, el)\n", "                fields = el\n", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "sync waves: leave a list element's fields out of its Application's name" test_sync_waves \
-  test_a_list_element_fills_in_the_fields_the_name_reads \
-  test_every_application_is_named_as_argo_cd_names_it
+rejects "sync waves: name an Application by an element field a clusters member sets over" test_sync_waves \
+  test_a_field_a_clusters_generator_ahead_of_the_list_sets_is_the_clusters
 res $F
 
 edit $F <<'PY'
