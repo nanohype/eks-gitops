@@ -610,7 +610,7 @@ class TheStoreRefusesATenant(TheVerdict):
         self.assertIn("refuses such a namespace every External Secrets kind", out)
 
     def test_the_shipped_refusal_is_found(self):
-        self.assertIsNotNone(gate.external_secrets_refusal(TENANT))
+        self.assertIsNotNone(gate.refusal_policy(TENANT))
 
     def test_a_fence_selecting_no_namespace_by_label_cannot_run(self):
         """Without the fence's labels there is no tenant to hold the store to."""
