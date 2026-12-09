@@ -1,8 +1,13 @@
 # eks-agent-platform model gateway — Grafana-managed SLO / burn-rate alert
-# rules, on the portal's pattern (dashboards/hub/alerting/portal.yaml): each burn
-# rule is a dual-window check encoded with PromQL `> bool` products, divides by
-# clamp_min(<denominator>, 0.001), the org's sliDenominatorFloor, and ends in a
-# minimum-traffic gate of about one request a minute over the long window.
+# rules, on the portal's pattern (dashboards/hub/alerting/portal.yaml): each
+# burn rule is a dual-window check encoded with PromQL `> bool` products,
+# divides by clamp_min(<denominator>, 0.001), the org's sliDenominatorFloor, and
+# ends in a minimum-traffic gate of about one request a minute over the long
+# window.
+#
+# Each sum() reads one cluster: every cluster's Amazon Managed Grafana evaluates
+# these rules against that cluster's own AMP workspace, so two clusters'
+# gateways never meet in one sum and the rules need no `by (cluster)`.
 #
 # Two objectives, both over 30 days, each measured on the dashboard that
 # displays it (dashboards/base/platform/agent-model-gateway.yaml):
@@ -31,11 +36,12 @@
 # What neither objective sees: a request that never reaches the extproc, with
 # the Envoy proxy down or a listener refusing it, records nothing and spends no
 # budget. The proxy's own request metrics would count it, and each proxy pod is
-# annotated for scraping, but the operator's tenant-ingress NetworkPolicy in the
-# Platform namespace admits scrapes from the OTLP collector's namespace only,
-# not the node agent's, so they never arrive. Until an operator release admits
-# the node agent there, these objectives cover the requests the gateway serves
-# and no more.
+# annotated for scraping, but the tenant-ingress NetworkPolicy the operator
+# writes into each Platform namespace admits metrics scrapes from the
+# monitoring namespace alone, and the node agent scrapes from otel-agent. The
+# operator chart's networkPolicy.tenantMetricsScrapers widens that once a
+# release carries it, and this catalog does not set it; until it does, these
+# objectives cover the requests the gateway serves and no more.
 #
 # This root, dashboards/agent-platform, lands only where the agent platform is
 # enabled, which is where the AI-platform stack, and so the gateway, is
