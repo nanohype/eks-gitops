@@ -211,6 +211,28 @@ class ConsumerProblems(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("retries for 0s", problems[0])
 
+    def test_a_consumer_retrying_without_end_on_another_backoff(self):
+        # Without end, the cap is how often a consumer tries: none lets the waits
+        # grow without bound, and a day's keeps a consumer waiting a day.
+        for field, value in (
+            ("maxDuration", "0"),
+            ("maxDuration", "24h"),
+            ("duration", "1m"),
+            ("factor", 3),
+        ):
+            backoff = {**sw.CONSUMER_RETRY["backoff"], field: value}
+            retry = {**sw.CONSUMER_RETRY, "backoff": backoff}
+            problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "retry": retry}))
+            self.assertEqual(len(problems), 1, (field, value))
+            self.assertIn("retries without end on the backoff", problems[0])
+            self.assertIn(f"{field!r}: {value!r}", problems[0])
+
+    def test_the_consumer_backoff_is_read_as_argo_cd_reads_it(self):
+        backoff = {"duration": "5000ms", "factor": 2.0, "maxDuration": "180s"}
+        retry = {**sw.CONSUMER_RETRY, "backoff": backoff}
+        problems = sw.consumer_problems("a.yaml", appset({**PROTECTED, "retry": retry}))
+        self.assertEqual(problems, [])
+
     def test_a_retry_argo_cd_cannot_read(self):
         problems = sw.consumer_problems(
             "a.yaml",

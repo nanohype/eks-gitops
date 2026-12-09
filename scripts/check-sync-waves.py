@@ -41,7 +41,8 @@ Five assertions:
      whose Applications render an object of one of its kinds. Every consumer is
      created after its provider (its ApplicationSet's wave is strictly greater,
      which is all a wave can order), carries SkipDryRunOnMissingResource=true,
-     and retries without end (CONSUMER_RETRY). Every `*-crds.yaml`
+     and retries without end on the backoff CONSUMER_RETRY states, since
+     without end the cap is how often it tries. Every `*-crds.yaml`
      ApplicationSet must be a provider here, so a CRD Application cannot arrive
      without someone deciding who depends on it.
 
@@ -182,7 +183,10 @@ SKIP_DRY_RUN = "SkipDryRunOnMissingResource=true"
 # this: ten retries came to 5 + 10 + 20 + 40 + 80 + 160 + 4 x 180 = 1035 seconds,
 # and once they ran out the consumer stayed failed until the next commit, since
 # automated sync does not retry a revision whose last sync failed. Refresh makes
-# each attempt sync the newest revision (E below).
+# each attempt sync the newest revision (E below). The backoff is held with the
+# limit: once the waits reach the cap, the cap is how often a consumer tries, so
+# with none (maxDuration 0) the waits grow without bound, and a longer one keeps
+# a consumer whose CRDs have arrived waiting up to that long.
 CONSUMER_RETRY: dict[str, Any] = {
     "limit": -1,
     "refresh": True,
@@ -380,20 +384,29 @@ def go_duration(text: Any) -> float:
     return sum(float(n) * units[u] for n, u in re.findall(part, s))
 
 
+def backoff_of(retry: Mapping[str, Any]) -> tuple[float, float, float]:
+    """A retry's backoff as Argo CD reads it: its first wait in seconds, the
+    factor each wait grows by, and the cap in seconds. Every field must be
+    stated: the defaults Argo CD falls back on live in another file, and this
+    gate reads none of it."""
+    backoff = retry["backoff"]
+    return (
+        go_duration(backoff["duration"]),
+        float(backoff["factor"]),
+        go_duration(backoff["maxDuration"]),
+    )
+
+
 def retry_budget(retry: Mapping[str, Any]) -> float:
     """Seconds an Application waits across every retry its policy allows.
 
     Argo CD waits duration * factor^n before retry n, counting from 0, capped
     at maxDuration when that is positive (argo-cd v3.4.2,
     pkg/apis/application/v1alpha1/types.go, RetryStrategy.NextRetryAt). A
-    negative limit retries without end. Every field must be stated, an unbounded
-    retry's backoff included, since its cap is how often it tries: the defaults
-    Argo CD falls back on live in another file, and this gate reads none of it."""
+    negative limit retries without end. Its backoff is read all the same, since
+    its cap is how often it tries."""
     limit = int(retry["limit"])
-    backoff = retry["backoff"]
-    duration = go_duration(backoff["duration"])
-    factor = float(backoff["factor"])
-    cap = go_duration(backoff["maxDuration"])
+    duration, factor, cap = backoff_of(retry)
     if limit < 0:
         return math.inf
     total = 0.0
@@ -576,6 +589,14 @@ def consumer_problems(name: str, doc: Mapping[str, Any]) -> list[str]:
             f"slower than that leaves it failed until the next commit. A consumer "
             f"retries until its provider has installed the CRD (limit "
             f"{CONSUMER_RETRY['limit']}, refresh, backoff {CONSUMER_RETRY['backoff']})"
+        )
+    elif backoff_of(retry) != backoff_of(CONSUMER_RETRY):
+        problems.append(
+            f"{name}: retries without end on the backoff {retry['backoff']}, not the "
+            f"consumer backoff {CONSUMER_RETRY['backoff']}. Once the waits reach the cap, "
+            f"the cap is how often it tries: with none (maxDuration 0) they grow without "
+            f"bound, and with a longer one a consumer whose CRDs have arrived waits up to "
+            f"that long to sync"
         )
     return problems
 
