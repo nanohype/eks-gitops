@@ -3,6 +3,12 @@
 # `error_type="_OTHER"` and a served one with no error_type at all. The group
 # evaluates every minute. Each burn also needs a request a minute on its long
 # window, so an idle gateway's single failure does not page.
+#
+# The first-token histogram carries its neighbouring buckets as well as the
+# 2.5s one, so a rule reading the wrong bucket answers differently rather than
+# reading nothing. The runs where failures stop, or start, hold each window to
+# its length: a burn clears as its short window empties, and waits for its long
+# window to fill.
 tests:
   - rule: model-gateway-availability-fast-burn
     name: half the requests failing pages once it has held for 2m
@@ -13,6 +19,19 @@ tests:
     alerts:
       # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
       # one a minute only from 2m, and the burn has held for 2m at 4m.
+      - at: 3m
+        firing: []
+      - at: 4m
+        firing:
+          - {}
+
+  - rule: model-gateway-availability-fast-burn
+    name: 10% of requests failing is over the fast burn's 7.2%
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+54x10'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+6x10'
+    alerts:
       - at: 3m
         firing: []
       - at: 4m
@@ -38,6 +57,37 @@ tests:
       - at: 1h
         firing: []
 
+  - rule: model-gateway-availability-fast-burn
+    name: the fast burn clears once its 5m window holds too few failures
+    step: 1m
+    series:
+      # Half the requests fail for 10m, then none do.
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+30x10 360+60x19'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+30x10 300x20'
+    alerts:
+      # The 5m window holds more than 7.2% failures until 14m.
+      - at: 13m
+        firing:
+          - {}
+      - at: 16m
+        firing: []
+
+  - rule: model-gateway-availability-fast-burn
+    name: the fast burn waits for its 1h window to fill, whatever its 5m window says
+    step: 1m
+    series:
+      # No request fails for an hour, then half of them do.
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+60x60 3630+30x30'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0x60 30+30x29'
+    alerts:
+      # The 5m window crosses 7.2% at 61m and the 1h one at 69m, so the burn has
+      # held for 2m only after 71m.
+      - at: 65m
+        firing: []
+      - at: 75m
+        firing:
+          - {}
+
   - rule: model-gateway-availability-slow-burn
     name: 10% of requests failing pages once it has held for 15m
     step: 1m
@@ -54,6 +104,19 @@ tests:
           - {}
 
   - rule: model-gateway-availability-slow-burn
+    name: 5% of requests failing is over the slow burn's 3%
+    step: 1m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+57x30'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+3x30'
+    alerts:
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: model-gateway-availability-slow-burn
     name: 2% of requests failing is under the slow burn's 3%
     step: 1m
     series:
@@ -63,11 +126,54 @@ tests:
       - at: 20m
         firing: []
 
+  - rule: model-gateway-availability-slow-burn
+    name: a request every two minutes, all failing, is under the traffic floor for six hours
+    step: 2m
+    series:
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+1x200'
+    alerts:
+      - at: 6h30m
+        firing: []
+
+  - rule: model-gateway-availability-slow-burn
+    name: the slow burn clears once its 30m window holds too few failures
+    step: 1m
+    series:
+      # 10% of requests fail for 40m, then none do.
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+54x40 2220+60x40'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0+6x40 240x41'
+    alerts:
+      # The 30m window holds more than 3% failures until 61m.
+      - at: 55m
+        firing:
+          - {}
+      - at: 65m
+        firing: []
+
+  - rule: model-gateway-availability-slow-burn
+    name: the slow burn waits for its 6h window to fill, whatever its 30m window says
+    step: 1m
+    series:
+      # No request fails for an hour, then 10% do.
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat"} 0+60x60 3654+54x59'
+      - 'gen_ai_server_request_duration_seconds_count{gen_ai_operation_name="chat",error_type="_OTHER"} 0x60 6+6x59'
+    alerts:
+      # The 30m window crosses 3% at 70m and the 6h one at 86m, so the burn has
+      # held for 15m only after 101m.
+      - at: 95m
+        firing: []
+      - at: 105m
+        firing:
+          - {}
+
   - rule: model-gateway-first-token-fast-burn
     name: 80% of streams slower than 2.5s to the first token pages once it has held for 2m
     step: 1m
     series:
+      # 10% of the streams are slower than 5s.
       - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+12x10'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+54x10'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x10'
       - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x10'
     alerts:
       # The 1h rate divides by the whole hour, so 60 a minute clears the floor of
@@ -79,20 +185,54 @@ tests:
           - {}
 
   - rule: model-gateway-first-token-fast-burn
-    name: half the streams slow is under the fast burn's 72%
+    name: 40% of streams slow is under the fast burn's 72%
     step: 1m
     series:
-      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x10'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+36x10'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+57x10'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x10'
       - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x10'
     alerts:
       - at: 10m
+        firing: []
+
+  - rule: model-gateway-first-token-fast-burn
+    name: a stream every two minutes, all slow, is under the traffic floor
+    step: 2m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0x40'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+1x40'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+1x40'
+    alerts:
+      - at: 1h
+        firing: []
+
+  - rule: model-gateway-first-token-fast-burn
+    name: the fast burn clears once its 5m window holds too few slow streams
+    step: 1m
+    series:
+      # Every stream is slower than 2.5s for 10m, half of them slower than 5s,
+      # then none are.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0x10 60+60x19'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+30x10 360+60x19'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x29'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x29'
+    alerts:
+      # The 5m window holds more than 72% slow streams until 12m.
+      - at: 11m
+        firing:
+          - {}
+      - at: 13m
         firing: []
 
   - rule: model-gateway-first-token-slow-burn
     name: half the streams slow pages once it has held for 15m
     step: 1m
     series:
+      # 5% of the streams are slower than 5s.
       - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x30'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+57x30'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x30'
       - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x30'
     alerts:
       # The 6h rate divides by six hours, so 60 a minute clears the floor of one a
@@ -104,11 +244,56 @@ tests:
           - {}
 
   - rule: model-gateway-first-token-slow-burn
+    name: 40% of streams slow is over the slow burn's 30%
+    step: 1m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+36x30'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+57x30'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x30'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x30'
+    alerts:
+      - at: 21m
+        firing: []
+      - at: 22m
+        firing:
+          - {}
+
+  - rule: model-gateway-first-token-slow-burn
     name: a fifth of the streams slow is under the slow burn's 30%
     step: 1m
     series:
       - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+48x20'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+57x20'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x20'
       - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x20'
     alerts:
       - at: 20m
+        firing: []
+
+  - rule: model-gateway-first-token-slow-burn
+    name: a stream every two minutes, all slow, is under the traffic floor for six hours
+    step: 2m
+    series:
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0x200'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+1x200'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+1x200'
+    alerts:
+      - at: 6h30m
+        firing: []
+
+  - rule: model-gateway-first-token-slow-burn
+    name: the slow burn clears once its 30m window holds too few slow streams
+    step: 1m
+    series:
+      # Half the streams are slower than 2.5s for 40m, then none are.
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="2.5"} 0+30x40 1260+60x39'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="5"} 0+57x40 2340+60x39'
+      - 'gen_ai_server_time_to_first_token_seconds_bucket{gen_ai_operation_name="chat",le="+Inf"} 0+60x79'
+      - 'gen_ai_server_time_to_first_token_seconds_count{gen_ai_operation_name="chat"} 0+60x79'
+    alerts:
+      # The 30m window holds more than 30% slow streams until 52m.
+      - at: 45m
+        firing:
+          - {}
+      - at: 55m
         firing: []
