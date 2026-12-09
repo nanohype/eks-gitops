@@ -339,9 +339,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   operator's to apply: the operator reads its id and version from SSM and puts
   it on every ModelGateway route for which neither the route nor its gateway
   names one. A read that fails, or that finds no numbered version, keeps the
-  guardrail read before, so
-  a version published after it never reaches the routes while no gateway's
-  status changes. Each such read opens a **ticket**
+  guardrail read before, so a version published after it never reaches the
+  routes while no gateway's status changes. Each such read opens a **ticket**
   (`dashboards/agent-platform/alerting/agent-guardrail-read.yaml:"title: AgentBaselineGuardrailUnreadable"`),
   which links eks-agent-platform's runbook for the baseline guardrail.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
