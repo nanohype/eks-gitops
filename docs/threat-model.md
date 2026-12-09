@@ -428,6 +428,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and Falco to both, the ticket's priorities to the page's, and the gateway to
   keeping a series' first value, which for this counter is the rule's first
   match on that node.
+- **Information disclosure** — Falco's webserver on `:8765` serves its health
+  checks and its `/metrics`, whose per-rule match counters tell whoever reads
+  them which rules are firing on a node, and so what is being seen. The Falco
+  chart can carry no NetworkPolicy. `addons/security/falco-resources/` holds the
+  port, in a CiliumNetworkPolicy, to the kubelet's probes and the node agent's
+  `falco` job, and Falco's pods take no other ingress.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.
@@ -454,7 +460,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   a gateway restart, a node agent reconnecting to the other replica, or a gap of
   five minutes or more between the two can write matches again, up to a series'
   whole count since Falco started. A Falco pod that is down, or a kernel ring
-  buffer that drops events, produces no matches and so no page. trivy-operator's
+  buffer that drops events, produces no matches and so no page, and so does a
+  node agent the policy on `:8765` stopped reaching. trivy-operator's
   findings stay in the cluster as report resources (VulnerabilityReport,
   ConfigAuditReport and their siblings): nothing scrapes its metrics endpoint,
   so its dashboard shows nothing and no finding pages anyone.

@@ -111,7 +111,7 @@ eks-gitops/
 │   │              secret-stores-managed,storage-classes,priority-classes,
 │   │              portal-reader}/
 │   ├── networking/{cilium,aws-load-balancer-controller,external-dns}/
-│   ├── security/{kyverno,trivy-operator,falco}/
+│   ├── security/{kyverno,trivy-operator,falco,falco-resources}/
 │   ├── observability/{loki,tempo,otel-agent,otel-gateway,otel-gateway-floor,
 │   │                  grafana-operator,kube-state-metrics,opencost}/
 │   ├── operations/{velero,vpa,goldilocks,goldilocks-resources,descheduler,
@@ -150,7 +150,7 @@ eks-gitops/
 | 1 | Networking: `cilium`, `aws-load-balancer-controller`, `external-dns`; the ClusterSecretStores: `secret-stores`, `secret-stores-managed` | CNI/ingress + secret backends |
 | 2 | Bootstrap continued: `metrics-server`, `reloader` | Cluster essentials |
 | 5 | `karpenter` | Nodes must be ready before workloads |
-| 10-12 | Security: `kyverno` (10), `trivy-operator` (11), `falco` (12) | Policy engine before policies |
+| 10-12 | Security: `kyverno` (10), `trivy-operator` (11), `falco` (12), and the CiliumNetworkPolicy on Falco's port, `falco-resources` (12) | Policy engine before policies |
 | 13 | `argo-workflows-crds` | Ahead of the agent operator chart, which renders a WorkflowTemplate |
 | 20-23 | Kyverno policies: `kyverno-pss` (20), `kyverno-best-practices` (21), `kyverno-supply-chain` (22), `kyverno-networking` (23) | After Kyverno is ready |
 | 21 | The eks-agent-platform operator: `eks-agent-platform-operator` | Operator + CRDs before the agent platform consumes them |
