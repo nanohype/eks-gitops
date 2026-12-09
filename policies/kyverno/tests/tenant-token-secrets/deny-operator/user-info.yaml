@@ -1,0 +1,8 @@
+# The eks-agent-platform operator. ADR 0003 excepts no operator write of a
+# token Secret, and the operator ships none.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-operator
+userInfo:
+  username: system:serviceaccount:eks-agent-platform:operator

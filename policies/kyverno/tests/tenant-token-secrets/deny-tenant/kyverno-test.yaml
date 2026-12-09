@@ -1,0 +1,66 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-token-secrets-deny-tenant
+policies:
+  - ../../../identity/base/restrict-tenant-token-secrets.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [argocd-sync-token]
+    result: fail
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [alpha-gateway-token]
+    result: fail
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [tenant-runtime-token]
+    result: fail
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [app-config]
+    result: skip
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [registry-credentials]
+    result: skip
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [untyped]
+    result: skip
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Secret
+    resources: [in-an-unlabelled-namespace]
+    result: skip
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Secret
+    resources: [argocd-sync-token-filled]
+    result: fail
+  - policy: restrict-tenant-token-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Secret
+    resources: [app-config-revised]
+    result: skip

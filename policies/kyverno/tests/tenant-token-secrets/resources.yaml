@@ -1,0 +1,117 @@
+# A token Secret for each account a tenant could act as through one: the
+# Platform's argocd-sync, its gateway's alpha-gateway, and the tenant runtime
+# account itself, whose token would then work from outside the cluster and
+# outlive every pod. Then Secrets of other types, which the policy leaves alone,
+# one with no type, which the API server makes Opaque, and a token Secret in a
+# namespace that is not a tenant's.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-sync-token
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: argocd-sync
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alpha-gateway-token
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: alpha-gateway
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tenant-runtime-token
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: tenant-runtime
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-config
+  namespace: tenants-alpha
+type: Opaque
+stringData:
+  endpoint: https://alpha-gateway.tenants-alpha.svc
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-credentials
+  namespace: tenants-alpha
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: e30=
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: untyped
+  namespace: tenants-alpha
+stringData:
+  key: value
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: in-an-unlabelled-namespace
+  namespace: tenants-beta
+  annotations:
+    kubernetes.io/service-account.name: argocd-sync
+type: kubernetes.io/service-account-token
+---
+# Updates. A token Secret as the token controller fills one, as the API server
+# labels one with the day its token last authenticated, and as the legacy token
+# cleaner labels one it is about to delete; then an Opaque Secret changing.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-sync-token-filled
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: argocd-sync
+    kubernetes.io/service-account.uid: 0b1c3f6e-8a52-4d7e-9a0f-2f4d1c9e7b31
+type: kubernetes.io/service-account-token
+data:
+  namespace: dGVuYW50cy1hbHBoYQ==
+  token: ZXlKaGJHY2lPaUpTVXpJMU5pSjku
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-sync-token-last-used
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: argocd-sync
+  labels:
+    kubernetes.io/legacy-token-last-used: "2026-12-09"
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-sync-token-invalidated
+  namespace: tenants-alpha
+  annotations:
+    kubernetes.io/service-account.name: argocd-sync
+  labels:
+    kubernetes.io/legacy-token-invalid-since: "2026-12-09"
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-config-revised
+  namespace: tenants-alpha
+type: Opaque
+stringData:
+  endpoint: https://alpha-gateway.tenants-alpha.svc:8080

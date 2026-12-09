@@ -1,0 +1,8 @@
+# Kubernetes' legacy token cleaner, labelling a token unused for a year as
+# invalid before it deletes it. Skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: token-cleaner
+userInfo:
+  username: system:serviceaccount:kube-system:legacy-service-account-token-cleaner

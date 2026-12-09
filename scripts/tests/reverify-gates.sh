@@ -1341,6 +1341,133 @@ run 1 "kyverno: an object in a namespace the policy selects passes as excluded" 
   ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
+# A tenant's token Secrets. Each planting leaves a policy Kyverno accepts that
+# lets a token through, refuses a write of Kubernetes' own, or skips a writer a
+# tenant can be. Held to exit 1 on the suite alone, as the External Secrets
+# ones are.
+TOKENS=policies/kyverno/tests/tenant-token-secrets
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+import re
+m=re.sub(r"    - name: a-service-account-token\n(?:      .*\n)+", "", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the condition that keeps the policy to token Secrets")
+PYQ
+run 1 "kyverno: every Secret a tenant writes is refused, an Opaque one's included" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("== 'kubernetes.io/service-account-token'\n", "== 'kubernetes.io/service-account'\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched a type no token Secret carries")
+PYQ
+run 1 "kyverno: a tenant mints a token for argocd-sync unrefused" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'system:apiserver',\n",
+            "          'system:apiserver',\n"
+            "          'system:serviceaccount:' + request.namespace + ':vc-vcluster',\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the vcluster syncer's account in the request's namespace")
+PYQ
+run 1 "kyverno: a tenant's account named like the syncer mints a token unrefused" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'system:kube-controller-manager',\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the controller manager's own identity from Kubernetes' writers")
+PYQ
+run 1 "kyverno: the token controller is refused filling a token" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'system:apiserver',\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the API server from Kubernetes' writers")
+PYQ
+run 1 "kyverno: the API server is refused recording a token's last use" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("'system:serviceaccount:kube-system:legacy-service-account-token-cleaner'",
+            "'system:serviceaccount:' + request.namespace + ':legacy-service-account-token-cleaner'", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   read the legacy token cleaner's account in the request's namespace")
+PYQ
+run 1 "kyverno: a tenant's account named like the cleaner writes a token unrefused" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates alone")
+PYQ
+run 1 "kyverno: a tenant changes a token Secret already there unrefused" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('    - expression: "false"\n', '    - expression: "true"\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted whatever the conditions let through")
+PYQ
+run 1 "kyverno: the policy refuses no token Secret" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
+F=policies/kyverno/tests/tenant-token-secrets/cluster-resources.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+old="      metadata:\n        name: tenants-beta\n"
+m=s.replace(old, old+"        labels:\n          app.kubernetes.io/managed-by: eks-agent-platform\n          app.kubernetes.io/component: tenant\n")
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   gave tenants-beta, the namespace named like a tenant's, the tenant labels")
+PYQ
+run 1 "kyverno: a token Secret in a namespace the policy selects passes as excluded" \
+  ./scripts/kyverno-test.sh "$TOKENS"
+res $F
+
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
 # tier is held on the rendered overlay. A development patch the tiered groups
 # carry, applied to the boundary group.

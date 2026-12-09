@@ -1,0 +1,10 @@
+# The vcluster syncer's account, which the vcluster chart names vc-<release>.
+# The syncer writes no token Secret on the host, so the policy excepts none of
+# its writes, and on the namespace tier, where no syncer runs, a tenant can
+# create a ServiceAccount of this name.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-vcluster-syncer
+userInfo:
+  username: system:serviceaccount:tenants-alpha:vc-vcluster

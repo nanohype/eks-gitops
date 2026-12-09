@@ -1,0 +1,8 @@
+# A tenant's Applications once Argo CD syncs them as the Platform's own sync
+# ServiceAccount (sync impersonation, which landing-zone turns on).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant-sync
+userInfo:
+  username: system:serviceaccount:tenants-alpha:argocd-sync
