@@ -277,6 +277,10 @@ tasks:
     desc: "Disruption-budget gate — every PodDisruptionBudget the fleet renders allows an eviction, covers a pod, and shares none"
     cmds:
       - ./scripts/check-disruption-budgets.py
+  validate:cilium-policies:
+    desc: "Cilium policy gate — every CiliumNetworkPolicy the catalog writes selects pods that exist, admits only pods that exist and the node, and opens only ports those pods serve"
+    cmds:
+      - ./scripts/check-cilium-policies.py
   validate:node-images:
     desc: "Node-image gate — every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, none newer than the environment before it"
     cmds:
@@ -339,8 +343,8 @@ tasks:
   validate:
     desc: >-
       Run every gate this repo runs locally — lint, build, helm-render, schema,
-      sync waves, render determinism, values keys, disruption budgets, node images,
-      label values, appset render, policy admission, pod security, the Druid runtime,
+      sync waves, render determinism, values keys, disruption budgets, Cilium policies,
+      node images, label values, appset render, policy admission, pod security, the Druid runtime,
       the alert rule tests, and the reference/derivation gates. Not all of it is offline: validate:dashboards reads
       grafana.com on every run, and every gate that renders a pinned chart reads its
       registry until the chart cache holds it
@@ -356,6 +360,7 @@ tasks:
       - validate:render-determinism
       - validate:values-keys
       - validate:disruption-budgets
+      - validate:cilium-policies
       - validate:node-images
       - validate:label-values
       - validate:appset-render

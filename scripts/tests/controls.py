@@ -174,6 +174,9 @@ NEEDS_NETWORK_PY = {
     # each Helm unit through render-addons.py, which reads its chart from its
     # registry.
     "check-disruption-budgets.py": "r.render",
+    # Renders every source through the render-determinism gate's renderings(),
+    # as the disruption-budget gate does.
+    "check-cilium-policies.py": "r.render",
     "check-node-images.py": "r.render",
     # Builds scripts/promrules, which reads Prometheus's modules from the Go proxy.
     "check-alert-rule-tests.py": "build_program",

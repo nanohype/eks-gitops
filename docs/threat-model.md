@@ -432,8 +432,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   checks and its `/metrics`, whose per-rule match counters tell whoever reads
   them which rules are firing on a node, and so what is being seen. The Falco
   chart can carry no NetworkPolicy. `addons/security/falco-resources/` holds the
-  port, in a CiliumNetworkPolicy, to the kubelet's probes and the node agent's
-  `falco` job, and Falco's pods take no other ingress.
+  port, in a CiliumNetworkPolicy, to the node the pod runs on and the node
+  agent's `falco` job, and Falco's pods take no other ingress. The node is
+  Cilium's `host` entity: the kubelet's probes, and every pod on that node's
+  host network. `scripts/check-cilium-policies.py` holds the policy to the pods
+  the fleet renders: its selector to Falco's, its peer to the node agent's, its
+  port to one Falco serves, and its entities to `host`.
 - **Known-vulnerable or weakened workloads** — an image running with a HIGH or
   CRITICAL vulnerability that has a published fix, a workload or RBAC grant that
   admission let through and that weakens the cluster, a secret left in an image.

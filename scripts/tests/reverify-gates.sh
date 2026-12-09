@@ -495,6 +495,70 @@ PY
 run nonzero "sync waves: a consumer retrying without end, capped at a day" ./scripts/check-sync-waves.py
 res $F
 
+# Falco's policy, held to the pods the fleet renders: each of these is accepted by
+# the API server and every schema, and each passed every gate before the Cilium
+# policy gate. A selector or peer no pod carries holds or admits nothing; `all`
+# reaches past the node; Cilium reads port 0 as every port.
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("      app.kubernetes.io/name: falco\n", "      app.kubernetes.io/name: falko\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the endpointSelector's Falco label misspelt")
+PY
+run 1 "cilium policies: a selector the Falco pods do not carry" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            component: agent-collector\n", "            component: gateway-collector\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper's component changed")
+PY
+run 1 "cilium policies: a scraper component no agent pod carries" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            k8s:io.kubernetes.pod.namespace: otel-agent\n", "            k8s:io.kubernetes.pod.namespace: monitoring\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the scraper's namespace changed")
+PY
+run 1 "cilium policies: a scraper namespace the agent does not run in" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        - host\n", "        - host\n        - all\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: fromEntities widened to all")
+PY
+run 1 "cilium policies: every entity admitted beside the node" ./scripts/check-cilium-policies.py
+res $F
+
+F=addons/security/falco-resources/base/ciliumnetworkpolicy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("            - port: \"8765\"\n              protocol: TCP\n    - fromEndpoints:", "            - port: \"0\"\n              protocol: TCP\n    - fromEndpoints:", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   falco-resources: the node's port widened to 0")
+PY
+run 1 "cilium policies: the probe port widened to every port" ./scripts/check-cilium-policies.py
+res $F
+
 # The number an on-call reads first. The expression stays correct and only the
 # sentence changes, which is every rule-level validation's blind spot.
 F=dashboards/agent-platform/alerting/agent-operator.yaml; mut $F
