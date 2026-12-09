@@ -7385,6 +7385,202 @@ rejects "sync waves: pass a derivation that found no class" test_sync_waves \
   test_a_derivation_that_named_no_class
 res $F
 
+# The bands as each document restates them: held to BANDS and EXCEPTIONS both
+# ways, and a statement that is gone is a failure, not a pass.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not statement.doc.is_file():\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a document that is not there" test_sync_waves \
+  test_a_statement_that_is_gone_asserts_nothing_and_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if found is None:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a statement that is gone" test_sync_waves \
+  test_a_statement_that_is_gone_asserts_nothing_and_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    """            problems.append(f"{label}: '{text.strip()}' in {statement.what} is not a band")\n""",
+    "            pass\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass over an entry that is not a band" test_sync_waves \
+  test_an_entry_that_is_not_a_band
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if key not in expected:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: take a name for no category as a band" test_sync_waves \
+  test_a_band_named_twice_or_named_for_no_category
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif key in stated:\n", "        elif False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: take a band stated twice" test_sync_waves \
+  test_a_band_named_twice_or_named_for_no_category
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if key not in stated:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass a statement that leaves a band out" test_sync_waves \
+  test_a_band_left_out
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif stated[key] != actual:\n", "        elif False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass a band at another range" test_sync_waves \
+  test_each_statement_is_read_in_its_own_syntax \
+  test_a_drifted_statement_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    expected |= {addon: ((wave, wave), "EXCEPTIONS") for _, addon, wave in sorted(EXCEPTIONS)}\n',
+    "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: hold a statement to BANDS alone" test_sync_waves \
+  test_every_statement_in_the_tree_holds_the_bands \
+  test_each_statement_is_read_in_its_own_syntax
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    key = re.sub(r"\\s+", "-", re.sub(r"\\s*\\(.*\\)$", "", name.strip()).lower())\n',
+    '    key = re.sub(r"\\s+", "-", name.strip().lower())\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a note in parentheses as part of the name" test_sync_waves \
+  test_names_read_as_the_documents_write_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    key = re.sub(r"\\s+", "-", re.sub(r"\\s*\\(.*\\)$", "", name.strip()).lower())\n',
+    '    key = re.sub(r"\\s*\\(.*\\)$", "", name.strip()).lower()\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a name's spaces as they are written" test_sync_waves \
+  test_names_read_as_the_documents_write_them \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return BAND_ALIASES.get(key, key)\n", "    return key\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read no name as a reader knows it" test_sync_waves \
+  test_names_read_as_the_documents_write_them \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('BAND_RANGE = r"(?P<lo>-?\\d+)(?:(?: to |-)(?P<hi>-?\\d+))?"\n',
+              'BAND_RANGE = r"(?P<lo>-?\\d+)(?:-(?P<hi>-?\\d+))?"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read no band written with 'to'" test_sync_waves \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        hi = lo if band["hi"] is None else int(band["hi"])\n', "        hi = lo\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read every band as its first wave" test_sync_waves \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        text = item.group(1) if statement.items.groups else item.group(0)\n",
+    "        text = item.group(0)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read the diagram's nodes with their brackets" test_sync_waves \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        re.compile(r"(?:\\[Wave |/ )([^/\\]]+?)(?=\\s*/|\\])"),\n',
+    '        re.compile(r"(?:\\[Wave | / )([^/\\]]+)"),\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read one band of a diagram node that holds two" test_sync_waves \
+  test_every_statement_in_the_tree_holds_the_bands \
+  test_each_statement_is_read_in_its_own_syntax
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        errors.extend(stated_problems)\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: report a drifted statement and pass the run" test_sync_waves \
+  test_a_drifted_statement_fails_the_run
+res $F
+
 # The render-determinism gate: what it renders, that it renders everything twice,
 # how it keys an object, and that it holds each difference to the record's paths
 # in both directions.
@@ -8481,12 +8677,189 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('    if failures or drift:\n', '    if failures:\n', 1)
+m = s.replace('    if failures or drift or addon_drift:\n', '    if failures or addon_drift:\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "named things: report a drawing that left a directory out and pass the run" test_named_things \
   test_a_tree_that_left_a_directory_out_fails_the_run
+res $F
+
+# AGENTS.md's list of what each addon category holds, against the tree both
+# ways, and a list that is gone is a failure, not a pass.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        elif in_fence:\n            continue\n        elif HEADING.match(line):\n            if listed:\n",
+    "        elif HEADING.match(line):\n            if listed:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read the addon list inside a fenced block" test_named_things \
+  test_the_list_under_its_heading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if listed:\n                break\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read the addon list past the next heading" test_named_things \
+  test_the_list_under_its_heading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif in_section and (entry := ADDON_LINE.fullmatch(line.strip())):\n",
+              "        elif entry := ADDON_LINE.fullmatch(line.strip()):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read an addon line outside its section" test_named_things \
+  test_the_list_under_its_heading
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    return listed or None\n", "    return listed\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read a section with no addon list as an empty one" test_named_things \
+  test_the_list_under_its_heading \
+  test_an_agents_file_without_its_list_cannot_be_checked
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''(?P<addons>[^()]+?)(?: \([^()]*\))?"''', r'''(?P<addons>[^()]+?)"''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: read no addon line that ends in a note" test_named_things \
+  test_the_list_under_its_heading \
+  test_agents_lists_every_addon_it_ships
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if len(parts) > 3 and parts[0] == "addons":\n',
+              '        if len(parts) > 2 and parts[0] == "addons":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: take a file in a category for an addon" test_named_things \
+  test_a_list_naming_every_addon_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if category in seen:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a category the addon list names twice" test_named_things \
+  test_where_the_list_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if category not in tracked:\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass a category git tracks no addon under" test_named_things \
+  test_where_the_list_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            if addon in named:\n", "            if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass an addon the list names twice" test_named_things \
+  test_where_the_list_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            elif addon not in tracked[category]:\n", "            elif False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass an addon git tracks nothing under" test_named_things \
+  test_where_the_list_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        for addon in sorted(tracked[category] - named):\n",
+              "        for addon in sorted(set[str]()):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass an addon list that leaves an addon out" test_named_things \
+  test_where_the_list_and_the_tree_differ \
+  test_a_list_that_left_an_addon_out_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for category in sorted(tracked.keys() - seen):\n",
+              "    for category in sorted(set[str]()):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass an addon list that leaves a category out" test_named_things \
+  test_where_the_list_and_the_tree_differ
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if listed is None:\n", "    if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: run on without an addon list" test_named_things \
+  test_an_agents_file_without_its_list_cannot_be_checked
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    addon_drift = addon_list_failures(listed, relative)\n",
+              "    addon_drift: list[str] = []\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: hold the addon list to nothing" test_named_things \
+  test_a_list_that_left_an_addon_out_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if failures or drift or addon_drift:\n", "    if failures or drift:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: report an addon list that left an addon out and pass the run" test_named_things \
+  test_a_list_that_left_an_addon_out_fails_the_run
 res $F
 
 F=scripts/check-alert-rule-tests.py

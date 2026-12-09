@@ -83,7 +83,7 @@ graph LR
     AI --> F[Wave 29-34: Observability / 30: Gateway API CRDs]
     F --> G[Wave 40-44: Operations]
     G --> H[Wave 50-52: Argo Platform]
-    H --> I[Wave 60: Dashboards]
+    H --> I[Wave 50-60: Apps]
     I --> J[Wave 100: Tenants]
 ```
 

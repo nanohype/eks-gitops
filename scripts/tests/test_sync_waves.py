@@ -893,6 +893,116 @@ class WaveTables(unittest.TestCase):
                 self.assertEqual(sw.wave_table_problems(doc, cat.applications), [])
 
 
+class BandStatements(unittest.TestCase):
+    """Every document that restates the bands, held to BANDS and EXCEPTIONS."""
+
+    def copy(self, statement: Any, text: str) -> Any:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        doc = pathlib.Path(tmp.name) / statement.doc.name
+        doc.write_text(text, encoding="utf-8")
+        return statement._replace(doc=doc)
+
+    def drifted(self, statement: Any, old: str, new: str) -> Any:
+        text = statement.doc.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, old)
+        return self.copy(statement, text.replace(old, new))
+
+    def test_every_statement_in_the_tree_holds_the_bands(self):
+        self.assertEqual(len(sw.BAND_STATEMENTS), 4)
+        for statement in sw.BAND_STATEMENTS:
+            with self.subTest(doc=statement.doc.name):
+                self.assertEqual(sw.band_statement_problems(statement), [])
+
+    def test_each_statement_is_read_in_its_own_syntax(self):
+        claude, validator, add_addon, overview = sw.BAND_STATEMENTS
+        cases = [
+            (claude, "security (10-12)", "security (10-13)", "security 10 to 13", "10 to 12"),
+            (
+                validator,
+                "- bootstrap: -1 to 2\n",
+                "- bootstrap: 0-2\n",
+                "bootstrap 0 to 2",
+                "-1 to 2",
+            ),
+            (add_addon, "karpenter: 5", "karpenter: 6", "karpenter 6", "5"),
+            (overview, "/ 30: Gateway API CRDs", "/ 31: Gateway API CRDs", "gateway-crds 31", "30"),
+        ]
+        for statement, old, new, stated, actual in cases:
+            with self.subTest(doc=statement.doc.name):
+                source = "EXCEPTIONS" if stated.startswith("karpenter") else "BANDS"
+                self.assertEqual(
+                    sw.band_statement_problems(self.drifted(statement, old, new)),
+                    [f"{statement.doc.name} gives {stated}, where {source} gives {actual}"],
+                )
+
+    def test_a_band_named_twice_or_named_for_no_category(self):
+        claude = sw.BAND_STATEMENTS[0]
+        drifted = self.drifted(
+            claude, " → tenants (100)", " → tenants (100) / apps (50-60) / gpu (6)"
+        )
+        self.assertEqual(
+            sw.band_statement_problems(drifted),
+            [
+                "CLAUDE.md states apps twice",
+                "CLAUDE.md states a band for 'gpu', which is neither a category in BANDS nor a "
+                "documented exception",
+            ],
+        )
+
+    def test_a_band_left_out(self):
+        drifted = self.drifted(sw.BAND_STATEMENTS[0], " → karpenter (5)", "")
+        self.assertEqual(
+            sw.band_statement_problems(drifted), ["CLAUDE.md leaves out karpenter (5)"]
+        )
+
+    def test_an_entry_that_is_not_a_band(self):
+        drifted = self.drifted(sw.BAND_STATEMENTS[2], "tenants: 100", "tenants: last")
+        self.assertEqual(
+            sw.band_statement_problems(drifted),
+            [
+                "add-addon.md: 'tenants: last' in the list in its sync-wave step is not a band",
+                "add-addon.md leaves out tenants (100)",
+            ],
+        )
+
+    def test_a_statement_that_is_gone_asserts_nothing_and_fails(self):
+        claude = sw.BAND_STATEMENTS[0]
+        drifted = self.drifted(claude, "Applications are created in order: ", "Created: ")
+        self.assertEqual(
+            sw.band_statement_problems(drifted),
+            [
+                "CLAUDE.md no longer holds the creation order in its Sync Waves section, so "
+                "this check asserts nothing about it"
+            ],
+        )
+        missing = claude._replace(doc=drifted.doc.with_name("GONE.md"))
+        self.assertEqual(
+            sw.band_statement_problems(missing),
+            ["GONE.md does not exist, so its bands cannot be checked"],
+        )
+
+    def test_names_read_as_the_documents_write_them(self):
+        for name, key in (
+            ("Argo Workflows CRDs", "workflow-crds"),
+            ("argo-workflows-crds", "workflow-crds"),
+            ("gateway-api CRDs", "gateway-crds"),
+            ("apps (dashboards)", "apps"),
+            ("AI Platform", "ai-platform"),
+            (" Bootstrap ", "bootstrap"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(sw.band_key(name), key)
+
+    def test_a_drifted_statement_fails_the_run(self):
+        drifted = self.drifted(sw.BAND_STATEMENTS[0], "apps (50-60)", "apps (50-61)")
+        with mock.patch.object(sw, "BAND_STATEMENTS", (drifted,)):
+            code, out, err = quiet(sw.check_offline)
+        self.assertEqual(code, 1)
+        self.assertIn("CONFLICT  CLAUDE.md: the creation order in its Sync Waves section", out)
+        self.assertIn("CLAUDE.md gives apps 50 to 61, where BANDS gives 50 to 60", err)
+
+
 class ManifestKinds(unittest.TestCase):
     def test_kinds_and_the_crds_a_stream_defines(self):
         text = """

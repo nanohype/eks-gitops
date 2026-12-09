@@ -4,15 +4,15 @@ You're an AI client (or the author of one) about to add a cluster-level addon, r
 
 ## What this repo gives you
 
-ArgoCD App-of-Apps catalog for EKS clusters. One directory per addon category under `addons/`, plus ApplicationSets that bind workloads to clusters via labels (categories listed in deploy order):
+ArgoCD App-of-Apps catalog for EKS clusters. One directory per addon category under `addons/`, each line naming every addon directory in it, plus ApplicationSets that bind workloads to clusters via labels:
 
-- **`addons/bootstrap/`** — cert-manager, external-secrets, secret-stores, metrics-server, prometheus-operator-crds, reloader, storage-classes, priority-classes, portal-reader
+- **`addons/bootstrap/`** — cert-manager, external-secrets, secret-stores, secret-stores-managed, metrics-server, prometheus-operator-crds, reloader, storage-classes, priority-classes, portal-reader
 - **`addons/networking/`** — cilium, aws-load-balancer-controller, external-dns
 - **`addons/security/`** — kyverno, falco, falco-resources, trivy-operator
-- **`addons/observability/`** — otel-agent, otel-gateway, grafana-operator, loki, tempo, kube-state-metrics, opencost
-- **`addons/operations/`** — karpenter, karpenter-resources, keda, descheduler, goldilocks, vpa, velero
-- **`addons/ai-platform/`** — Envoy AI Gateway, the eks-agent-platform operator and operator-resources (plus their CRDs)
-- **`addons/argo-platform/`** — Argo Workflows, Argo Rollouts, Argo Events
+- **`addons/observability/`** — otel-agent, otel-gateway, otel-gateway-floor, grafana-operator, loki, tempo, kube-state-metrics, opencost
+- **`addons/operations/`** — karpenter, karpenter-resources, keda, descheduler, goldilocks, goldilocks-resources, vpa, velero
+- **`addons/ai-platform/`** — operator, operator-resources, envoy-gateway-crds, envoy-gateway, envoy-ai-gateway-crds, envoy-ai-gateway, envoy-ai-gateway-seeds, gateway-classes, agent-platform (the eks-agent-platform operator, Envoy AI Gateway on Envoy Gateway, and the agent platform's CRs)
+- **`addons/argo-platform/`** — argo-workflows, argo-workflows-resources, argo-rollouts, argo-rollouts-resources, argo-events
 
 Plus:
 
@@ -40,8 +40,8 @@ Every tenant workload (an application chart, an AgentFleet, etc.):
 
 1. Create `addons/<category>/<name>/` with `values.yaml` + per-env deltas (`values-development.yaml` / `values-staging.yaml` / `values-production.yaml`). Add `values-hub.yaml` too if the addon deploys to the fleet hub — the hub runs the bootstrap and observability stacks only.
 2. Reference the upstream chart by name + version in the values structure (varies per category — see existing addons for the shape).
-3. Add an entry to `applicationsets/addons-<category>.yaml` with a sync wave that respects ordering (bootstrap < networking < security < observability < operations < ai-platform < argo-platform < apps).
-4. Name its Application in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, and its directory in the README's directory tree. `task validate:sync-waves` and `task docs` fail until both are there.
+3. Add an entry to `applicationsets/addons-<category>.yaml` with a sync wave inside its category's band: `CLAUDE.md`'s Sync Waves section lists the bands, and `task validate:sync-waves` fails a wave outside one.
+4. Name its Application in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, and its directory in the README's directory tree and in its category's line above. `task validate:sync-waves` and `task docs` fail until all three are there.
 5. If your addon lands in a **new namespace**, add it to the Kyverno exclusion lists in `policies/kyverno/best-practices/base/` and `policies/kyverno/pod-security-standards/base/` (all six policies share one identical set) — or make the addon's workloads satisfy the label/probe/limit/non-root policies. Otherwise a vended staging/production cluster runs those policies at `validationActions: [Deny]` and denies your Deployment at admission.
 6. Run `task validate` — helm-templates every addon against its appset-pinned chart, under the release Argo CD installs it as, with base + each env's values (a key the chart's schema rejects fails here, not fleet-wide at sync), holds every key those values set to one the chart declares or reads (a key the chart never reads renders clean, so this is what catches one written in the wrong place), renders the whole fleet through the Deny-tier Kyverno policies (so a missing namespace exclusion fails here, not at admission on a real cluster), schema-validates the ApplicationSets, and checks the documented sync-wave ordering, on top of YAML lint, kustomize build, and the dashboard/fork-safety gates.
 7. Open a PR. CI runs the same gates plus Kyverno policy tests, a gitleaks secret scan, and a per-environment render → schema → misconfiguration scan.
