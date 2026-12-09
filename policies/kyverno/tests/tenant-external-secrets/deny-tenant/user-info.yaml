@@ -1,4 +1,5 @@
-# A tenant's own workload, writing through the API.
+# A tenant's own workload, writing through the API. A ConfigMap, outside
+# External Secrets' groups, is skipped before Kyverno is called.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: UserInfo
 metadata:

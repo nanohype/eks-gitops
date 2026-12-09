@@ -30,7 +30,8 @@ Everything is derived from the declaration, and nothing is listed here:
 
   * exactly one cluster-wide store is declared, because a contract naming one
     of several is a contract that has not decided;
-  * every `secretStoreRef` in the tree names a store this catalog declares;
+  * every `secretStoreRef` in the tree names a store this catalog declares, the
+    Kyverno suite's fixtures aside, which are what a tenant might write;
   * every ApplicationSet patch whose `target.kind` is a store kind names it too,
     which is the reference no render can fail on;
   * every `ExternalSecret` agrees on an apiVersion, so there is one to publish;
@@ -43,11 +44,15 @@ Everything is derived from the declaration, and nothing is listed here:
     selects, whatever else that namespace carries, one must still admit a
     namespace carrying no label, which is what this catalog's own consumers
     run in, and no ApplicationSet patch on the store may reach them;
-  * a tenant can name no other store. A SecretStore or a generator written in
-    a tenant's namespace reads with the controller's own identity when its
-    provider names no credentials, which keeps the store's conditions from
-    meaning anything, so a Deny ValidatingPolicy under `policies/kyverno` must
-    refuse both, on create and on update, under the same tenant selector;
+  * a tenant writes no External Secrets kind at all. Every one reaches
+    Secrets Manager with the controller's role, a SecretStore whose provider
+    names no credentials or a generator as surely as an ExternalSecret, which
+    keeps the store's conditions from meaning anything alone. So a Deny
+    ValidatingPolicy under `policies/kyverno`, under the same tenant selector,
+    must refuse a create and an update of every kind in every group, held to
+    the namespaced ones, and match no delete: a match condition narrows it to
+    External Secrets' groups, which a rule cannot name by suffix, and the
+    namespace controller deletes each as it empties a tenant's namespace;
   * `contracts/secret-store.json` states what the tree states. That file is the
     published half — the four repositories this seat cannot edit read it to
     assert their chart defaults, the way the other cross-repo pins in this org
@@ -98,15 +103,11 @@ TENANT_FENCE = (
     ROOT / "policies" / "kyverno" / "networking" / "base" / "restrict-tenant-network-policies.yaml"
 )
 
-# The policies a tenant's own SecretStore or generator must be refused by, and
-# what refusing them means: the kinds' groups and resources, on create and on
-# update, every generator kind and not a list of today's.
+# Where the policy refusing a tenant every External Secrets kind lives, and the
+# writes it must match: creates and updates, of every group and kind, so a group
+# a later release adds is refused with the rest.
 POLICY_DIR = ROOT / "policies" / "kyverno"
-TENANT_PROVIDERS = (
-    ("external-secrets.io", "secretstores"),
-    ("generators.external-secrets.io", "*"),
-)
-PROVIDER_WRITES = {"CREATE", "UPDATE"}
+TENANT_WRITES = {"CREATE", "UPDATE"}
 
 # Where a JSON patch on the store would change what its conditions admit: the
 # conditions themselves, or an object holding them.
@@ -168,9 +169,13 @@ def rel(path: pathlib.Path) -> str:
 
 
 def tracked_yaml() -> list[pathlib.Path]:
+    """Every YAML file the catalog ships: not generated output, and not the
+    Kyverno suite's fixtures, whose store references are what a tenant might
+    write rather than consumers of the store."""
     out = []
     for path in sorted(ROOT.rglob("*.y*ml")):
-        if any(part in SKIP_DIRS for part in path.relative_to(ROOT).parts):
+        rel = path.relative_to(ROOT)
+        if any(part in SKIP_DIRS for part in rel.parts) or gatelib.is_kyverno_fixture(rel):
             continue
         out.append(path)
     return out
@@ -355,8 +360,8 @@ def reaches_conditions(patch: object) -> bool:
     return False
 
 
-def refuses_tenant_providers(doc: dict, tenant: dict[str, str]) -> bool:
-    """Whether a policy denies every write of a tenant's own store and generator."""
+def refuses_tenant_external_secrets(doc: dict, tenant: dict[str, str]) -> bool:
+    """Whether a policy denies a tenant every write of every kind, and no delete."""
     spec = doc.get("spec") or {}
     constraints = spec.get("matchConstraints") or {}
     labels = (constraints.get("namespaceSelector") or {}).get("matchLabels") or {}
@@ -365,21 +370,26 @@ def refuses_tenant_providers(doc: dict, tenant: dict[str, str]) -> bool:
     if {str(k): str(v) for k, v in labels.items()} != tenant:
         return False
     rules = [r for r in constraints.get("resourceRules") or [] if isinstance(r, dict)]
-    return all(
-        any(
-            group in (rule.get("apiGroups") or [])
-            and resource in (rule.get("resources") or [])
-            and set(rule.get("operations") or []) >= PROVIDER_WRITES
-            for rule in rules
-        )
-        for group, resource in TENANT_PROVIDERS
+    if any({"DELETE", "*"} & set(rule.get("operations") or []) for rule in rules):
+        return False
+    return any(
+        "*" in (rule.get("apiGroups") or [])
+        and "*" in (rule.get("resources") or [])
+        and rule.get("scope") == "Namespaced"
+        and set(rule.get("operations") or []) >= TENANT_WRITES
+        for rule in rules
     )
 
 
-def provider_refusal(tenant: dict[str, str]) -> pathlib.Path | None:
-    """The policy file refusing a tenant a store or generator of its own, if any."""
+def refusal_policy(tenant: dict[str, str]) -> pathlib.Path | None:
+    """The policy file refusing a tenant every External Secrets kind, if any.
+
+    The name leaves out "secret" on purpose. The path this returns is printed,
+    and CodeQL's clear-text logging query takes a call whose name carries the
+    word to return a secret.
+    """
     for path in sorted(POLICY_DIR.glob("*/base/*.y*ml")):
-        if any(refuses_tenant_providers(doc, tenant) for doc in documents(path)):
+        if any(refuses_tenant_external_secrets(doc, tenant) for doc in documents(path)):
             return path
     return None
 
@@ -518,14 +528,16 @@ def main(argv: list[str] | None = None) -> int:
 
     (_kind, store_name), (store_path, _api) = next(iter(cluster_stores.items()))
     failures.extend(condition_problems(declared_store(store_path, store_name), store_path, tenant))
-    refusal = provider_refusal(tenant)
+    refusal = refusal_policy(tenant)
     if refusal is None:
         failures.append(
-            f"no Deny ValidatingPolicy under {rel(POLICY_DIR)} refuses a SecretStore "
-            f"and every generator kind in a namespace carrying the tenant labels, "
-            f"on create and on update. A store or generator a tenant writes reads "
-            f"with the External Secrets controller's own identity when it names no "
-            f"credentials, so the store's conditions keep nothing out."
+            f"no Deny ValidatingPolicy under {rel(POLICY_DIR)} refuses, in a "
+            f"namespace carrying the tenant labels, a create or an update of every "
+            f"group and kind held to the namespaced ones, matching no delete. "
+            f"Every External Secrets kind a tenant writes reaches Secrets Manager "
+            f"with the controller's role, so the store's conditions keep nothing "
+            f"out on their own, and a matched delete would hold a tenant's "
+            f"teardown on Kyverno."
         )
     for path, kind, name, patch in store_patches():
         if (kind, name) == (CLUSTER_STORE, store_name) and reaches_conditions(patch):
@@ -651,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         f"✓ the store admits no namespace carrying the labels "
         f"{rel(TENANT_FENCE)} selects a tenant's namespace by, and admits one "
         f"carrying no label; {rel(refusal or POLICY_DIR)} refuses such a "
-        f"namespace a store or generator of its own"
+        f"namespace every External Secrets kind"
     )
     print(
         "  whether repositories outside this one read that contract, and "

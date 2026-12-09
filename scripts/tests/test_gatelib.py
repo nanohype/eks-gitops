@@ -37,6 +37,25 @@ def listgen(*names):
     return {"list": {"elements": [{"appName": n} for n in names]}}
 
 
+class TheKyvernoSuitesFixtures(unittest.TestCase):
+    def test_a_path_under_the_suite_is_a_fixture(self):
+        for rel in (
+            "policies/kyverno/tests/tenant/resources.yaml",
+            pathlib.Path("policies", "kyverno", "tests", "x.yaml"),
+        ):
+            with self.subTest(rel=str(rel)):
+                self.assertTrue(gatelib.is_kyverno_fixture(rel))
+
+    def test_a_sibling_sharing_the_prefix_is_not(self):
+        for rel in (
+            "policies/kyverno/tests-elsewhere/resources.yaml",
+            "policies/kyverno/identity/base/policy.yaml",
+            "addons/policies/kyverno/tests/x.yaml",
+        ):
+            with self.subTest(rel=rel):
+                self.assertFalse(gatelib.is_kyverno_fixture(rel))
+
+
 class EveryListGeneratorIsWalked(unittest.TestCase):
     """The defect this helper exists to prevent, stated as a test.
 

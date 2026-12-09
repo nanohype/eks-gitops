@@ -1,0 +1,24 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-external-secrets-deny-controller-namesake
+policies:
+  - ../../../identity/base/restrict-tenant-external-secrets.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: ExternalSecret
+    resources: [another-tenants-secret-revised]
+    result: fail
+  - policy: restrict-tenant-external-secrets
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: SecretStore
+    resources: [borrowed-identity-revised]
+    result: fail

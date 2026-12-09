@@ -164,12 +164,16 @@ class ReadingChartSource(unittest.TestCase):
 class TheVerdict(unittest.TestCase):
     """main() over a planted tree."""
 
-    def verdict(self, docs, appsets=(), contract=None, write=False):
+    def verdict(self, docs, appsets=(), contract=None, write=False, fixtures=()):
         root = pathlib.Path(tempfile.mkdtemp())
         (root / "addons").mkdir(parents=True)
         (root / "applicationsets").mkdir(parents=True)
         for i, doc in enumerate(docs):
             (root / "addons" / f"{i:02d}.yaml").write_text(yaml.safe_dump(doc))
+        if fixtures:
+            suite = root / "policies" / "kyverno" / "tests" / "suite"
+            suite.mkdir(parents=True)
+            (suite / "resources.yaml").write_text(yaml.safe_dump_all(fixtures))
         for i, doc in enumerate(appsets):
             (root / "applicationsets" / f"{i:02d}.yaml").write_text(yaml.safe_dump(doc))
         path = root / "contracts" / "secret-store.json"
@@ -205,6 +209,13 @@ class TheVerdict(unittest.TestCase):
         reason the case did not plant."""
         rc, out, _ = self.verdict(self.healthy(), contract=self.contract_for())
         self.assertEqual(rc, 0, out)
+
+    def test_the_kyverno_suites_fixtures_are_not_consumers(self):
+        """What a tenant might write is not a reference the catalog ships."""
+        fixture = external_secret("tenant", store_name="a-tenants-own-store")
+        rc, out, _ = self.verdict(self.healthy(), contract=self.contract_for(), fixtures=[fixture])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("named by 2 secretStoreRef(s)", out)
 
     def test_an_external_secret_naming_an_undeclared_store_is_reported(self):
         docs = self.healthy()
@@ -326,18 +337,19 @@ class TheVerdict(unittest.TestCase):
         self.assertIn("read no consumer", out)
 
 
-def rule(group, resource, operations=("CREATE", "UPDATE")):
-    return {"apiGroups": [group], "resources": [resource], "operations": list(operations)}
+def rule(groups=("*",), resources=("*",), operations=("CREATE", "UPDATE"), scope="Namespaced"):
+    found = {
+        "apiGroups": list(groups),
+        "resources": list(resources),
+        "operations": list(operations),
+    }
+    if scope is not None:
+        found["scope"] = scope
+    return found
 
 
-def refusal(rules=None, operations=None, actions=("Deny",), labels=None):
-    """A ValidatingPolicy refusing a tenant its own SecretStore and generators."""
-    if rules is None:
-        ops = operations or ["CREATE", "UPDATE"]
-        rules = [
-            rule("external-secrets.io", "secretstores", ops),
-            rule("generators.external-secrets.io", "*", ops),
-        ]
+def refusal(rules=None, actions=("Deny",), labels=None):
+    """A ValidatingPolicy refusing a tenant every External Secrets kind."""
     return {
         "apiVersion": "policies.kyverno.io/v1",
         "kind": "ValidatingPolicy",
@@ -346,7 +358,7 @@ def refusal(rules=None, operations=None, actions=("Deny",), labels=None):
             "validationActions": list(actions),
             "matchConstraints": {
                 "namespaceSelector": {"matchLabels": labels or dict(TENANT)},
-                "resourceRules": rules,
+                "resourceRules": [rule()] if rules is None else rules,
             },
         },
     }
@@ -545,7 +557,7 @@ class TheStoreRefusesATenant(TheVerdict):
         self.assertEqual(gate.declared_store(path, "another"), {})
         self.assertIn("declares no conditions", gate.condition_problems({}, path, TENANT)[0])
 
-    def providers(self, *docs):
+    def external_secrets(self, *docs):
         """main() over the healthy tree, with POLICY_DIR holding `docs` alone."""
         root = pathlib.Path(tempfile.mkdtemp())
         base = root / "group" / "base"
@@ -559,38 +571,46 @@ class TheStoreRefusesATenant(TheVerdict):
         finally:
             gate.POLICY_DIR = saved
 
-    def test_a_tenant_left_a_store_of_its_own_is_reported(self):
-        """The conditions mean nothing while a tenant can write its own store."""
-        refusing = refusal()
+    def test_a_tenant_left_an_external_secrets_kind_is_reported(self):
+        """The conditions mean nothing while a tenant can write any External Secrets kind."""
+        both = ["external-secrets.io", "generators.external-secrets.io"]
         cases = {
             "no policy": [],
-            "the store alone": [refusal(rules=[rule("external-secrets.io", "secretstores")])],
-            "today's generators by name": [
-                refusal(
-                    rules=[
-                        rule("external-secrets.io", "secretstores"),
-                        rule("generators.external-secrets.io", "ecrauthorizationtokens"),
-                    ]
-                )
-            ],
-            "creates alone": [refusal(operations=["CREATE"])],
             "auditing": [refusal(actions=["Audit"])],
             "another selector": [refusal(labels={"app.kubernetes.io/component": "tenant"})],
-            "not a ValidatingPolicy": [{**refusing, "kind": "MutatingPolicy"}],
+            "not a ValidatingPolicy": [{**refusal(), "kind": "MutatingPolicy"}],
+            "creates alone": [refusal(rules=[rule(operations=["CREATE"])])],
+            "one group by name": [refusal(rules=[rule(groups=["external-secrets.io"])])],
+            "today's groups by name": [refusal(rules=[rule(groups=both)])],
+            "some kinds": [refusal(rules=[rule(resources=["externalsecrets", "secretstores"])])],
+            "every scope": [refusal(rules=[rule(scope=None)])],
         }
         for name, docs in cases.items():
             with self.subTest(case=name):
-                rc, out = self.providers(*docs)
+                rc, out = self.external_secrets(*docs)
                 self.assertEqual(rc, 1, out)
-                self.assertIn("refuses a SecretStore and every generator kind", out)
+                self.assertIn("a create or an update of every", out)
 
-    def test_a_policy_refusing_both_in_rules_of_their_own_passes(self):
-        rc, out = self.providers({"kind": "ConfigMap"}, refusal())
+    def test_a_refusal_matching_a_delete_is_reported(self):
+        """The namespace controller deletes each kind as it empties a tenant's namespace."""
+        cases = {
+            "deletes too": [refusal(rules=[rule(operations=["CREATE", "UPDATE", "DELETE"])])],
+            "every operation": [refusal(rules=[rule(operations=["*"])])],
+            "a delete in another rule": [refusal(rules=[rule(), rule(operations=["DELETE"])])],
+        }
+        for name, docs in cases.items():
+            with self.subTest(case=name):
+                rc, out = self.external_secrets(*docs)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("matching no delete", out)
+
+    def test_a_policy_refusing_every_kind_and_no_delete_passes(self):
+        rc, out = self.external_secrets({"kind": "ConfigMap"}, refusal())
         self.assertEqual(rc, 0, out)
-        self.assertIn("refuses such a namespace a store or generator of its own", out)
+        self.assertIn("refuses such a namespace every External Secrets kind", out)
 
     def test_the_shipped_refusal_is_found(self):
-        self.assertIsNotNone(gate.provider_refusal(TENANT))
+        self.assertIsNotNone(gate.refusal_policy(TENANT))
 
     def test_a_fence_selecting_no_namespace_by_label_cannot_run(self):
         """Without the fence's labels there is no tenant to hold the store to."""

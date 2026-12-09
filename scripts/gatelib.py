@@ -4,7 +4,8 @@ Small on purpose. The gates are standalone executables and mostly should stay
 that way; what belongs here is the handful of things that are wrong in the same
 way when each gate does them itself: reading the manifest a gate derives from,
 requiring a tool, running one under a bound, walking an ApplicationSet's
-generators, telling chart source from a manifest, and the exit status that says
+generators, telling chart source from a manifest and the Kyverno suite's
+fixtures from what the catalog ships, and the exit status that says
 a gate could not run, a registry that could not be read or a program that did
 not finish among them. Reading a registry is a client rather than a helper, so
 it lives beside this file in registry.py, and raises; the status a failed read
@@ -268,3 +269,21 @@ def is_helm_template(path) -> bool:
         if parent.name == "templates" and (parent.parent / "Chart.yaml").is_file():
             return True
     return False
+
+
+# The Kyverno suite's fixtures: what scripts/kyverno-test.sh runs the admission
+# policies against. No ApplicationSet renders this directory.
+KYVERNO_FIXTURES = pathlib.PurePosixPath("policies/kyverno/tests")
+
+
+def is_kyverno_fixture(rel) -> bool:
+    """True for a repo-relative path under the Kyverno suite's fixtures.
+
+    A manifest there is an object a policy is tested against, one a tenant might
+    write and a policy refuses, not one the catalog ships, so a gate asking what
+    the catalog delivers leaves it out here, structurally, rather than by
+    whatever its own rule makes of it; the suite's rows hold it instead.
+    Compared by path component, so a sibling directory sharing the prefix is
+    not one.
+    """
+    return pathlib.PurePosixPath(pathlib.PurePath(rel).as_posix()).is_relative_to(KYVERNO_FIXTURES)

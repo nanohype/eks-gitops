@@ -757,21 +757,21 @@ run nonzero "secret-store-refs: an ApplicationSet patch rewrites the store's con
 res $F
 
 # The conditions keep the cluster store out of a tenant's namespace, and mean
-# nothing while a tenant can write a store or generator of its own, which reads
-# with the controller's identity. Each planting leaves the refusal in a shape
-# that misses one of them.
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+# nothing while a tenant can write any External Secrets kind, each of which
+# reaches Secrets Manager with the controller's role. Each planting leaves the
+# refusal in a shape that misses some of them, or holds a teardown.
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); assert p.exists(), "mutation did not land"
 p.unlink()
-print("   removed the policy refusing a tenant its own store and generators")
+print("   removed the policy refusing a tenant every External Secrets kind")
 PYQ
-run nonzero "secret-store-refs: nothing refuses a tenant a store of its own" \
+run nonzero "secret-store-refs: nothing refuses a tenant an External Secrets kind" \
   ./scripts/check-secret-store-refs.py
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
@@ -780,11 +780,11 @@ assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   set the refusal to Audit")
 PYQ
-run nonzero "secret-store-refs: the provider refusal only audits" \
+run nonzero "secret-store-refs: the External Secrets refusal only audits" \
   ./scripts/check-secret-store-refs.py
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
@@ -793,34 +793,59 @@ assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   selected a component label no tenant namespace carries")
 PYQ
-run nonzero "secret-store-refs: the provider refusal selects no tenant's namespace" \
+run nonzero "secret-store-refs: the External Secrets refusal selects no tenant's namespace" \
   ./scripts/check-secret-store-refs.py
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace('        resources: ["*"]\n        scope: Namespaced\n',
-            '        resources: [ecrauthorizationtokens]\n        scope: Namespaced\n')
+m=s.replace('      - apiGroups: ["*"]\n', "      - apiGroups: [external-secrets.io, generators.external-secrets.io]\n", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   named one generator kind rather than matching every one")
+print("   named today's two groups rather than matching every one")
 PYQ
-run nonzero "secret-store-refs: the provider refusal names today's generators" \
+run nonzero "secret-store-refs: the External Secrets refusal names today's groups" \
   ./scripts/check-secret-store-refs.py
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-assert s.count("        operations: [CREATE, UPDATE]\n")==2, "mutation did not land"
-m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n")
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n", 1)
+assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   matched creates alone")
 PYQ
-run nonzero "secret-store-refs: the provider refusal leaves updates through" \
+run nonzero "secret-store-refs: the External Secrets refusal leaves updates through" \
+  ./scripts/check-secret-store-refs.py
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE, UPDATE, DELETE]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched deletes as well")
+PYQ
+run nonzero "secret-store-refs: the External Secrets refusal holds a tenant's teardown" \
+  ./scripts/check-secret-store-refs.py
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        resources: [\"*\"]\n        scope: Namespaced\n", "        resources: [\"*\"]\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the scope, so the rule reaches cluster-scoped kinds")
+PYQ
+run nonzero "secret-store-refs: the External Secrets refusal reaches the cluster store" \
   ./scripts/check-secret-store-refs.py
 res $F
 
@@ -1177,110 +1202,116 @@ run 1 "kyverno: a tenant deletes a Cilium endpoint in its namespace unrefused" \
   ./scripts/kyverno-test.sh "$FENCE"
 res $F
 
-# The tenant's own secret providers. A SecretStore or generator a tenant writes
-# reads with the External Secrets controller's identity when it names no
-# credentials, so each planting leaves one of them, or one writer, unrefused.
-# Held to exit 1 on the suite alone, as the fence's are: a row it found failing,
-# or one its policy stopped matching, which the harness refuses as asserting
-# nothing.
-PROVIDERS=policies/kyverno/tests/tenant-secret-providers
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+# A tenant's External Secrets kinds. Each planting leaves a policy Kyverno
+# accepts that lets one through, refuses something it must not, or skips the
+# controller's own updates for someone else. Held to exit 1 on the suite alone,
+# as the fence's are: a row it found failing, or one its policy stopped
+# matching, which the harness refuses as asserting nothing.
+SECRETS=policies/kyverno/tests/tenant-external-secrets
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("      - apiGroups: [external-secrets.io]\n"
-            "        apiVersions: [\"*\"]\n"
-            "        operations: [CREATE, UPDATE]\n"
-            "        resources: [secretstores]\n", "")
+import re
+m=re.sub(r"    - name: external-secrets-kinds\n(?:      .*\n)+", "", s, count=1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   matched the generators alone")
+print("   dropped the condition that keeps the policy to External Secrets' groups")
 PYQ
-run 1 "kyverno: a tenant writes a SecretStore of its own unrefused" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
+run 1 "kyverno: every write in a tenant's namespace is refused, a ConfigMap's included" \
+  ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
-plant "$F" <<'PYQ'
-import pathlib,sys,re
-p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=re.sub(r"      - apiGroups: \[generators\.external-secrets\.io\]\n(?:        .*\n)+", "", s, count=1)
-assert m!=s and "generators.external-secrets.io]" not in m, "mutation did not land"
-p.write_text(m)
-print("   matched the SecretStore alone")
-PYQ
-run 1 "kyverno: a tenant mints a token with a generator of its own unrefused" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
-res $F
-
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace('        resources: ["*"]\n        scope: Namespaced\n',
-            '        resources: [ecrauthorizationtokens, stssessiontokens, webhooks]\n        scope: Namespaced\n')
+m=s.replace(" ||\n        request.kind.group.endsWith('.external-secrets.io')\n", "\n", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   named the generator kinds rather than matching every one")
+print("   kept the condition to the bare group, without the groups under it")
 PYQ
-run 1 "kyverno: a generator kind the list does not name goes unrefused" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
+run 1 "kyverno: a tenant mints a token with a generator unrefused" \
+  ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-assert s.count("        operations: [CREATE, UPDATE]\n")==2, "mutation did not land"
-m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n")
-p.write_text(m)
-print("   matched creates alone, in both rules")
-PYQ
-run 1 "kyverno: a tenant repoints a SecretStore the operator wrote" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
-res $F
-
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
-plant "$F" <<'PYQ'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'",
-            "request.userInfo.username == 'system:serviceaccount:eks-agent-platform:eks-agent-platform-operator'")
+m=s.replace('      - apiGroups: ["*"]\n', "      - apiGroups: [external-secrets.io]\n", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   named a ServiceAccount the operator chart does not create")
+print("   matched the bare group alone")
 PYQ
-run 1 "kyverno: the operator is refused the providers it writes" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
+run 1 "kyverno: the generators group goes unmatched" \
+  ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'",
-            "request.userInfo.username.endsWith(':operator')")
+m=s.replace("        operations: [CREATE, UPDATE]\n", "        operations: [CREATE]\n", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   admitted any ServiceAccount named operator, whatever its namespace")
+print("   matched creates alone")
 PYQ
-run 1 "kyverno: a tenant's own operator ServiceAccount writes a SecretStore" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
+run 1 "kyverno: a tenant repoints an ExternalSecret already there" \
+  ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
-F=policies/kyverno/identity/base/restrict-tenant-secret-providers.yaml; mut $F
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'",
-            "request.userInfo.username in ['system:serviceaccount:eks-agent-platform:operator',"
-            " 'system:serviceaccount:external-secrets:external-secrets']")
+import re
+m=re.sub(r"    - name: not-the-controllers-own-update\n(?:      .*\n|        .*\n)+", "", s, count=1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   admitted the External Secrets controller beside the operator")
+print("   dropped the skip for the controller's own updates")
 PYQ
-run 1 "kyverno: the External Secrets controller writes a store into a tenant's namespace" \
-  ./scripts/kyverno-test.sh "$PROVIDERS"
+run 1 "kyverno: the controller's finalizer updates wait on Kyverno and are refused" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !(request.operation == 'UPDATE' &&\n          request.userInfo.username", "        !(request.userInfo.username", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   skipped the controller's creates as well as its updates")
+PYQ
+run 1 "kyverno: the External Secrets controller creates in a tenant's namespace" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username == 'system:serviceaccount:external-secrets:external-secrets'", "request.userInfo.username.endsWith(':external-secrets')", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   skipped any ServiceAccount named external-secrets, whatever its namespace")
+PYQ
+run 1 "kyverno: a tenant's own external-secrets ServiceAccount passes for the controller" \
+  ./scripts/kyverno-test.sh "$SECRETS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-external-secrets.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('    - expression: "false"\n', "    - expression: request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator'\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the eks-agent-platform operator again")
+PYQ
+run 1 "kyverno: the operator writes an ExternalSecret into a tenant's namespace" \
+  ./scripts/kyverno-test.sh "$SECRETS"
 res $F
 
 # The CLI reports a refusal as fail whether the policy denies or audits, so the
@@ -1328,9 +1359,9 @@ patches:
 """)
 assert m!=s, "mutation did not land"
 p.write_text(m)
-print("   set the tenant provider refusal to Audit in development")
+print("   set the tenant External Secrets refusal to Audit in development")
 PYQ
-run nonzero "policy admission: the tenant provider refusal only audits in development" \
+run nonzero "policy admission: the tenant External Secrets refusal only audits in development" \
   ./scripts/check-policy-admission.py
 res $F
 
