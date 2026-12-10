@@ -71,7 +71,10 @@ type: kubernetes.io/service-account-token
 ---
 # Updates. A token Secret as the token controller fills one, as the API server
 # labels one with the day its token last authenticated, and as the legacy token
-# cleaner labels one it is about to delete; then an Opaque Secret changing.
+# cleaner labels one it is about to delete; then an Opaque Secret changing. The
+# filled Secret carries no token value: the policy reads its type and its
+# writer, never its data, and a value shaped like a token is what the secret
+# scan refuses.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -83,7 +86,6 @@ metadata:
 type: kubernetes.io/service-account-token
 data:
   namespace: dGVuYW50cy1hbHBoYQ==
-  token: ZXlKaGJHY2lPaUpTVXpJMU5pSjku
 ---
 apiVersion: v1
 kind: Secret
