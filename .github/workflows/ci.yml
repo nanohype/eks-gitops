@@ -1526,9 +1526,12 @@ jobs:
           go-version-file: applicationsets/rendertest/go.mod
           cache-dependency-path: applicationsets/rendertest/go.sum
 
+      # -count=1, since the ApplicationSets and the alert rule it renders sit
+      # outside the module and Go does not recheck such a file before it
+      # replays a result from the build cache setup-go restores.
       - name: Render ApplicationSet template strings against fixture cluster Secrets
         working-directory: applicationsets/rendertest
-        run: go test ./...
+        run: go test -count=1 ./...
 
   # ── Secret scan ──────────────────────────────────────────────────────
   # gitleaks over the working tree. The catalog keeps secrets out by
