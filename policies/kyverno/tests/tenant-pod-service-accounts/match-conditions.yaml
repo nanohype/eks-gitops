@@ -1,0 +1,893 @@
+# The pod rule's match conditions, run on updates whose old and new objects
+# differ. The Kyverno CLI hands an update the same object as both, so a suite
+# row cannot show Envoy AI Gateway's controller changing what a proxy's pods
+# run in an update: not-ai-gateways-annotation compares the pod spec on the
+# two. Here scripts/matchconditions runs the policy's conditions through the
+# API server's own webhook matcher, and each case says whether the API server
+# calls Kyverno and, when it does not, which condition was the first to be
+# false.
+policy: ../../identity/base/restrict-tenant-pod-service-accounts.yaml
+cases:
+  - name: Envoy AI Gateway's controller annotates a proxy Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller changes a proxy Pod's image
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: evil:1
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    calls: true
+  - name: Envoy AI Gateway's controller adds a toleration to a proxy Pod
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+        tolerations:
+          - operator: Exists
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    calls: true
+  - name: Envoy AI Gateway's controller annotates the proxy Deployment's pod template
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller points the proxy Deployment at another account
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: argocd-sync
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: Envoy AI Gateway's controller changes the proxy Deployment's image
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: evil:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: Envoy AI Gateway's controller adds a container to the proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+              - name: x
+                image: evil:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: Envoy AI Gateway's controller sets the deprecated alias in the proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+            serviceAccount: argocd-sync
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: Envoy AI Gateway's controller scales the proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 3
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller relabels the proxy Deployment's pod template
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+              x: y
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: false
+    skippedBy: not-ai-gateways-annotation
+  - name: Envoy AI Gateway's controller creates a proxy Pod
+    operation: CREATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    calls: true
+  - name: Envoy AI Gateway's controller creates the proxy Deployment
+    operation: CREATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: Envoy AI Gateway's controller annotates a ReplicaSet
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+    oldObject:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+    calls: true
+  - name: Envoy AI Gateway's controller annotates a DaemonSet
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+    oldObject:
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+    calls: true
+  - name: a tenant annotates the proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:tenants-alpha:argocd-sync
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+            annotations:
+              aigateway.envoyproxy.io/extproc-config-hash: 9a2b
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: true
+  - name: a tenant account named like the controller annotates a proxy Pod
+    operation: UPDATE
+    username: system:serviceaccount:tenants-alpha:ai-gateway-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        annotations:
+          aigateway.envoyproxy.io/uuid: 6f1c
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: envoy
+            image: envoy:1
+    calls: true
+  - name: Envoy AI Gateway's controller changes a runtime Deployment's image
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: tenant-runtime
+            containers:
+              - name: envoy
+                image: v2
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: tenant-runtime
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: false
+    skippedBy: names-another-account
+  - name: Envoy Gateway rolls its proxy Deployment
+    operation: UPDATE
+    username: system:serviceaccount:envoy-gateway-system:envoy-gateway
+    object:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:2
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-alpha-gateway
+        namespace: tenants-alpha
+      spec:
+        selector:
+          matchLabels:
+            app: envoy-alpha-gateway
+        template:
+          metadata:
+            labels:
+              app: envoy-alpha-gateway
+          spec:
+            serviceAccountName: alpha-gateway
+            containers:
+              - name: envoy
+                image: envoy:1
+        replicas: 1
+    calls: false
+    skippedBy: not-a-writer-adr-0003-excepts
+  # Ephemeral containers: one runs as its pod's account, so adding one is
+  # held like writing the pod, and only the syncer writes them for pods.
+  - name: a tenant adds an ephemeral container to the gateway's proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:argocd-sync
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: a tenant adds an ephemeral container to a Pod under its runtime account
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:argocd-sync
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: runtime-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: runtime-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: false
+    skippedBy: names-another-account
+  - name: the ReplicaSet controller adds an ephemeral container to a proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:kube-system:replicaset-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: the operator adds an ephemeral container to a proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:eks-agent-platform:operator
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: the vcluster syncer adds an ephemeral container to a Pod it synced
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:vc-vcluster
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: false
+    skippedBy: not-a-writer-adr-0003-excepts
+  - name: another namespace's syncer adds an ephemeral container to a Pod here
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-beta:vc-vcluster
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true

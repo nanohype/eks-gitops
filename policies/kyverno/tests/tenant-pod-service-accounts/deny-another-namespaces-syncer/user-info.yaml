@@ -1,0 +1,8 @@
+# Another namespace's vcluster syncer. A syncer runs in its own tenant's
+# namespace, and is excepted there alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-another-namespaces-syncer
+userInfo:
+  username: system:serviceaccount:tenants-beta:vc-vcluster

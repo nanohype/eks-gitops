@@ -1,0 +1,8 @@
+# The vcluster syncer, writing the host pod for a pod in its vcluster, under the
+# host account it syncs the pod's own to. Excepted whatever account it names.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: vcluster-syncer
+userInfo:
+  username: system:serviceaccount:tenants-alpha:vc-vcluster

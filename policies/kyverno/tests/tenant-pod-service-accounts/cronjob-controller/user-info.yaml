@@ -1,0 +1,7 @@
+# The CronJob controller, making a CronJob's Jobs. Excepted for Jobs alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: cronjob-controller
+userInfo:
+  username: system:serviceaccount:kube-system:cronjob-controller

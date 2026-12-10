@@ -212,7 +212,7 @@ ones:
 - [kubeconform](https://github.com/yannh/kubeconform) — `validate:appset-schema`, `scan`
 - [kyverno](https://kyverno.io/docs/kyverno-cli/) — `validate:policy-admission`, `validate:policy-validity`
 - [trivy](https://trivy.dev/) — `scan`
-- [go](https://go.dev/dl/) >= 1.26 — `validate:appset-render`, `validate:pod-security`
+- [go](https://go.dev/dl/) >= 1.26 — `validate:appset-render`, `validate:pod-security`, `validate:match-conditions`
 - [zizmor](https://docs.zizmor.sh/) — `validate:workflows`
 - [shellcheck](https://www.shellcheck.net/) — `lint:shell`
 - [kind](https://kind.sigs.k8s.io/), kubectl, Docker and GNU `timeout` (`gtimeout`

@@ -419,7 +419,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -547,9 +547,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`policies/kyverno/tests/gateway-proxy-labels/`).
 - **Residual** — the Kyverno CLI hands an update the same object as old and new,
   so no suite row can show Envoy AI Gateway's controller adding a label in an
-  update; its match condition holds that, and was evaluated against such
-  updates under the API server's own CEL compiler, but no committed gate runs
-  that evaluation. The chain is named by username, and the two controllers' are
+  update. The match-condition tests run the policy's conditions through the API
+  server's own webhook matcher on distinct old and new objects instead, and hold
+  that such an update is sent to Kyverno while the controller's annotation is
+  not (`policies/kyverno/tests/gateway-proxy-labels/match-conditions.yaml`,
+  `task validate:match-conditions`); what Kyverno then decides of a write sent
+  to it is the suite's to show. The chain is named by username, and the two controllers' are
   the ones the controller manager writes as when each controller runs with its
   own ServiceAccount; a controller manager running on one identity would have
   every proxy Pod refused. A pod carrying two of the three labels is admitted,
@@ -567,6 +570,107 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   the delete reaches, and the policy refuses that update, so the delete waits
   until the policy is lifted. Envoy Gateway, the operator and the namespace
   controller all delete in the background, which waits on no such update.
+
+- **Elevation of privilege — a tenant acting as an account the platform writes
+  in its namespace.** Besides the tenant runtime account its workloads run as,
+  eks-agent-platform writes two ServiceAccounts in a tenant's namespace that the
+  tenant must not act as: the Platform's `argocd-sync`, which Argo CD syncs the
+  tenant's Applications as once sync impersonation is on, and its gateway's
+  `<platform>-gateway`, which Envoy Gateway's proxy runs as and EKS Pod Identity
+  binds to the tenant role. The tenant sync role grants Pods and Secrets, and
+  RBAC grants a kind and a verb, not which account a pod runs as or which type a
+  Secret is. So a tenant could run a pod as either account, or write a
+  `kubernetes.io/service-account-token` Secret naming one, which Kubernetes fills
+  with a token that does not expire and works from outside the cluster after
+  every pod is gone. Mitigated, as eks-agent-platform's ADR 0003 specifies, by
+  two ValidatingPolicies that deny on every environment in a tenant namespace,
+  each skipping what it admits before Kyverno is called. One refuses a create or
+  update of a token Secret from any identity but Kubernetes' own writers: the
+  token controller, which writes as the controller manager itself, the API
+  server recording a token's last use, and the legacy token cleaner
+  (`policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml:"'system:kube-controller-manager',"`).
+  ADR 0003 excepts the vcluster syncer there as well, but vcluster 0.36.1 writes
+  no token Secret on the host
+  (`policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml:"turns a virtual token Secret into an Opaque one"`),
+  so that policy excepts nothing for it. The other refuses a create or update of
+  a Pod, or of a workload whose pod template, naming any account but the tenant
+  runtime one, the namespace's default included, unless a writer ADR 0003
+  excepts wrote it: the operator; Envoy Gateway, for its proxy's Deployment; the
+  Kubernetes controller that makes that kind from a template, each excepted for
+  the kind it makes; the vcluster syncer, for the Pods it syncs into its own
+  namespace
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster')"`);
+  and the vcluster Application, for its control plane's StatefulSet, which
+  runs as the syncer's account, in its own namespace
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':argocd-vcluster-sync' &&"`).
+  An ephemeral container runs as its pod's account, so adding one to a pod
+  under another account is refused alike, to every writer but the syncer,
+  which syncs those a vcluster's pods gain
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"resources: [pods/ephemeralcontainers]"`).
+  Envoy AI Gateway's controller annotates the proxy's Pods and its Deployment's
+  pod template as an extproc config or its sidecar changes; its updates of a
+  Pod whose spec stays as it was, or of a Deployment whose pod template's spec
+  does, are skipped in a match condition, and its creates, its writes of any
+  other kind, and any update that changes what the pods run are refused with
+  everyone's
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"- name: not-ai-gateways-annotation"`).
+  A kind another controller turns into pods, a KEDA ScaledJob among those the
+  tenant sync role grants, is refused where that controller writes the Job or
+  Pod. A tenant on the namespace tier cannot pass for the syncer: a pod under an
+  account named after the syncer's is refused, and so is a token for one. The
+  token suite runs its policy as a tenant's workload, its Applications as Argo
+  CD's application controller and as the sync ServiceAccount, the operator,
+  accounts named like the syncer's and the cleaner's, and each of Kubernetes'
+  writers, with Secrets of other types left alone
+  (`policies/kyverno/tests/tenant-token-secrets/`). The pod suite runs its
+  policy as a tenant's workload, its Applications, the operator, Envoy Gateway,
+  Envoy AI Gateway's controller and a tenant writing its annotations, each of
+  Kubernetes' workload controllers writing its own kind and another,
+  the syncer and the vcluster Application each in its own namespace and
+  another's and on a kind it does not write, and an account named like a
+  controller's, over every kind it matches, under the runtime account, the
+  Platform's accounts, a chart's own, the default and the field's deprecated
+  alias, and runs its match conditions on the ephemeral containers a tenant,
+  the operator, a workload controller and the syncer add
+  (`policies/kyverno/tests/tenant-pod-service-accounts/`).
+- **Residual** — The vcluster Application is excepted as the identity
+  eks-agent-platform's operator gives it from v0.8.2, `argocd-vcluster-sync`,
+  in a project of its own, and Argo CD syncs as it only once sync
+  impersonation is on. Until the catalog runs that operator and landing-zone
+  turns impersonation on, the Application syncs through the Platform's
+  project, as Argo CD's application controller or `argocd-sync`, so the pod
+  policy refuses its write of a vcluster's control-plane StatefulSet and a
+  vcluster-tier Platform cannot install or upgrade its vcluster; and on that
+  tier an Application aimed at the host namespace holds the syncer's rights,
+  exec on pods among them, under eks-agent-platform's vcluster sync role, so it
+  can act as the syncer the pod policy excepts. From v0.8.2 the Platform's
+  project holds no destination on the host on that tier. Until Argo CD syncs a tenant's
+  Applications as the tenant's own ServiceAccount, an Application can bind
+  itself a namespaced role that impersonates any ServiceAccount there or
+  requests a token for one, as ADR 0003 records, so the policies close the pod
+  and the token Secret and no more. A token Secret written before the policies
+  landed keeps working until it is deleted (`docs/runbooks/troubleshooting.md`,
+  item 12), and a workload written before them keeps making pods through the
+  controllers the pod policy excepts. The writers are named by username, as the
+  fence's are: a Kubernetes release that moved one would have its writes
+  refused until the policies move with it, and so would a vcluster release that
+  began writing token Secrets on the host; a controller manager running on one
+  identity would have every pod a workload makes refused. Kubernetes' garbage
+  collector is not among the writers, so a foreground or orphaning delete
+  reaching a pod or workload under another account waits on an update the pod
+  policy refuses, as the proxy labels' do. Each policy's tests are match
+  conditions, so the API server calls Kyverno for a write the policy refuses
+  alone, once Kyverno has registered the conditions on the policy's own webhook
+  (`docs/runbooks/troubleshooting.md`, item 11). While Kyverno cannot answer, no
+  token Secret is written in a tenant namespace, and no pod or workload under
+  another account but by the writers excepted, and everything else is. The
+  Kyverno CLI hands an update the same object as old and new, so no pod suite
+  row can show Envoy AI Gateway's controller changing what the pods run in an
+  update. The match-condition tests run the pod policy's conditions through the
+  API server's own webhook matcher on distinct old and new objects instead, and
+  hold that such an update is sent to Kyverno while the controller's
+  annotation is not
+  (`policies/kyverno/tests/tenant-pod-service-accounts/match-conditions.yaml`).
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

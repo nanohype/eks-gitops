@@ -1,0 +1,9 @@
+# A ServiceAccount the tenant named after the ReplicaSet controller's, in its
+# own namespace: the namespace is part of the identity, so its writes are
+# refused.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-controller-namesake
+userInfo:
+  username: system:serviceaccount:tenants-alpha:replicaset-controller

@@ -1,0 +1,7 @@
+# The Job controller, making a Job's pods. Excepted for Pods alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: job-controller
+userInfo:
+  username: system:serviceaccount:kube-system:job-controller

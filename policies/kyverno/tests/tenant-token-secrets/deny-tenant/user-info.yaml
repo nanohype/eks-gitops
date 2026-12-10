@@ -1,0 +1,9 @@
+# A tenant's own workload, writing through the API as the tenant runtime
+# account. Every token Secret is refused, its own account's included; every other
+# type is skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant
+userInfo:
+  username: system:serviceaccount:tenants-alpha:tenant-runtime

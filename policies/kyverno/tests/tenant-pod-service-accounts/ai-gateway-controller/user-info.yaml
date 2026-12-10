@@ -1,0 +1,15 @@
+# Envoy AI Gateway's controller, as the ai-gateway-helm chart names its
+# ServiceAccount in the namespace the catalog installs it into. Its updates of
+# a proxy Pod or the proxy Deployment that leave what the pods run as it was
+# are skipped before Kyverno is called. It writes no pod or workload, so its
+# creates are refused, and so is any update of a kind it does not annotate
+# here. The CLI hands an update the same object as old and new, so an update
+# from it that changes the pod spec it annotates has no row here: the match
+# condition sends one on to Kyverno, which refuses it, as the PR records the
+# condition evaluated under the API server's compiler.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: ai-gateway-controller
+userInfo:
+  username: system:serviceaccount:envoy-gateway-system:ai-gateway-controller

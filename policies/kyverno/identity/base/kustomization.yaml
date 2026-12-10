@@ -3,3 +3,5 @@ kind: Kustomization
 
 resources:
   - restrict-tenant-external-secrets.yaml
+  - restrict-tenant-pod-service-accounts.yaml
+  - restrict-tenant-token-secrets.yaml

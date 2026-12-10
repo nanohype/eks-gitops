@@ -1,0 +1,8 @@
+# Envoy Gateway, writing its proxy's Deployment under the gateway's account.
+# It writes no other kind here, so it is excepted for Deployments alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: envoy-gateway
+userInfo:
+  username: system:serviceaccount:envoy-gateway-system:envoy-gateway

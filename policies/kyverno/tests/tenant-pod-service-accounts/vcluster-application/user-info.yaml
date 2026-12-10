@@ -1,0 +1,11 @@
+# The vcluster Application, which syncs as argocd-vcluster-sync in the
+# tenant's namespace from eks-agent-platform's operator v0.8.2. It is excepted
+# for the vcluster StatefulSet, whose pod template names vc-vcluster, and for
+# nothing else: not a StatefulSet under another account, not a Deployment, not
+# a Pod.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: vcluster-application
+userInfo:
+  username: system:serviceaccount:tenants-alpha:argocd-vcluster-sync

@@ -1,0 +1,204 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-pod-service-accounts-deny-tenant
+policies:
+  - ../../../identity/base/restrict-tenant-pod-service-accounts.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [runtime-pod]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [sync-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [gateway-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [default-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [deprecated-alias-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [alias-runtime-pod]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [both-fields-pod]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [chart-account-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [synced-pod]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [in-an-unlabelled-namespace]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [runtime-deployment]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [sync-deployment]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [envoy-alpha-gateway]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [default-deployment]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [envoy-alpha-gateway-7d9f]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: StatefulSet
+    resources: [sync-statefulset]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: DaemonSet
+    resources: [sync-daemonset]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Job
+    resources: [sync-job]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Job
+    resources: [runtime-job]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: CronJob
+    resources: [sync-cronjob]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: CronJob
+    resources: [runtime-cronjob]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicationController
+    resources: [sync-rc]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Deployment
+    resources: [sync-deployment-revised]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Deployment
+    resources: [runtime-deployment-revised]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Pod
+    resources: [sync-pod-relabelled]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Pod
+    resources: [proxy-pod-x2k8q-annotated]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: Deployment
+    resources: [envoy-alpha-gateway-annotated]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: StatefulSet
+    resources: [runtime-statefulset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: DaemonSet
+    resources: [runtime-daemonset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [runtime-replicaset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicationController
+    resources: [runtime-rc]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [automount-off-pod]
+    result: fail

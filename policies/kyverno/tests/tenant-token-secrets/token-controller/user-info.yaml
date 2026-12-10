@@ -1,0 +1,9 @@
+# Kubernetes' token controller, filling a token Secret's token. It runs on the
+# controller manager's own credentials rather than a ServiceAccount, and is
+# skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: token-controller
+userInfo:
+  username: system:kube-controller-manager

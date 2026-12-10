@@ -1,0 +1,8 @@
+# The eks-agent-platform operator, which ADR 0003 excepts whatever account its
+# writes name. Skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: operator
+userInfo:
+  username: system:serviceaccount:eks-agent-platform:operator

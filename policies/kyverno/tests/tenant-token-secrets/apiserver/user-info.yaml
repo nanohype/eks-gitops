@@ -1,0 +1,8 @@
+# The API server, labelling a token Secret with the day its token last
+# authenticated, through its loopback client. Skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: apiserver
+userInfo:
+  username: system:apiserver
