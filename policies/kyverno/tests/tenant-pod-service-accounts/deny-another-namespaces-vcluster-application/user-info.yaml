@@ -1,0 +1,8 @@
+# Another tenant's vcluster Application, writing here: its exception holds in
+# its own namespace alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-another-namespaces-vcluster-application
+userInfo:
+  username: system:serviceaccount:tenants-beta:argocd-vcluster-sync
