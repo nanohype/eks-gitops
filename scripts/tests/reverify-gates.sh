@@ -1531,7 +1531,7 @@ F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut 
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("        !(request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator' ||\n", "        !(", 1)
+m=s.replace("        !((request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator' &&\n            request.?subResource.orValue('') == '') ||\n", "        !(", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   dropped the operator from the writers ADR 0003 excepts")
@@ -1583,7 +1583,7 @@ F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut 
 plant "$F" <<'PYQ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-m=s.replace("request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster' ||", "request.userInfo.username.endsWith(':vc-vcluster') ||", 1)
+m=s.replace("request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster')", "request.userInfo.username.endsWith(':vc-vcluster'))", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   excepted a syncer's account in any namespace")
@@ -1713,6 +1713,99 @@ p.write_text(m)
 print("   dropped the spec comparison from Envoy AI Gateway's exception")
 PYQ
 run 1 "match conditions: Envoy AI Gateway's controller changes what a proxy runs in an update unrefused" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+# The vcluster Application's exception, the syncer's narrowing, and the
+# ephemeral containers, each held where its rows run.
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':argocd-vcluster-sync' &&", "request.userInfo.username.endsWith(':argocd-vcluster-sync') &&", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the vcluster Application in any namespace")
+PYQ
+run 1 "kyverno: another namespace's vcluster Application writes a control plane here unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace(" &&\n            object.spec.?template.?spec.?serviceAccountName.orValue('') == 'vc-vcluster')", ')', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the vcluster Application whatever account its StatefulSet names")
+PYQ
+run 1 "kyverno: the vcluster Application writes a StatefulSet under argocd-sync unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          (request.kind.kind == 'StatefulSet' &&\n            request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':argocd-vcluster-sync' &&", "          (request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':argocd-vcluster-sync' &&", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the vcluster Application for every kind")
+PYQ
+run 1 "kyverno: the vcluster Application writes a DaemonSet under the syncer's account unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          (request.kind.kind == 'Pod' &&\n            request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster') ||", "          request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster' ||", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the vcluster syncer for every kind")
+PYQ
+run 1 "kyverno: the vcluster syncer writes a control-plane StatefulSet unrefused" \
+  ./scripts/kyverno-test.sh "$PODS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("(request.kind.kind == 'Pod' && request.?subResource.orValue('') == '' && request.userInfo.username in [", "(request.kind.kind == 'Pod' && request.userInfo.username in [", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the workload controllers for an ephemeral container")
+PYQ
+run 1 "match conditions: the ReplicaSet controller adds an ephemeral container to a proxy Pod unrefused" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("        !((request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator' &&\n            request.?subResource.orValue('') == '') ||", "        !(request.userInfo.username == 'system:serviceaccount:eks-agent-platform:operator' ||", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   excepted the operator for an ephemeral container")
+PYQ
+run 1 "match conditions: the operator adds an ephemeral container to a proxy Pod unrefused" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('      - apiGroups: [""]\n        apiVersions: [v1]\n        operations: [UPDATE]\n        resources: [pods/ephemeralcontainers]\n', '', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched no ephemeral container")
+PYQ
+run 1 "match conditions: an ephemeral container added under another account never reaches Kyverno" \
   go -C scripts/matchconditions test -count=1 ./...
 res $F
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // The checks above refuse a case file or a case that would pass without
@@ -82,5 +83,30 @@ func TestAttributesRefuseARequestTheAPIServerWouldNotMake(t *testing.T) {
 	}
 	if got := attrs.GetUserInfo().GetName(); got != "u" {
 		t.Fatalf("the request names user %q, want u", got)
+	}
+}
+
+func TestRoutesMatchAPolicysRulesAsTheAPIServerMatchesAWebhooks(t *testing.T) {
+	rules := []resourceRule{
+		{APIGroups: []string{""}, APIVersions: []string{"v1"}, Operations: []string{"CREATE", "UPDATE"}, Resources: []string{"pods"}},
+		{APIGroups: []string{""}, APIVersions: []string{"v1"}, Operations: []string{"UPDATE"}, Resources: []string{"pods/ephemeralcontainers"}},
+	}
+	pods := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	for _, tc := range []struct {
+		name        string
+		gvr         schema.GroupVersionResource
+		subresource string
+		operation   string
+		want        bool
+	}{
+		{"a pod created", pods, "", "CREATE", true},
+		{"an ephemeral container added", pods, "ephemeralcontainers", "UPDATE", true},
+		{"a pod's status written", pods, "status", "UPDATE", false},
+		{"a pod deleted", pods, "", "DELETE", false},
+		{"a deployment created", schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, "", "CREATE", false},
+	} {
+		if got := routes(rules, tc.gvr, tc.subresource, tc.operation); got != tc.want {
+			t.Errorf("%s: routed %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

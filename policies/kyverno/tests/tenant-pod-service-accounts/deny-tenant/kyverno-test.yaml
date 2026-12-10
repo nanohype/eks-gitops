@@ -172,3 +172,33 @@ results:
     kind: Deployment
     resources: [envoy-alpha-gateway-annotated]
     result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: StatefulSet
+    resources: [runtime-statefulset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: DaemonSet
+    resources: [runtime-daemonset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicaSet
+    resources: [runtime-replicaset]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: ReplicationController
+    resources: [runtime-rc]
+    result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Pod
+    resources: [automount-off-pod]
+    result: fail

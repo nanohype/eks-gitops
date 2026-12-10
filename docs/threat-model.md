@@ -597,8 +597,16 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   runtime one, the namespace's default included, unless a writer ADR 0003
   excepts wrote it: the operator; Envoy Gateway, for its proxy's Deployment; the
   Kubernetes controller that makes that kind from a template, each excepted for
-  the kind it makes; and the vcluster syncer, in its own namespace
-  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster' ||"`).
+  the kind it makes; the vcluster syncer, for the Pods it syncs into its own
+  namespace
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':vc-vcluster')"`);
+  and the vcluster Application, for its control plane's StatefulSet, which
+  runs as the syncer's account, in its own namespace
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':argocd-vcluster-sync' &&"`).
+  An ephemeral container runs as its pod's account, so adding one to a pod
+  under another account is refused alike, to every writer but the syncer,
+  which syncs those a vcluster's pods gain
+  (`policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml:"resources: [pods/ephemeralcontainers]"`).
   Envoy AI Gateway's controller annotates the proxy's Pods and its Deployment's
   pod template as an extproc config or its sidecar changes; its updates of a
   Pod whose spec stays as it was, or of a Deployment whose pod template's spec
@@ -618,21 +626,25 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   policy as a tenant's workload, its Applications, the operator, Envoy Gateway,
   Envoy AI Gateway's controller and a tenant writing its annotations, each of
   Kubernetes' workload controllers writing its own kind and another,
-  the syncer in its own namespace and another's, and an account named like a
+  the syncer and the vcluster Application each in its own namespace and
+  another's and on a kind it does not write, and an account named like a
   controller's, over every kind it matches, under the runtime account, the
   Platform's accounts, a chart's own, the default and the field's deprecated
-  alias (`policies/kyverno/tests/tenant-pod-service-accounts/`).
-- **Residual** — ADR 0003 excepts the identity the vcluster Application
-  installs a vcluster's control plane with, which must not be the tenant's, and
-  eks-agent-platform has yet to give that Application one of its own: it syncs
-  through the Platform's project, as Argo CD's application controller and, once
-  sync impersonation is on, as `argocd-sync`. So the pod policy refuses Argo
-  CD's write of a vcluster's control-plane StatefulSet, which runs as the
-  syncer's account, and a vcluster-tier Platform cannot install or upgrade its
-  vcluster until that Application has an identity of its own. On that tier an
-  Application aimed at the host namespace also holds the syncer's rights, exec
-  on pods among them, under eks-agent-platform's vcluster sync role, so it can
-  act as the syncer the pod policy excepts. Until Argo CD syncs a tenant's
+  alias, and runs its match conditions on the ephemeral containers a tenant,
+  the operator, a workload controller and the syncer add
+  (`policies/kyverno/tests/tenant-pod-service-accounts/`).
+- **Residual** — The vcluster Application is excepted as the identity
+  eks-agent-platform's operator gives it from v0.8.2, `argocd-vcluster-sync`,
+  in a project of its own, and Argo CD syncs as it only once sync
+  impersonation is on. Until the catalog runs that operator and landing-zone
+  turns impersonation on, the Application syncs through the Platform's
+  project, as Argo CD's application controller or `argocd-sync`, so the pod
+  policy refuses its write of a vcluster's control-plane StatefulSet and a
+  vcluster-tier Platform cannot install or upgrade its vcluster; and on that
+  tier an Application aimed at the host namespace holds the syncer's rights,
+  exec on pods among them, under eks-agent-platform's vcluster sync role, so it
+  can act as the syncer the pod policy excepts. From v0.8.2 the Platform's
+  project holds no destination on the host on that tier. Until Argo CD syncs a tenant's
   Applications as the tenant's own ServiceAccount, an Application can bind
   itself a namespaced role that impersonates any ServiceAccount there or
   requests a token for one, as ADR 0003 records, so the policies close the pod

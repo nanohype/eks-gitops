@@ -707,3 +707,187 @@ cases:
         replicas: 1
     calls: false
     skippedBy: not-a-writer-adr-0003-excepts
+  # Ephemeral containers: one runs as its pod's account, so adding one is
+  # held like writing the pod, and only the syncer writes them for pods.
+  - name: a tenant adds an ephemeral container to the gateway's proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:argocd-sync
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: a tenant adds an ephemeral container to a Pod under its runtime account
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:argocd-sync
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: runtime-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: runtime-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: false
+    skippedBy: names-another-account
+  - name: the ReplicaSet controller adds an ephemeral container to a proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:kube-system:replicaset-controller
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: the operator adds an ephemeral container to a proxy Pod
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:eks-agent-platform:operator
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: proxy-pod-x2k8q
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: alpha-gateway
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true
+  - name: the vcluster syncer adds an ephemeral container to a Pod it synced
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-alpha:vc-vcluster
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: false
+    skippedBy: not-a-writer-adr-0003-excepts
+  - name: another namespace's syncer adds an ephemeral container to a Pod here
+    operation: UPDATE
+    subresource: ephemeralcontainers
+    username: system:serviceaccount:tenants-beta:vc-vcluster
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+        ephemeralContainers:
+          - name: debugger
+            image: busybox:1.37
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: synced-pod
+        namespace: tenants-alpha
+      spec:
+        serviceAccountName: tenant-runtime-x-default-x-vcluster
+        containers:
+          - name: app
+            image: ghcr.io/nanohype/agent:1.0.0
+    calls: true

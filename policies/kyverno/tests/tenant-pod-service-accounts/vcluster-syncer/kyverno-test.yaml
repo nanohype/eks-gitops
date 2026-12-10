@@ -22,3 +22,15 @@ results:
     kind: Pod
     resources: [sync-pod]
     result: skip
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: StatefulSet
+    resources: [vcluster]
+    result: fail
+  - policy: restrict-tenant-pod-service-accounts
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Deployment
+    resources: [sync-deployment]
+    result: fail

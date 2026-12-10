@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
 	plugincel "k8s.io/apiserver/pkg/admission/plugin/cel"
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/matchconditions"
@@ -60,11 +61,14 @@ type caseFile struct {
 }
 
 type testCase struct {
-	Name      string         `json:"name"`
-	Operation string         `json:"operation"`
-	Username  string         `json:"username"`
-	Object    map[string]any `json:"object"`
-	OldObject map[string]any `json:"oldObject,omitempty"`
+	Name      string `json:"name"`
+	Operation string `json:"operation"`
+	// Subresource is the subresource the request writes, ephemeralcontainers
+	// for one adding an ephemeral container to a Pod.
+	Subresource string         `json:"subresource,omitempty"`
+	Username    string         `json:"username"`
+	Object      map[string]any `json:"object"`
+	OldObject   map[string]any `json:"oldObject,omitempty"`
 	// Calls is whether the API server calls Kyverno: every condition is true.
 	Calls *bool `json:"calls"`
 	// SkippedBy is the first condition that is false, when Calls is false.
@@ -76,9 +80,46 @@ type policyFile struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
 	Spec struct {
-		FailurePolicy   *admissionregistrationv1.FailurePolicyType `json:"failurePolicy"`
-		MatchConditions []admissionregistrationv1.MatchCondition   `json:"matchConditions"`
+		FailurePolicy    *admissionregistrationv1.FailurePolicyType `json:"failurePolicy"`
+		MatchConstraints struct {
+			ResourceRules []resourceRule `json:"resourceRules"`
+		} `json:"matchConstraints"`
+		MatchConditions []admissionregistrationv1.MatchCondition `json:"matchConditions"`
 	} `json:"spec"`
+}
+
+// resourceRule is one of a policy's resourceRules, which decide the requests
+// Kyverno's webhook for the policy is sent at all.
+type resourceRule struct {
+	APIGroups   []string `json:"apiGroups"`
+	APIVersions []string `json:"apiVersions"`
+	Operations  []string `json:"operations"`
+	Resources   []string `json:"resources"`
+}
+
+// routes says whether the rules send a request for the resource, subresource
+// and operation to the webhook, as the API server matches a webhook's rules.
+func routes(rules []resourceRule, gvr schema.GroupVersionResource, subresource, operation string) bool {
+	resource := gvr.Resource
+	if subresource != "" {
+		resource += "/" + subresource
+	}
+	for _, r := range rules {
+		if has(r.APIGroups, gvr.Group) && has(r.APIVersions, gvr.Version) &&
+			has(r.Operations, operation) && has(r.Resources, resource) {
+			return true
+		}
+	}
+	return false
+}
+
+func has(list []string, value string) bool {
+	for _, v := range list {
+		if v == value || v == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 // caseFiles are the match-conditions.yaml files beside the Kyverno suites.
@@ -136,7 +177,7 @@ func TestMatchConditions(t *testing.T) {
 				t.FailNow()
 			}
 			for _, c := range cf.Cases {
-				t.Run(c.Name, func(t *testing.T) { run(t, matcher, c) })
+				t.Run(c.Name, func(t *testing.T) { run(t, matcher, p.Spec.MatchConstraints.ResourceRules, c) })
 			}
 		})
 	}
@@ -202,11 +243,17 @@ func problems(cf caseFile, p policyFile) []string {
 }
 
 // run evaluates one case through the matcher and compares the verdict.
-func run(t *testing.T, matcher matchconditions.Matcher, c testCase) {
+func run(t *testing.T, matcher matchconditions.Matcher, rules []resourceRule, c testCase) {
 	t.Helper()
 	attrs, err := attributes(c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A request the rules never send is decided before any condition is read,
+	// so a case outside them proves nothing about the conditions.
+	if !routes(rules, attrs.GetResource(), attrs.GetSubresource(), string(attrs.GetOperation())) {
+		t.Fatalf("the policy's resourceRules do not send %s %s/%s to Kyverno",
+			attrs.GetOperation(), attrs.GetResource().Resource, attrs.GetSubresource())
 	}
 	result := matcher.Match(context.Background(), attrs, nil, nil)
 	if result.Error != nil {
@@ -252,7 +299,7 @@ func attributes(c testCase) (*admission.VersionedAttributes, error) {
 	}
 	gvr, _ := meta.UnsafeGuessKindToResource(gvk)
 	record := admission.NewAttributesRecord(object, oldObject, gvk, object.GetNamespace(), object.GetName(),
-		gvr, "", operation, nil, false, &user.DefaultInfo{Name: c.Username})
+		gvr, c.Subresource, operation, nil, false, &user.DefaultInfo{Name: c.Username})
 	// The objects already carry the kind the request names, so the API server's
 	// conversion hands them through unchanged and needs no type registered.
 	return admission.NewVersionedAttributes(record, gvk, admission.NewObjectInterfacesFromScheme(runtime.NewScheme()))
