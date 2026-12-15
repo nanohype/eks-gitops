@@ -68,7 +68,13 @@ spec:
       annotations:
         argocd.argoproj.io/sync-wave: "100"
     spec:
-      project: platform
+      # landing-zone's cluster-bootstrap declares this project on a cluster wired
+      # to the tenants repo, under the condition that stamps the label and
+      # annotation above. It admits that repo alone, the tenant chart's kinds
+      # alone, and eks-agent-platform alone, where the portal's commits land,
+      # and a sync through it runs as argocd-portal-tenants-sync once sync
+      # impersonation is on.
+      project: portal-tenants
       source:
         repoURL: '{{ index .metadata.annotations "gitops/tenants-repo-url" }}'
         targetRevision: '{{ index .metadata.annotations "gitops/repo-branch" }}'
@@ -77,6 +83,10 @@ spec:
           recurse: true
       destination:
         server: '{{ .server }}'
+        # Argo CD matches an Application's own destination namespace, an empty
+        # one included, against the project's destinations, and the project
+        # admits eks-agent-platform alone.
+        namespace: eks-agent-platform
       syncPolicy:
         automated:
           prune: true
