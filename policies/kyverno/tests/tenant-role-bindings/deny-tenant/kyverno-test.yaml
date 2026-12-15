@@ -1,0 +1,78 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-role-bindings-deny-tenant
+policies:
+  - ../../../identity/base/restrict-tenant-role-bindings.yaml
+resources:
+  - ../resources.yaml
+clusterResources:
+  - ../cluster-resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [own-accounts]
+    result: skip
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [namespace-group]
+    result: skip
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [authenticated]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [all-service-accounts]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [another-namespaces-group]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [a-user]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [another-namespaces-account]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [mixed]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: RoleBinding
+    resources: [in-an-unlabelled-namespace]
+    result: skip
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: RoleBinding
+    resources: [authenticated-added]
+    result: fail
+  - policy: restrict-tenant-role-bindings
+    isValidatingPolicy: true
+    operation: UPDATE
+    kind: RoleBinding
+    resources: [own-accounts-revised]
+    result: skip

@@ -1,0 +1,89 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-role-bindings
+  annotations:
+    policies.kyverno.io/title: Restrict Tenant Role Bindings
+    policies.kyverno.io/category: Identity
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: RoleBinding
+    policies.kyverno.io/description: >-
+      eks-agent-platform's tenant sync role grants RoleBindings, so that a
+      tenant can bind its own Roles to its own accounts, and RBAC cannot hold a
+      binding's subjects to the namespace. A tenant Application could bind its
+      grants, or the tenant sync role itself, to system:authenticated, a User
+      or another namespace's ServiceAccount, which would then write in the
+      tenant's namespace as its syncs do. In an agent-platform tenant's
+      namespace, as eks-agent-platform's ADR 0003 specifies, a RoleBinding
+      names no User, no Group but the namespace's own
+      system:serviceaccounts:<namespace>, and no ServiceAccount of another
+      namespace, whoever writes it.
+spec:
+  # Deny on every environment. The overlays patch nothing, and
+  # scripts/check-policy-admission.py fails an overlay that renders it at
+  # anything but Deny.
+  validationActions: [Deny]
+  # Fail closed: while Kyverno cannot answer, no binding that reaches outside a
+  # tenant's namespace is written there. A binding within it never waits on
+  # Kyverno, below.
+  failurePolicy: Fail
+  # Admission only. The rule reads the binding alone, but a background scan
+  # would need Kyverno's reports controller to read every RoleBinding, which
+  # it is not granted; docs/runbooks/troubleshooting.md says how to find one
+  # written before the policy landed.
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    # The labels the operator puts on every namespace it creates for a tenant
+    # (labelsForPlatform in eks-agent-platform's
+    # operators/internal/controller/platform_reconcile.go). A
+    # ClusterRoleBinding belongs to no namespace, and the tenant sync role
+    # grants none.
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: eks-agent-platform
+        app.kubernetes.io/component: tenant
+    # Creates and updates, as ADR 0003 words its rules. Deleting a binding
+    # hands no grant on.
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings]
+  # Kyverno registers a policy's match conditions on that policy's own webhook,
+  # so the API server calls Kyverno for a binding that reaches outside the
+  # namespace alone. The operator's own, argocd-sync in the namespace, which it
+  # writes on every pass, never waits on Kyverno, nor does a tenant's binding
+  # of its own accounts.
+  #
+  # A ServiceAccount subject naming no namespace is the binding's own: the API
+  # server admits one on a RoleBinding, and RBAC reads it in the binding's
+  # namespace. A binding names its subjects, so a Group is refused whatever it
+  # holds, but for the one that holds this namespace's ServiceAccounts alone.
+  matchConditions:
+    - name: reaches-outside-the-namespace
+      expression: >-
+        object.?subjects.orValue([]).exists(s,
+          s.kind == 'User' ||
+          (s.kind == 'Group' && s.name != 'system:serviceaccounts:' + object.metadata.namespace) ||
+          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&
+            s.namespace != object.metadata.namespace))
+  variables:
+    - name: outside
+      expression: >-
+        object.?subjects.orValue([]).filter(s,
+          s.kind == 'User' ||
+          (s.kind == 'Group' && s.name != 'system:serviceaccounts:' + object.metadata.namespace) ||
+          (s.kind == 'ServiceAccount' && s.?namespace.orValue('') != '' &&
+            s.namespace != object.metadata.namespace)
+        ).map(s, s.kind == 'ServiceAccount' ? 'ServiceAccount ' + s.namespace + '/' + s.name : s.kind + ' ' + s.name)
+  validations:
+    # Whatever the condition lets through is refused.
+    - expression: "false"
+      messageExpression: >-
+        'a RoleBinding in a tenant namespace names that namespace\'s ServiceAccounts alone: ' +
+        object.metadata.name + ' names ' + variables.outside.join(', ') + '; ' +
+        request.userInfo.username + ' may not write it'

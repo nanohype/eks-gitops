@@ -1,0 +1,9 @@
+# A tenant's Applications until then, synced as Argo CD's application
+# controller, which holds every verb: the rule reads the binding, not who
+# writes it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-gitops
+userInfo:
+  username: system:serviceaccount:argocd:argocd-application-controller

@@ -1,0 +1,186 @@
+# Bindings a tenant's namespace may hold: its own accounts, one named with its
+# namespace and one without, which RBAC reads in the binding's namespace; the
+# group of its own accounts; and the operator's binding of argocd-sync. Then
+# each subject that reaches outside: system:authenticated, every account in the
+# cluster, another namespace's accounts, a User and another namespace's
+# ServiceAccount, and one of them beside the namespace's own.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: own-accounts
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: tenant-runtime
+    namespace: tenants-alpha
+  - kind: ServiceAccount
+    name: chat-api
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: namespace-group
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: Group
+    name: system:serviceaccounts:tenants-alpha
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argocd-sync
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: ServiceAccount
+    name: argocd-sync
+    namespace: tenants-alpha
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: authenticated
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: Group
+    name: system:authenticated
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: all-service-accounts
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: Group
+    name: system:serviceaccounts
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: another-namespaces-group
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: Group
+    name: system:serviceaccounts:tenants-beta
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: a-user
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: User
+    name: platform-admin
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: another-namespaces-account
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: tenants-beta
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mixed
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: ServiceAccount
+    name: tenant-runtime
+    namespace: tenants-alpha
+  - kind: Group
+    name: system:authenticated
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: in-an-unlabelled-namespace
+  namespace: tenants-beta
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: Group
+    name: system:authenticated
+    apiGroup: rbac.authorization.k8s.io
+---
+# Updates: a subject outside added to a binding already there, and a binding
+# of the namespace's own accounts changing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: authenticated-added
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: eks-agent-platform-tenant-sync
+subjects:
+  - kind: ServiceAccount
+    name: argocd-sync
+    namespace: tenants-alpha
+  - kind: Group
+    name: system:authenticated
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: own-accounts-revised
+  namespace: tenants-alpha
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: tenant-runtime
+    namespace: tenants-alpha
