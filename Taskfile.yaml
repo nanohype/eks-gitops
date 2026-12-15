@@ -305,7 +305,11 @@ tasks:
     desc: "Appset render gate — render the appset template strings (Karpenter patch, argo-workflows/loki/tempo buckets, ai-platform prune templatePatch, budget-read severity)"
     dir: applicationsets/rendertest
     cmds:
-      - go test ./...
+      # -count=1: the ApplicationSets and the alert rule these tests render sit
+      # outside this module, and Go does not recheck a file outside the module
+      # before it replays a cached test result, so a cached run would report on
+      # the files as they were.
+      - go test -count=1 ./...
 
   validate:policy-admission:
     desc: "Policy-admission gate — render the fleet and prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity)"
