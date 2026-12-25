@@ -112,7 +112,7 @@ advisories:
       apache/druid release clears it while the image ships the extension. Wrong
       the day the loadList names ambari-metrics-emitter; clears when an
       apache/druid release ships without that jar.
-    review_by: 2026-12-27
+    review_by: 2027-03-31
     images:
       - apache/druid
 
