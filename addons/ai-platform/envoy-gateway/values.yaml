@@ -9,11 +9,11 @@
 
 # No CRDs from this chart. Its `crds` subchart installs three things as one
 # unit: Envoy Gateway's own CRDs, a bundled Gateway API release (v1.6.1,
-# EXPERIMENTAL channel, at chart 1.10.0) and that release's safe-upgrades
+# EXPERIMENTAL channel, at chart 1.10.1) and that release's safe-upgrades
 # ValidatingAdmissionPolicy + binding. ArgoCD renders a chart's crds/ unless
 # the source sets skipCrds, so with this on, two Applications would claim every
 # gateway.networking.k8s.io CRD and the shared policy:
-# applicationsets/gateway-api-crds.yaml installs v1.7.0 standard at wave 30,
+# applicationsets/gateway-api-crds.yaml installs v1.7.1 standard at wave 30,
 # and its own safe-upgrades policy then denies this chart's v1.6.1
 # experimental CRDs at wave 41 (a version before v1.7.0, and standard to
 # experimental) — a sync that can never succeed, over a policy the two
@@ -23,7 +23,7 @@
 # (gateway-crds-helm, ../envoy-gateway-crds) at wave 40; the Gateway API
 # CRDs, and the policy that guards them, only from gateway-api-crds.
 #
-# Do not turn this back on. In gateway-helm 1.10.0 this one switch carries
+# Do not turn this back on. In gateway-helm 1.10.1 this one switch carries
 # Envoy Gateway's own CRDs, the Gateway API CRDs and their safe-upgrades policy
 # together, so moving Envoy Gateway's CRDs back here is the same change as
 # reinstating the whole bundle. That makes this Application a second owner of

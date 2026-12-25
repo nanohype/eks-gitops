@@ -58,7 +58,6 @@ advisories:
       - nats-streaming
       - natsio/nats-server-config-reloader
       - natsio/prometheus-nats-exporter
-      - quay.io/argoproj/argo-events
 
   - id: CVE-2024-24790
     package: stdlib
@@ -72,90 +71,32 @@ advisories:
       - natsio/nats-server-config-reloader
       - natsio/prometheus-nats-exporter
 
-  - id: CVE-2026-33186
-    package: google.golang.org/grpc
-    reason: >-
-      A transitive module in an upstream controller, fixed in grpc-go 1.79.3.
-      Not separable from the binary; it moves when the project rebuilds.
-    images:
-      - quay.io/argoproj/argo-events
-
-  - id: CVE-2026-33815
-    package: github.com/jackc/pgx/v5
-    reason: >-
-      The Postgres driver argo-events links for its Postgres event source, fixed
-      in pgx 5.9.0. This catalog does not enable that event source, but the
-      package is in the shipped binary either way, so the finding is real and the
-      remedy is the same — the argo-events chart pin.
-    review_by: 2027-01-31
-    images:
-      - quay.io/argoproj/argo-events
-
-  - id: CVE-2026-33816
-    package: github.com/jackc/pgx/v5
-    reason: >-
-      The second advisory against the same driver version in the same binary,
-      with the same fixed version, reach and remedy as CVE-2026-33815.
-    review_by: 2027-01-31
-    images:
-      - quay.io/argoproj/argo-events
-
-  - id: CVE-2026-77405
-    package: github.com/rabbitmq/amqp091-go
-    reason: >-
-      The AMQP client argo-events links for its AMQP event source: v1.11.0 in
-      argo-events v1.9.11, the image chart 2.4.27 pins, fixed in 1.13.0. The
-      client runs only in an EventSource pod declared with an `amqp` source,
-      dialling the broker URL that EventSource names; the controller and the
-      sensor and eventbus code paths never open an AMQP connection. This catalog
-      declares no EventSource, so the code ships and is not reached until a
-      tenant declares one. This advisory is the TLS configuration built from an
-      amqps:// URI, which sets no minimum version and falls back on the Go
-      toolchain's TLS 1.2 floor. Clears when an argo-events release links 1.13.0
-      or later and the chart pins it.
-    review_by: 2027-01-31
-    images:
-      - quay.io/argoproj/argo-events
-
-  - id: CVE-2026-77408
-    package: github.com/rabbitmq/amqp091-go
-    reason: >-
-      The same client, version and reach as CVE-2026-77405. This advisory is a
-      short-string length cast to eight bits when the client encodes an outgoing
-      property, so a value over 255 bytes is truncated on the wire without an
-      error. Same remedy.
-    review_by: 2027-01-31
-    images:
-      - quay.io/argoproj/argo-events
-
-  - id: CVE-2026-77411
-    package: github.com/rabbitmq/amqp091-go
-    reason: >-
-      The same client, version and reach as CVE-2026-77405. This advisory is the
-      frame parser accepting a long-string length over 2^31-1 from the broker
-      without consuming it, which desynchronises every frame after it, so the
-      party that can trigger it is the broker an AMQP EventSource dials — chosen
-      by whoever declares that EventSource. Same remedy.
-    review_by: 2027-01-31
-    images:
-      - quay.io/argoproj/argo-events
-
   - id: CVE-2026-31789
     package: libcrypto3
     reason: >-
-      OpenSSL in the node-collector image's Alpine base, fixed in 3.5.6-r0. A
-      base layer this catalog does not build; it moves with the chart pin that
-      renders node-collector.
+      OpenSSL in the Alpine base of two images, fixed in 3.5.6-r0: node-collector,
+      which moves with the chart pin that renders it, and the config-reloader
+      0.23.0 that argo-events chart 2.5.x hands the eventbus controller for NATS
+      2.14.4. The advisory is a heap overflow on 32-bit platforms, and every node
+      here is 64-bit. In the reloader only Alpine's own apk and ssl_client link
+      the library; the reloader is a Go binary that does not, and it runs only
+      beside a JetStream EventBus, which this catalog declares none of. Clears
+      when those charts name images built on a patched base.
+    review_by: 2027-01-31
     images:
       - ghcr.io/aquasecurity/node-collector
+      - natsio/nats-server-config-reloader
 
   - id: CVE-2026-31789
     package: libssl3
     reason: >-
-      The same OpenSSL advisory against the sibling package in the same base
-      layer, cleared by the same chart bump as the libcrypto3 entry.
+      The same OpenSSL advisory against the sibling package in the same two base
+      layers, with the same reach, cleared by the same chart bumps as the
+      libcrypto3 entry.
+    review_by: 2027-01-31
     images:
       - ghcr.io/aquasecurity/node-collector
+      - natsio/nats-server-config-reloader
 
   - id: CVE-2019-20444
     package: io.netty:netty

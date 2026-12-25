@@ -36,7 +36,7 @@ spec:
                   podSecurity: baseline
                   chartRepo: https://argoproj.github.io/argo-helm
                   chart: argo-events
-                  chartVersion: "2.4.28"
+                  chartVersion: "2.5.1"
                   path: addons/argo-platform/argo-events
                   syncWave: "51"
   template:
