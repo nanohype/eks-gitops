@@ -29,7 +29,7 @@
 # governs whether that PR merges.
 #
 # CHANNEL: standard, not experimental. Nothing here needs an experimental kind,
-# and at v1.7.0 the standard channel already serves every kind Envoy Gateway
+# and at v1.7.1 the standard channel already serves every kind Envoy Gateway
 # 1.10 watches (GatewayClass, Gateway, HTTPRoute, GRPCRoute, TLSRoute, TCPRoute,
 # UDPRoute, ListenerSet, ReferenceGrant, BackendTLSPolicy), all at the versions
 # it watches them at. It looks each optional kind up before watching it, so a
@@ -39,7 +39,7 @@
 # config/crd/standard's safe-upgrades ValidatingAdmissionPolicy with them —
 # which denies any later write of a gateway.networking.k8s.io CRD older than
 # v1.7.0, or moving one from standard to experimental. gateway-helm bundles its
-# own Gateway API release (v1.6.1, experimental, at chart 1.10.0) and its own
+# own Gateway API release (v1.6.1, experimental, at chart 1.10.1) and its own
 # copy of that policy, and ArgoCD renders a chart's crds/ unless the source sets
 # skipCrds, so the bundle is turned off in
 # addons/ai-platform/envoy-gateway/values.yaml (crds.enabled: false); Envoy
@@ -87,7 +87,7 @@ spec:
         # Upstream, pinned. NOT this org's catalog — these are someone else's
         # artifacts, consumed at a pinned version, exactly like a Helm chart.
         repoURL: https://github.com/kubernetes-sigs/gateway-api
-        targetRevision: v1.7.0
+        targetRevision: v1.7.1
         path: config/crd/standard
       destination:
         server: https://kubernetes.default.svc
