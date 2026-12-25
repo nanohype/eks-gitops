@@ -253,7 +253,7 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         version_lock={
             "appset": "addons-argo-workflows.yaml",
             "chart": "argo-workflows",
-            "chart_version": "2.0.21",
+            "chart_version": "2.0.22",
             "app_version": "v4.1.7",
         },
     ),

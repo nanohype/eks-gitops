@@ -39,7 +39,7 @@ WHAT IS FOLLOWED
       and parses the record with one container operator, which sets
       k8s.container.name on the resource from the path
       (pkg/stanza/operator/parser/container/parser.go at collector-contrib
-      v0.166.0); then, on the record's way out, no processor but
+      v0.167.0); then, on the record's way out, no processor but
       memory_limiter, batch and k8s_attributes, which writes back the name a
       record already carries (addContainerAttributes in
       processor/k8sattributesprocessor/processor.go); and on every logs
@@ -157,7 +157,7 @@ RELABEL_KEEPS_LABELS = frozenset({"keep", "drop"})
 # floor gateway writes it: CLUSTER_NAME, which its ApplicationSet sets per cluster.
 CLUSTER = "<cluster>"
 CLUSTER_ENV = "${env:CLUSTER_NAME}"
-# The file log receiver as collector-contrib v0.166.0 registers it, and its
+# The file log receiver as collector-contrib v0.167.0 registers it, and its
 # deprecated name (receiver/filelogreceiver/metadata.yaml).
 LOG_RECEIVERS = frozenset({"file_log", "filelog"})
 # The one operator the file log receiver may run, and the resource attribute it
@@ -174,7 +174,7 @@ LOG_INERT = frozenset({"memory_limiter", "batch", "k8s_attributes", "k8sattribut
 # count. The suffix and the uid stand in for any.
 POD_LOG = "/var/log/pods/{namespace}_{daemonset}-abcde_{uid}/{container}/0.log"
 POD_UID = "00000000-0000-0000-0000-000000000000"
-# The OTLP gRPC exporter as collector v0.166.0 registers it, and its deprecated
+# The OTLP gRPC exporter as collector v0.167.0 registers it, and its deprecated
 # name (exporter/otlpexporter/metadata.yaml in the core collector).
 OTLP_EXPORTERS = frozenset({"otlp_grpc", "otlp"})
 # Every name a pod resolves a Service by from any namespace, through the search
@@ -188,7 +188,7 @@ SERVICE_HOSTS = (
 SERVICE_HOST_LOCAL = "{name}"
 # The OTLP receiver's gRPC bind when its config names none (newDefaultProtocols
 # in receiver/otlpreceiver/generated_config.go in the core collector at
-# v0.166.0), which answers only its own pod.
+# v0.167.0), which answers only its own pod.
 GRPC_DEFAULT = "localhost:4317"
 WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet"})
 # Falco's priority floor when its config sets none: configuration.cpp at 0.45.2

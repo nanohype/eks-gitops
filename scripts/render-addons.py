@@ -165,7 +165,7 @@ class DirectoryOwner:
 DIRECTORY_OWNERS = (
     DirectoryOwner(
         appset="gateway-api-crds.yaml",
-        source=("https://github.com/kubernetes-sigs/gateway-api", "v1.7.0", "config/crd/standard"),
+        source=("https://github.com/kubernetes-sigs/gateway-api", "v1.7.1", "config/crd/standard"),
         crd_groups=("gateway.networking.k8s.io",),
         objects=(
             "ValidatingAdmissionPolicy/safe-upgrades.gateway.networking.k8s.io",

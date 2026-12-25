@@ -48,7 +48,7 @@ spec:
                   podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/gateway-crds-helm
                   chart: gateway-crds-helm
-                  chartVersion: "1.10.0"
+                  chartVersion: "1.10.1"
                   path: addons/ai-platform/envoy-gateway-crds
                   syncWave: "40"
                   autoPrune: true
@@ -59,7 +59,7 @@ spec:
                   podSecurity: baseline
                   chartRepo: oci://docker.io/envoyproxy/gateway-helm
                   chart: gateway-helm
-                  chartVersion: "1.10.0"
+                  chartVersion: "1.10.1"
                   path: addons/ai-platform/envoy-gateway
                   syncWave: "41"
                   # Prune is on. It was off (autoPrune: false) while Envoy
