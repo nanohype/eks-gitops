@@ -167,7 +167,9 @@ either.**
 **To add a model** you must touch **both**: add the `modelId` to
 `Platform.spec.identity.allowedModels`, then add a `ModelGateway` route for it.
 Adding only a route leaves the model IAM-denied; adding only the allowlist entry
-leaves callers with no route to select it.
+leaves callers with no route to select it. State `modelSource` and `task` on the
+route even at their defaults: Argo CD compares the route list whole, so a default
+the API server fills in reads as drift.
 
 **Each chat route also carries a Bedrock guardrail:** the route's `guardrailRef`,
 else the gateway's `defaultGuardrailRef`, else the one landing-zone publishes for
