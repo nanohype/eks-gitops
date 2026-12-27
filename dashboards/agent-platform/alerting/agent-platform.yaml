@@ -454,6 +454,8 @@ spec:
           still unset). The tenant is still auto-syncing into a burning SLO — the
           control loop decided, and nothing acted. Check whether the Platform
           reconciler is running, and whether the tenant has an AppProject at all.
+          On the vcluster tier the vcluster's own project,
+          tenants-<platform>-vcluster, has to hold the window too.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/slo-burn-rate-hold.md
       data:
         - refId: A

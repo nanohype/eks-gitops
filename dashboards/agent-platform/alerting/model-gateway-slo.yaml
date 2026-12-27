@@ -35,7 +35,8 @@
 #
 # What neither objective sees: a request that never reaches the extproc, with
 # the Envoy proxy down or a listener refusing it, records nothing and spends no
-# budget. The proxy's own request metrics count it: each proxy pod is annotated
+# budget. The proxy's own request metrics count one a listener refuses, and
+# nothing counts one sent while the proxy is down: each proxy pod is annotated
 # for scraping, and the tenant-ingress NetworkPolicy the operator writes into
 # each Platform namespace admits the node agent to the port it serves them on
 # (networkPolicy.tenantMetricsScrapers in addons/ai-platform/operator/

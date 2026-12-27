@@ -14,7 +14,7 @@ that can never generate, sitting permanently `ErrorOccurred` and dragging
 | ApplicationSet | Requires |
 |---|---|
 | `clusters-appset.yaml` | The private clusters repo over SSH, **and the hub cluster** — it applies eks-fleet `Cluster` CRs, which only exist where the Cluster API + Crossplane run. On a workload/spoke cluster it can never be correct. |
-| `apps-tenants.yaml` | One `AppProject` per tenant app (the template sets `project: {{ .app }}`), plus read access to each app's source repo. |
+| `apps-tenants.yaml` | One `Platform` per tenant app, named for the app, plus read access to each app's source repo. The template sets `project: {{ .app }}`, the `AppProject` the operator writes for that `Platform`. |
 
 The tenant boundary appset is not one of these — it ships in the default path at
 [`../portal-tenants.yaml`](../portal-tenants.yaml). It reads its repo URL from a
@@ -33,7 +33,10 @@ portal, the private repos, and (for `clusters-appset`) the hub:
 
 1. Register the SSH repo credential in ArgoCD for the clusters repo (a read-only
    deploy key).
-2. Create the per-app `AppProject`s that `apps-tenants` references.
+2. Create the `Platform` of each app `apps-tenants` lists, and leave the
+   `AppProject` to the operator. A project made by hand lacks its
+   `agents.nanohype.dev/platform` label, and the operator then stops reconciling
+   that `Platform` before it creates its IAM role.
 3. Point an Application at this path — either add a second app-of-apps whose
    source `path` is `applicationsets/opt-in`, or set `directory.recurse` on the
    existing one (which pulls in everything here, so prefer the explicit path).

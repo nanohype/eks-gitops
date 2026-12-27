@@ -113,9 +113,11 @@ spec:
       # list as drift from the empty one, unless the host that installs it sets
       # ignoreAggregatedRoles in resource.compareoptions, and selfHeal would
       # empty the role for the controller to fill again without end. The
-      # controller overwrites any other change to the list, so ignoring it hides
-      # nothing. The RespectIgnoreDifferences syncOption makes a sync leave the
-      # list as it is, too.
+      # controller overwrites a change made to the list itself, so what ignoring
+      # it hides is one made through another ClusterRole that carries the label:
+      # that widens the role while this Application reads in sync. The
+      # RespectIgnoreDifferences syncOption makes a sync leave the list as it is,
+      # too.
       ignoreDifferences:
         - group: rbac.authorization.k8s.io
           kind: ClusterRole

@@ -405,11 +405,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`dashboards/agent-platform/alerting/agent-guardrail-read.yaml:"title: AgentBaselineGuardrailUnreadable"`),
   which links eks-agent-platform's runbook for the baseline guardrail.
 - **Residual** — Bedrock applies no inline guardrail to an imported or an
-  embedding model, so a route to either carries none. Nor does a route whose
-  stored guardrailRef names no numbered version, or one that names no guardrail
-  on a cluster whose environment publishes none; the ticket above opens only
-  where the operator already holds one. The gateway's `GuardrailUnenforced`
-  condition names each such route, and no alert reads it.
+  embedding model, so a route the operator knows to be either carries none. One
+  to an embedding model it does not recognize, left at `task: chat`, is sent the
+  guardrail and refused. A route whose stored guardrailRef names no numbered
+  version carries none, and does not fall back to the environment's. Nor does a
+  route that names no guardrail on a cluster whose environment publishes none: a
+  read that finds none opens the ticket above only where the operator already
+  holds one. The gateway's `GuardrailUnenforced` condition names each route
+  served without a guardrail, and no alert reads it.
 - **Denial of service (the operator unwatched)** — the operator's latency
   alerts, its budget and guardrail read alerts and its absence page
   (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)
@@ -421,6 +424,24 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Platform's namespace, on port 19001 and a port named metrics alone
   (`addons/ai-platform/operator/values.yaml:"ports: [19001, metrics]"`), and
   nothing pages when one of those scrapes stops.
+- **Denial of service / information disclosure (a metrics page a tenant serves)** —
+  the node agent scrapes any pod annotated for it, a tenant's among them, in the
+  process that reads Falco's counter and tails the node's logs. A pod could answer
+  with a page that unpacks past the agent's memory, or with a redirect that has the
+  agent fetch an address the tenant's own egress fence refuses. Mitigated: that job
+  drops a page past 16 MB unpacked or 100,000 samples, and follows no redirect
+  (`addons/observability/otel-agent/values.yaml:"body_size_limit: 16MB"`,
+  `addons/observability/otel-agent/values.yaml:"follow_redirects: false"`).
+- **Residual** — those limits hold for one page. A tenant that runs ten or more
+  such pods on one node, each serving a page just inside them, still gets the
+  agent there killed, and until it is back that node's logs go uncollected and its
+  Falco counter unread.
+- **Residual (elevation of privilege)** — the operator's ClusterRole may create a
+  RoleBinding in any namespace and bind the two ClusterRoles its tenants' syncs
+  use, `eks-agent-platform-tenant-sync` and `eks-agent-platform-vcluster-sync`.
+  Beside the ClusterRoles and ClusterRoleBindings it already writes, that lets
+  whoever controls the operator give an account exec on any pod and every Secret,
+  as eks-agent-platform's ADR 0003 records.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
@@ -653,10 +674,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   landing-zone turns impersonation on, the Application syncs as Argo CD's
   application controller, so the pod policy refuses its write of a vcluster's
   control-plane StatefulSet and a vcluster-tier Platform cannot install or
-  upgrade its vcluster. Under eks-agent-platform's vcluster sync role that
-  identity holds the syncer's rights, exec on pods among them; no tenant
-  Application reaches it, since on that tier the Platform's own project names no
-  destination on the host. Until Argo CD syncs a tenant's
+  upgrade its vcluster. Under eks-agent-platform's vcluster sync role
+  `argocd-vcluster-sync` holds the syncer's rights, exec on pods among them; no
+  tenant Application reaches it, since on that tier the Platform's own project
+  names no destination on the host. Until Argo CD syncs a tenant's
   Applications as the tenant's own ServiceAccount, an Application can bind
   itself a namespaced role that impersonates any ServiceAccount there or
   requests a token for one, as ADR 0003 records, so the policies close the pod
