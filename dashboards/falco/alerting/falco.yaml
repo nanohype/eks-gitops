@@ -57,9 +57,10 @@
 # A node can have no Falco target at all: its Falco pod not running, or its
 # node agent down, since each agent discovers the pods on its own node.
 # FalcoNodesUnscraped tickets that, once the nodes Falco's DaemonSet should
-# run on have outnumbered the Falco targets the agents write `up` for, for
-# fifteen minutes. It counts targets, not reporting nodes, so a target whose
-# scrape fails is FalcoScrapeFailing's alone, and one cause opens one ticket.
+# run on have outnumbered the nodes the agents write a Falco `up` for, for
+# fifteen minutes. A failing target counts as well as a read one, so a target
+# whose scrape fails is FalcoScrapeFailing's alone, and one cause opens one
+# ticket.
 #
 # Grafana-managed rules evaluate in the cluster's own Amazon Managed Grafana
 # against its own AMP, so this pages on full-tier clusters, and this root reaches
@@ -241,11 +242,19 @@ spec:
     #    number of nodes the DaemonSet controller places a Falco pod on: every
     #    node Falco's tolerations and selectors admit, and none it does not, so
     #    a node Falco is not meant to run on never reads as missing. Against it,
-    #    the count of the `falco` job's `up` series: one per Falco pod an agent
-    #    has found, scraped or failing. Fewer targets than nodes for fifteen
-    #    minutes, past the time a new node's Falco takes to load its driver and
-    #    start, tickets the cluster. The ticket cannot name the node: neither
-    #    count carries one. The runbook's query lists the nodes.
+    #    the count of nodes the `falco` job writes an `up` series for, scraped or
+    #    failing. Fewer of those than the desired count for fifteen minutes, past
+    #    the time a new node's Falco takes to load its driver and start, tickets
+    #    the cluster. The ticket cannot name the node: neither count carries one.
+    #    The runbook's query lists the nodes.
+    #
+    #    The second count takes only nodes kube_node_info still lists, and each
+    #    once. An agent that goes with its node marks nothing stale, so the
+    #    node's `up` can be read for the five-minute lookback after the node has
+    #    left the desired count, and a node whose Falco pod is being replaced has
+    #    two `up` series until the old pod's goes stale. Either would stand in
+    #    for a node with no target and restart the fifteen minutes: where nodes
+    #    leave every quarter of an hour, the ticket would never open.
     #
     #    The desired count is taken as its maximum per cluster: two
     #    kube-state-metrics pods, as two replicas or a rollout run, each write
@@ -259,6 +268,8 @@ spec:
     #    side either. kube-state-metrics runs on every full-tier cluster
     #    (applicationsets/addons-observability.yaml), every cluster this root
     #    reaches, and the node agent's kube-state-metrics job scrapes it.
+    #    kube_node_info is its default node collector's, and the `node` label on
+    #    `up` is the one the agent's falco job sets.
     - uid: falco-nodes-unscraped
       title: FalcoNodesUnscraped
       condition: B
@@ -293,7 +304,12 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "max by (cluster) (kube_daemonset_status_desired_number_scheduled{namespace=\"falco\",daemonset=\"falco\"}) - on(cluster) count by (cluster) (up{job=\"falco\",namespace=\"falco\"})"
+            expr: >-
+              max by (cluster) (kube_daemonset_status_desired_number_scheduled{namespace="falco",daemonset="falco"})
+              - on(cluster) count by (cluster) (
+              count by (cluster, node) (up{job="falco",namespace="falco"})
+              and on(cluster, node) kube_node_info
+              )
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}
