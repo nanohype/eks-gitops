@@ -1,7 +1,7 @@
 # Argo Events - Event sources and sensors
 
 controller:
-  # Scrape the events controller-manager metrics (:7777) -> AMP (addons/argo-events.yaml).
+  # Scrape the events controller-manager metrics (:7777) -> AMP.
   podAnnotations:
     prometheus.io/scrape: "true"
     prometheus.io/port: "7777"

@@ -129,6 +129,19 @@ class Uninstalled(NamedTuple):
 
 
 UNINSTALLED: dict[str, Uninstalled] = {
+    "GrafanaDashboard/falco": Uninstalled(
+        "It reads falco_events, which falco-exporter serves. Nothing in this catalog "
+        "installs falco-exporter, and Falco's own series are falcosecurity_*, so it "
+        "charts nothing on any cluster it lands on.",
+        "the change that puts a board of Falco's own series in its place, or removes it",
+    ),
+    "GrafanaDashboard/hubble-overview": Uninstalled(
+        "It reads the logs of Hubble Observer, a program that prints Hubble's flows. "
+        "Nothing in this catalog installs it, so the board charts nothing on any cluster "
+        "it lands on.",
+        "the change that installs Hubble Observer where this board lands, puts a board of "
+        "the hubble_* series the node agent scrapes in its place, or removes it",
+    ),
     "GrafanaDashboard/node-exporter-full": Uninstalled(
         "It reads node_exporter's node_* series. Nothing in this catalog installs "
         "node_exporter and the node agent scrapes none, so it charts nothing on any "

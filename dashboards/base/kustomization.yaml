@@ -36,9 +36,9 @@ resources:
   # dashboards/spokes (the other systems every spoke runs and the hub does not),
   # dashboards/velero and dashboards/opencost. Each board and group names the
   # Applications it reads in its nanohype.dev/system annotation, and
-  # scripts/check-dashboard-placement.py holds its root to where those run. One
-  # board here names none: node-exporter-full reads a system nothing installs, and
-  # the gate's UNINSTALLED records it.
+  # scripts/check-dashboard-placement.py holds its root to where those run. Two
+  # boards here name none: node-exporter-full and hubble-overview each read a
+  # program nothing installs, and the gate's UNINSTALLED records them.
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - platform/kubernetes-cluster.yaml
