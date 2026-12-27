@@ -41,6 +41,18 @@ spec:
                   podSecurity: baseline
                   path: addons/ai-platform/envoy-ai-gateway-seeds
                   syncWave: "42"
+                # The CiliumNetworkPolicy that admits the node agent's scrape of
+                # the operator's :8080, which the operator chart's own policy
+                # admits from the monitoring namespace alone. Into the operator's
+                # namespace, at the level addons-agent-operator.yaml gives it. It
+                # adds to the chart's policy rather than replacing it, so when it
+                # lands does not matter to the operator; the scrape starts once
+                # it does.
+                - appName: operator-resources
+                  namespace: eks-agent-platform
+                  podSecurity: baseline
+                  path: addons/ai-platform/operator-resources
+                  syncWave: "42"
   template:
     metadata:
       name: '{{ .appName }}'

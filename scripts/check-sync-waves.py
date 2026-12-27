@@ -307,6 +307,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         "addons-networking.yaml",
         {
             "addons-agent-operator.yaml": "the operator chart renders a CiliumNetworkPolicy",
+            "addons-ai-platform-kustomize.yaml": "addons/ai-platform/operator-resources renders "
+            "the CiliumNetworkPolicy that admits the node agent's scrape of the operator",
             "addons-security-kustomize.yaml": "addons/security/falco-resources renders the "
             "CiliumNetworkPolicy that holds Falco's :8765 to its callers",
         },

@@ -407,6 +407,15 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   routes while no gateway's status changes. Each such read opens a **ticket**
   (`dashboards/agent-platform/alerting/agent-guardrail-read.yaml:"title: AgentBaselineGuardrailUnreadable"`),
   which links eks-agent-platform's runbook for the baseline guardrail.
+- **Denial of service (the operator unwatched)** — the operator's SLO panels
+  and its absence page
+  (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)
+  read what the node agent scrapes from the operator's `:8080`. The operator
+  chart's own CiliumNetworkPolicy admits that port from the `monitoring`
+  namespace alone, a namespace it does not take as a value, so on its own it
+  drops the scrape and leaves the operator unwatched wherever the platform is
+  enabled. `addons/ai-platform/operator-resources/` admits the node agent
+  beside it, until the chart takes the scrape's source as a value.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
