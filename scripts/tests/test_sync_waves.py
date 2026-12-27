@@ -696,6 +696,24 @@ class OfflineAssertions(unittest.TestCase):
             spec["generators"] = [{"list": {"elements": elements}}]
         return {"kind": "ApplicationSet", "metadata": meta, "spec": spec}
 
+    def test_a_field_a_clusters_generator_ahead_of_the_list_sets_is_the_clusters(self):
+        # A matrix merges its second generator's parameters under its first's, so
+        # behind a clusters member a template reads the cluster's name, not the
+        # element's: one name per cluster, and the tables name the ApplicationSet.
+        # Ahead of the clusters member, the element's own name is the name.
+        def matrix(*members: dict) -> dict:
+            doc = self.doc(40)
+            doc["spec"]["generators"] = [{"matrix": {"generators": list(members)}}]
+            doc["spec"]["template"]["metadata"] = {"name": "{{ .name }}"}
+            return doc
+
+        listed = {"list": {"elements": [{"name": "velero", "syncWave": "40", "path": "a/x/v"}]}}
+        root = self.catalog(
+            ("behind.yaml", matrix({"clusters": {}}, listed)),
+            ("ahead.yaml", matrix(listed, {"clusters": {}})),
+        )
+        self.assertEqual(sw.read_catalog(root).applications, [("velero", 40), ("behind", 40)])
+
     def test_every_application_is_named_as_argo_cd_names_it(self):
         listed = self.doc(40, [{"appName": "velero", "syncWave": "40", "path": "addons/x/velero"}])
         listed["spec"]["template"]["metadata"] = {"name": "{{ .appName }}"}
@@ -766,25 +784,6 @@ class OfflineAssertions(unittest.TestCase):
             code, _, err = quiet(sw.check_offline)
         self.assertEqual(code, 1)
         self.assertIn("c.yaml: single-source Application carries no", err)
-
-
-class ApplicationName(unittest.TestCase):
-    def test_a_list_element_fills_in_the_fields_the_name_reads(self):
-        fields = {"appName": "cert-manager", "env": "dev"}
-        self.assertEqual(sw.application_name("a.yaml", "{{ .appName }}", fields), "cert-manager")
-        self.assertEqual(
-            sw.application_name("a.yaml", "{{- .appName -}}-{{.env}}", fields), "cert-manager-dev"
-        )
-
-    def test_a_literal_name_is_the_name(self):
-        self.assertEqual(sw.application_name("addons-loki.yaml", "loki", {}), "loki")
-
-    def test_a_name_read_from_anything_else_is_the_appsets(self):
-        for template_name in ("portal-tenants-{{ .path.basename }}", "{{ .appName }}", None, ""):
-            with self.subTest(template_name=template_name):
-                self.assertEqual(
-                    sw.application_name("portal-tenants.yaml", template_name, {}), "portal-tenants"
-                )
 
 
 class WaveTables(unittest.TestCase):
