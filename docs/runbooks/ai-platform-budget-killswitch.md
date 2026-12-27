@@ -194,8 +194,11 @@ is a deliberate, auditable action, not an automatic reset:
    if that ceiling is also hit). Raise them in Git, in the environment's
    overlay under `addons/ai-platform/agent-platform/overlays/`, and let the
    Application sync. It syncs with self-heal on, so a `kubectl edit` of either
-   spec is reverted at the next reconcile. Wait until `status.percentOfBudget`
-   reads under 120: re-armed over it, the switch fires again on the next tick.
+   spec is reverted at the next reconcile. Wait until `status.lastReconciled` is
+   later than your change and `status.percentOfBudget` reads under 120: re-armed
+   over it, the switch fires again on the next tick. A tick that fails writes
+   neither, so an old `lastReconciled` means the percentage is old too, and may be
+   from before the spend went over.
 2. **Re-arm the kill-switch, before you remove the tag.** Clear the stamp and
    the two fields that count its re-publishes, which a second firing would
    otherwise start from:
