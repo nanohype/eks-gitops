@@ -406,8 +406,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   which links eks-agent-platform's runbook for the baseline guardrail.
 - **Residual** — Bedrock applies no inline guardrail to an imported or an
   embedding model, so a route to either carries none. Nor does a route whose
-  stored guardrailRef names no numbered version. The gateway's
-  `GuardrailUnenforced` condition names each such route, and no alert reads it.
+  stored guardrailRef names no numbered version, or one that names no guardrail
+  on a cluster whose environment publishes none; the ticket above opens only
+  where the operator already holds one. The gateway's `GuardrailUnenforced`
+  condition names each such route, and no alert reads it.
 - **Denial of service (the operator unwatched)** — the operator's latency
   alerts, its budget and guardrail read alerts and its absence page
   (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)
