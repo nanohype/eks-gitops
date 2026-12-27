@@ -3,11 +3,12 @@
 Every Grafana CR this catalog ships reaches a cluster through
 applicationsets/dashboards.yaml, which carries one generator per kustomize
 root. dashboards/base goes to every full-tier cluster. A system that runs on
-some clusters only keeps its alert rule groups in a root of its own, delivered
+some clusters only keeps its boards and alert rule groups in a root delivered
 just there: dashboards/hub to the hub, dashboards/agent-platform where
-eks-agent-platform is enabled, and dashboards/falco to every full-tier cluster
-but the hub, which runs no Falco. So a system's absent() page cannot fire on a
-cluster that does not run it.
+eks-agent-platform is enabled, dashboards/falco and dashboards/spokes to every
+full-tier cluster but the hub, and dashboards/velero and dashboards/opencost
+where those run. So a system's absent() page cannot fire on a cluster that does
+not run it.
 
 That ends "every rule reaches every full-tier cluster", which three gates were
 written on. check-alert-coverage.py, check-alert-severity-routes.py and

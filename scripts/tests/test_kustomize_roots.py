@@ -3,8 +3,8 @@
 The Taskfile's kustomize:build and render build what it prints.
 These hold which sources it reads as such a root, which it leaves to the overlay
 walk or to another renderer, what a source naming a path that is not here is
-reported as, and what main() prints and exits with. The last case reads the real
-tree.
+reported as, and what main() prints and exits with. The last cases read the real
+tree, and the two workflows that list the roots themselves.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 from typing import Any
@@ -21,6 +22,7 @@ import yaml
 from gateloader import load
 
 kr = load("kustomize-roots")
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 IN_TREE = '{{ index .metadata.annotations "gitops/repo-url" }}'
 
@@ -147,10 +149,37 @@ class TheTree(unittest.TestCase):
                     "dashboards/base",
                     "dashboards/falco",
                     "dashboards/hub",
+                    "dashboards/opencost",
+                    "dashboards/spokes",
+                    "dashboards/velero",
                 ],
                 [],
             ),
         )
+
+
+class TheWorkflowsLists(unittest.TestCase):
+    """CI's validate job and the diff workflow each write the roots out by hand,
+    where the Taskfile asks this script, so each list is held to what it derives."""
+
+    # The roots neither workflow renders, so the validate job's schema and
+    # misconfiguration gates never read them: `task render` and `task scan` do.
+    # Removed by the change that has both workflows render what the script prints.
+    LEFT_OUT = ("dashboards/opencost", "dashboards/spokes", "dashboards/velero")
+
+    LIST = re.compile(r"^ +for dir in ((?:addons|dashboards)/[^;]+); do$", re.MULTILINE)
+
+    def test_each_workflow_renders_every_root_but_those_recorded(self):
+        found, _ = kr.roots()
+        for name in ("ci.yml", "diff.yml"):
+            with self.subTest(workflow=name):
+                text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+                (listed,) = self.LIST.findall(text)
+                self.assertEqual(
+                    sorted([*listed.split(), *self.LEFT_OUT]),
+                    found,
+                    "a root is in neither the workflow's list nor LEFT_OUT, or in both",
+                )
 
 
 if __name__ == "__main__":

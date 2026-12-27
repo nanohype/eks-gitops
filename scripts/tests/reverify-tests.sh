@@ -1099,7 +1099,7 @@ p.write_text(m)
 PY
 rejects "placement: drop a generator's matchExpressions" test_render_addons,test_dashboard_roots \
   test_a_generator_carries_its_match_expressions_as_written \
-  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+  test_the_spoke_roots_land_on_every_full_tier_cluster_but_the_hub
 res $F
 
 edit $F <<'PY'
@@ -6567,7 +6567,7 @@ PY
 rejects "dashboard roots: place a root by its matchLabels alone" test_dashboard_roots \
   test_a_generators_match_expressions_place_its_root \
   test_base_lands_everywhere_the_others_do \
-  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+  test_the_spoke_roots_land_on_every_full_tier_cluster_but_the_hub
 res $F
 
 edit $F <<'PY'
@@ -6598,7 +6598,7 @@ p.write_text(m)
 PY
 rejects "dashboard roots: leave out only what two exclusions both name" test_dashboard_roots \
   test_every_requirement_a_selector_can_make \
-  test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub
+  test_the_spoke_roots_land_on_every_full_tier_cluster_but_the_hub
 res $F
 
 edit $F <<'PY'
