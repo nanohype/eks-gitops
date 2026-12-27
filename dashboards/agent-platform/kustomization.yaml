@@ -9,7 +9,13 @@ kind: Kustomization
 # landing-zone's cluster-bootstrap sets where the platform is enabled.
 # Elsewhere the operator's metrics and its custom resources do not exist, so
 # OperatorMetricsAbsent and KubeCustomResourceMetricsAbsent would page for a
-# system that is not there, and the boards would chart nothing.
+# system that is not there, and the boards' Prometheus panels would be empty.
+#
+# Four of the boards also read the whole AWS account, which any cluster in it
+# could chart: agent-kill-switch, agent-model-gateway and agent-ops through
+# CloudWatch, and agent-finance through CloudWatch and the cost report. Those
+# panels show what the agent platform does and spends, so they are read where it
+# runs.
 #
 # The folder these groups sit in, and the routing tree and contact points their
 # severity labels select, come from dashboards/base, which reaches every

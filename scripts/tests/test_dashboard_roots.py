@@ -367,6 +367,53 @@ class ReachesWherever(unittest.TestCase):
             apart.where(), "environment in (hub), environment in (staging), observability/tier=full"
         )
 
+    def test_a_requirement_negated_holds_wherever_it_does_not(self):
+        for requirement in (
+            env("In", "hub"),
+            env("NotIn", "hub"),
+            env("Exists"),
+            env("DoesNotExist"),
+        ):
+            with self.subTest(str(requirement)):
+                apart = roots.Selector({}, (requirement,)).meet(
+                    roots.Selector({}, (requirement.negated(),))
+                )
+                self.assertTrue(apart.empty)
+                self.assertEqual(requirement.negated().negated(), requirement)
+
+    def test_a_selector_no_cluster_meets_is_empty(self):
+        self.assertTrue(roots.Selector({}, (env("Exists"), env("DoesNotExist"))).empty)
+        self.assertFalse(roots.Selector().empty)
+        self.assertFalse(roots.Selector({}, (env("DoesNotExist"),)).empty)
+
+    def test_selectors_covering_another_between_them(self):
+        """Every cluster the first selects is one some selector after it does."""
+        anywhere, full = roots.Selector(), roots.Selector(FULL)
+        hub = roots.Selector({"environment": "hub"})
+        spokes = roots.Selector({}, (env("NotIn", "hub"),))
+        dev = roots.Selector({}, (env("In", "development"),))
+        rest = roots.Selector({}, (env("NotIn", "development", "hub"),))
+        cases = (
+            ("one that reaches it", full, (anywhere,), True),
+            ("two that split a label", full, (spokes, hub), True),
+            ("the two the other way about", full, (hub, spokes), True),
+            ("one of the two alone", full, (spokes,), False),
+            ("three that split a label", anywhere, (dev, hub, rest), True),
+            ("two of the three", anywhere, (dev, rest), False),
+            (
+                "one narrower by a second label",
+                anywhere,
+                (spokes, roots.Selector(HUB)),
+                False,
+            ),
+            ("that one, for full-tier clusters", full, (spokes, roots.Selector(HUB)), True),
+            ("none", hub, (), False),
+            ("none, for a selector no cluster meets", hub.meet(spokes), (), True),
+        )
+        for name, mine, others, expected in cases:
+            with self.subTest(name):
+                self.assertIs(mine.covered_by(others), expected)
+
     def test_how_a_root_is_named(self):
         self.assertEqual(self.HUB_ROOT.name, "dashboards/hub")
         self.assertEqual(self.HUB_ROOT.alerting, REPO / "dashboards" / "hub" / "alerting")

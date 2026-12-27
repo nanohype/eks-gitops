@@ -22,7 +22,9 @@ objective is read from, must reach every cluster the rule's own root reaches
 The roots are the ApplicationSet's, expanded the way the other gates expand an
 ApplicationSet's sources: render-addons.generators_of for where each lands, and
 check-directory-manifest-size.expand for the path it renders from. A root added
-there is a root every one of the three reads.
+there is a root every one of the three reads. The severity-route gate fails an
+alerting object a root renders from outside its alerting directory, the one
+place all three look for rules.
 
 Where a root lands is its generator's cluster selector read whole, the way
 Kubernetes reads a label selector: every matchLabels entry and every
@@ -52,7 +54,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import ModuleType
 from typing import NamedTuple, NoReturn
@@ -151,6 +153,16 @@ class Requirement(NamedTuple):
             "DoesNotExist": Values(excluded=False),
         }[self.operator]
 
+    def negated(self) -> Requirement:
+        """The requirement a cluster meets exactly when it does not meet this."""
+        opposite = {
+            "In": "NotIn",
+            "NotIn": "In",
+            "Exists": "DoesNotExist",
+            "DoesNotExist": "Exists",
+        }
+        return self._replace(operator=opposite[self.operator])
+
     def __str__(self) -> str:
         """As a label selector string spells it."""
         listed = ",".join(self.values)
@@ -191,6 +203,29 @@ class Selector:
             out[key] = out.get(key, Values()).meet(values)
         return out
 
+    @property
+    def empty(self) -> bool:
+        """Whether no cluster meets it: it allows some label no value at all."""
+        return any(values.empty for values in self.allowed().values())
+
+    def covered_by(self, others: Sequence[Selector]) -> bool:
+        """Whether every cluster this selects, at least one of `others` does.
+
+        A cluster the first of them passes over breaks one of its requirements.
+        So what the first leaves of this selector is a part for each of those
+        requirements, the clusters breaking it, and the others have to cover
+        every part between them."""
+        if self.empty:
+            return True
+        if not others:
+            return False
+        first, rest = others[0], others[1:]
+        required = [Requirement(k, "In", (v,)) for k, v in first.labels.items()]
+        return all(
+            self.meet(Selector({}, (broken.negated(),))).covered_by(rest)
+            for broken in (*required, *first.expressions)
+        )
+
     def reaches_wherever(self, other: Selector) -> bool:
         """Whether every cluster `other` selects, this selects as well.
 
@@ -204,9 +239,9 @@ class Selector:
         tier and the hub, so base reaches wherever hub does, and hub does not
         reach wherever base does.
         """
-        theirs = other.allowed()
-        if any(values.empty for values in theirs.values()):
+        if other.empty:
             return True
+        theirs = other.allowed()
         return all(
             theirs.get(key, Values()).within(values) for key, values in self.allowed().items()
         )

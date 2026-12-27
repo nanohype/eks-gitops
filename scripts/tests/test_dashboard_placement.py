@@ -3,9 +3,9 @@
 The gate holds each board and alert rule group to the systems it names: its
 root lands only where every one of them runs, and on every full-tier cluster
 running them all. These hold how it names and places each Application, what it
-reads out of a root's render, each verdict it can reach for one object, the
-records it fails once nothing uses them, and the run, whole, over trees written
-for each case and over the shipped one.
+reads out of a root's render, each verdict it can reach for one object, for one
+root and for two, the records it fails once nothing uses them, and the run,
+whole, over trees and records written for each case and over the shipped ones.
 """
 
 from __future__ import annotations
@@ -37,6 +37,25 @@ def root(name: str, labels: dict[str, str] | None = None, *expressions) -> objec
 BASE = root("base", FULL)
 SPOKES_ROOT = root("spokes", FULL, NOT_HUB)
 HUB_ROOT = root("hub", {**FULL, "environment": "hub"})
+
+# Records of the cases' own, so one added to the gate's moves nothing here:
+# a system only something outside the catalog runs, and one that an Application
+# runs on the spokes as well.
+EXTERNAL = {
+    "cni": gate.External({"environment": "hub"}, "The bootstrap installs it."),
+    "portal": gate.External({"environment": "hub"}, "The fleet runs it."),
+}
+UNINSTALLED = {"GrafanaDashboard/orphan": gate.Uninstalled("It reads nothing.", "its removal")}
+
+
+class WithRecords(unittest.TestCase):
+    """A case run over the records above in place of the gate's own."""
+
+    def setUp(self):
+        for name, records in (("EXTERNAL", EXTERNAL), ("UNINSTALLED", UNINSTALLED)):
+            patched = mock.patch.object(gate, name, records)
+            patched.start()
+            self.addCleanup(patched.stop)
 
 
 def placed(selector, appset: str = "addons.yaml"):
@@ -130,6 +149,16 @@ class Applications(unittest.TestCase):
             placed(roots.Selector(FULL), "a.yaml") + placed(roots.Selector(floor), "b.yaml"),
         )
 
+    def test_a_name_the_cluster_sets_is_not_read_from_the_element(self):
+        # A clusters member ahead of the list sets `name`, so the template
+        # reads the cluster's, and the element's names no Application.
+        elements = [{"appName": "falco", "name": "mine"}]
+        self.write("addons-x.yaml", appset("{{ .name }}", matrix(FULL, elements)))
+        self.assertEqual(
+            gate.applications(self.dir),
+            {"addons-x": placed(roots.Selector(FULL), "addons-x.yaml")},
+        )
+
     def test_what_is_not_an_applicationset_is_left_out(self):
         self.write("kustomization.yaml", {"kind": "Kustomization"}, "a string")
         self.assertEqual(gate.applications(self.dir), {})
@@ -150,7 +179,7 @@ class Rendered(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = pathlib.Path(tmp.name)
 
-    def test_only_boards_and_rule_groups_are_read(self):
+    def test_every_object_the_root_builds_is_read(self):
         docs = [
             board("one", "loki"),
             board("two", "loki", kind="GrafanaAlertRuleGroup"),
@@ -159,7 +188,10 @@ class Rendered(unittest.TestCase):
         (self.dir / "all.yaml").write_text(yaml.safe_dump_all(docs))
         (self.dir / "kustomization.yaml").write_text("resources:\n  - all.yaml\n")
         got = gate.rendered(roots.Root(self.dir))
-        self.assertEqual(sorted(d["metadata"]["name"] for d in got), ["one", "two"])
+        self.assertEqual(
+            sorted(gate.named(d) for d in got),
+            ["ConfigMap/c", "GrafanaAlertRuleGroup/two", "GrafanaDashboard/one"],
+        )
 
     def test_a_root_that_does_not_build_stops_the_gate(self):
         with (
@@ -180,26 +212,31 @@ class SystemsNamed(unittest.TestCase):
         self.assertIsNone(gate.systems_named({"kind": "GrafanaDashboard"}))
 
 
-class Placements(unittest.TestCase):
+class Placements(WithRecords):
+    HUB = placed(roots.Selector({"environment": "hub"}), "EXTERNAL")
+
     def test_an_application_is_placed_by_its_generators(self):
         apps = {"falco": placed(SPOKES)}
         self.assertEqual(gate.placements("falco", apps), placed(SPOKES))
 
     def test_a_system_installed_elsewhere_is_placed_by_its_record(self):
-        self.assertEqual(
-            gate.placements("portal", {}),
-            placed(roots.Selector({"environment": "hub"}), "EXTERNAL"),
-        )
+        self.assertEqual(gate.placements("portal", {}), self.HUB)
+
+    def test_a_system_installed_here_and_elsewhere_is_placed_by_both(self):
+        apps = {"cni": placed(SPOKES)}
+        self.assertEqual(gate.placements("cni", apps), placed(SPOKES) + self.HUB)
+        self.assertEqual(apps, {"cni": placed(SPOKES)})
 
     def test_a_system_nothing_places_has_no_placement(self):
-        self.assertIsNone(gate.placements("nothing", {}))
+        self.assertEqual(gate.placements("nothing", {}), [])
 
 
-class Problems(unittest.TestCase):
+class Problems(WithRecords):
     """Each verdict one object can reach."""
 
     APPS = {
         "falco": placed(SPOKES),
+        "cni": placed(SPOKES),
         "loki": placed(roots.Selector(FULL)),
         "cert-manager": placed(ANYWHERE),
         "kube-state-metrics": placed(roots.Selector(FULL)),
@@ -240,6 +277,22 @@ class Problems(unittest.TestCase):
         self.assertEqual(gate.problems(held(BASE, ("otel-gateway",)), BASE, apps), [])
         self.assertEqual(len(gate.problems(held(root("x"), ("otel-gateway",)), BASE, apps)), 1)
 
+    def test_a_system_placed_twice_is_held_to_both_places_together(self):
+        # The Application runs it on the spokes and the record on the hub, so
+        # between them they reach every cluster base does and neither does alone.
+        self.assertEqual(self.problems(held(BASE, ("cni",))), [])
+        with mock.patch.object(gate, "EXTERNAL", {}):
+            (found,) = self.problems(held(BASE, ("cni",)))
+        self.assertIn("it reads cni, which runs only where environment notin (hub)", found)
+
+    def test_a_board_missing_from_the_second_place_its_system_runs(self):
+        (found,) = self.problems(held(SPOKES_ROOT, ("cni",), name="cni"))
+        self.assertIn(
+            "GrafanaDashboard/cni reads cni, which every full-tier cluster where "
+            "environment=hub, observability/tier=full runs",
+            found,
+        )
+
     def test_a_system_nothing_places(self):
         (found,) = self.problems(held(BASE, ("nothing",)))
         self.assertIn("which names 'nothing'", found)
@@ -249,60 +302,92 @@ class Problems(unittest.TestCase):
         self.assertIn("names no system in nanohype.dev/system", found)
 
     def test_an_object_recorded_as_reading_nothing_installed(self):
-        recorded = held(BASE, None, name="node-exporter-full")
+        recorded = held(BASE, None, name="orphan")
         self.assertEqual(self.problems(recorded), [])
         (found,) = self.problems(recorded._replace(systems=("loki",)))
         self.assertIn("UNINSTALLED still records", found)
 
 
-class Stale(unittest.TestCase):
+class Stale(WithRecords):
+    READ = (held(BASE, None, name="orphan"), held(BASE, ("cni",)), held(HUB_ROOT, ("portal",)))
+    APPS = {"cni": placed(SPOKES)}
+
     def test_records_in_use_are_not_stale(self):
-        objects = [
-            held(BASE, None, name="node-exporter-full"),
-            held(HUB_ROOT, ("portal", "provider-opentofu")),
-        ]
-        self.assertEqual(gate.stale(objects, {}), [])
+        self.assertEqual(gate.stale(self.READ, self.APPS), [])
 
-    def test_records_nothing_uses_are(self):
-        found = gate.stale([held(HUB_ROOT, ("portal",))], {"provider-opentofu": placed(ANYWHERE)})
-        self.assertEqual(len(found), 2, found)
-        self.assertIn(
-            "UNINSTALLED records GrafanaDashboard/node-exporter-full, and no root renders it",
-            found[0],
-        )
-        self.assertIn(
-            "EXTERNAL records provider-opentofu, and addons.yaml makes an Application", found[1]
-        )
-
-    def test_a_system_recorded_and_named_by_nothing(self):
-        found = gate.stale([held(BASE, None, name="node-exporter-full")], {})
+    def test_a_board_no_root_renders(self):
         self.assertEqual(
-            found,
+            gate.stale(self.READ[1:], self.APPS),
             [
-                "EXTERNAL records portal, and no board or rule group names it.",
-                "EXTERNAL records provider-opentofu, and no board or rule group names it.",
+                "UNINSTALLED records GrafanaDashboard/orphan, and no root renders it. "
+                "Delete the record."
             ],
         )
 
+    def test_a_system_recorded_and_named_by_nothing(self):
+        self.assertEqual(
+            gate.stale(self.READ[:2], self.APPS),
+            ["EXTERNAL records portal, and no board or rule group names it."],
+        )
 
-class Main(unittest.TestCase):
+    def test_a_system_an_application_runs_there_already(self):
+        (found,) = gate.stale(self.READ, {"cni": placed(ANYWHERE, "addons-networking.yaml")})
+        self.assertEqual(
+            found,
+            "EXTERNAL records cni where environment=hub, and an Application already runs it "
+            "there: every cluster (addons-networking.yaml). Delete the record.",
+        )
+
+
+class Roots(unittest.TestCase):
+    """What holds a root whatever it renders."""
+
+    def test_a_root_landing_past_base(self):
+        floor = root("spokes", {}, NOT_HUB)
+        self.assertEqual(gate.beyond([BASE, SPOKES_ROOT, HUB_ROOT], BASE), [])
+        (found,) = gate.beyond([BASE, floor, HUB_ROOT], BASE)
+        self.assertIn(
+            "dashboards/spokes lands where environment notin (hub), and dashboards/base only "
+            "where observability/tier=full.",
+            found,
+        )
+
+    def test_an_object_two_roots_deliver_to_one_cluster(self):
+        config = {"kind": "ConfigMap", "metadata": {"name": "c"}}
+        for shared in (board("falco"), config):
+            with self.subTest(gate.named(shared)):
+                (found,) = gate.claimed_twice(
+                    [
+                        (BASE, [board("loki")]),
+                        (SPOKES_ROOT, [shared]),
+                        (root("falco", FULL), [shared]),
+                    ]
+                )
+                self.assertIn(
+                    f"dashboards/spokes and dashboards/falco both render {gate.named(shared)}, "
+                    "and both land where environment notin (hub), observability/tier=full.",
+                    found,
+                )
+
+    def test_one_object_in_two_roots_that_share_no_cluster(self):
+        shared = board("overview")
+        self.assertEqual(gate.claimed_twice([(SPOKES_ROOT, [shared]), (HUB_ROOT, [shared])]), [])
+
+
+class Main(WithRecords):
     """The run, over roots and renders written for the case."""
 
     RENDERS = {
-        BASE: [board("loki", "loki"), board("node-exporter-full")],
-        HUB_ROOT: [
-            board("portal", "portal"),
-            board("vend", "provider-opentofu", kind="GrafanaAlertRuleGroup"),
-        ],
+        BASE: [board("loki", "loki"), board("cni", "cni"), board("orphan"), {"kind": "ConfigMap"}],
+        HUB_ROOT: [board("vend", "portal", kind="GrafanaAlertRuleGroup")],
     }
+    APPS = {"loki": placed(roots.Selector(FULL)), "cni": placed(SPOKES)}
 
     def run_over(self, found_roots, renders, apps=None) -> tuple[int, str]:
         with (
             mock.patch.object(gate.gatelib, "require"),
             mock.patch.object(gate.dashboard_roots, "roots", return_value=found_roots),
-            mock.patch.object(
-                gate, "applications", return_value=apps or {"loki": placed(roots.Selector(FULL))}
-            ),
+            mock.patch.object(gate, "applications", return_value=apps or self.APPS),
             mock.patch.object(gate, "rendered", side_effect=lambda r: renders.get(r, [])),
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
@@ -313,12 +398,16 @@ class Main(unittest.TestCase):
         code, out = self.run_over([BASE, HUB_ROOT], self.RENDERS)
         self.assertEqual(code, 0, out)
         self.assertIn(
-            "dashboards/hub (environment=hub, observability/tier=full): 2 object(s), reading portal, provider-opentofu",
+            "dashboards/base (observability/tier=full): 3 object(s), reading cni, loki", out
+        )
+        self.assertIn("EXTERNAL cni: runs where environment=hub. The bootstrap installs it.", out)
+        self.assertIn("UNINSTALLED GrafanaDashboard/orphan: It reads nothing.", out)
+        self.assertIn(
+            "✓ 4 board(s) and rule group(s) in 2 roots: 3 land only where the systems they "
+            "name run, and on every full-tier cluster running them, and 1 read a system "
+            "nothing installs",
             out,
         )
-        self.assertIn("EXTERNAL portal: runs where environment=hub.", out)
-        self.assertIn("UNINSTALLED GrafanaDashboard/node-exporter-full:", out)
-        self.assertIn("✓ every board and rule group (4 in 2 roots)", out)
 
     def test_a_root_rendering_nothing_reads_nothing(self):
         code, out = self.run_over([BASE, HUB_ROOT, SPOKES_ROOT], self.RENDERS)
@@ -328,12 +417,38 @@ class Main(unittest.TestCase):
             out,
         )
 
-    def test_a_finding_fails_the_run(self):
-        renders = {**self.RENDERS, BASE: [board("loki", "falco"), board("node-exporter-full")]}
-        code, out = self.run_over([BASE, HUB_ROOT], renders, {"falco": placed(SPOKES)})
-        self.assertEqual(code, 1, out)
-        self.assertIn("✗ 1 finding(s):", out)
-        self.assertIn("delivers GrafanaDashboard/loki", out)
+    def test_each_kind_of_finding_fails_the_run(self):
+        """One defect at a time, so a run that dropped any one check would pass
+        its case."""
+        spokes = root("spokes", {}, NOT_HUB)
+        cases = {
+            "an object off its system": (
+                [BASE, HUB_ROOT],
+                {**self.RENDERS, HUB_ROOT: [*self.RENDERS[HUB_ROOT], board("cni-2", "loki")]},
+                "GrafanaDashboard/cni-2 reads loki",
+            ),
+            "a record nothing uses": (
+                [BASE, HUB_ROOT],
+                {**self.RENDERS, HUB_ROOT: []},
+                "EXTERNAL records portal, and no board or rule group names it.",
+            ),
+            "a root past the full tier": (
+                [BASE, HUB_ROOT, spokes],
+                self.RENDERS,
+                "dashboards/spokes lands where environment notin (hub), and dashboards/base",
+            ),
+            "one object in two roots": (
+                [BASE, HUB_ROOT],
+                {**self.RENDERS, HUB_ROOT: [*self.RENDERS[HUB_ROOT], {"kind": "ConfigMap"}]},
+                "dashboards/base and dashboards/hub both render ConfigMap/None",
+            ),
+        }
+        for name, (found_roots, renders, finding) in cases.items():
+            with self.subTest(name):
+                code, out = self.run_over(found_roots, renders)
+                self.assertEqual(code, 1, out)
+                self.assertIn("✗ 1 finding(s):", out)
+                self.assertIn(finding, out)
 
     def test_no_base_root_stops_the_gate(self):
         code, out = self.run_over([HUB_ROOT], self.RENDERS)
@@ -341,7 +456,7 @@ class Main(unittest.TestCase):
         self.assertIn("delivers no dashboards/base", out)
 
     def test_roots_rendering_nothing_held_stop_the_gate(self):
-        code, out = self.run_over([BASE, HUB_ROOT], {})
+        code, out = self.run_over([BASE, HUB_ROOT], {BASE: [{"kind": "ConfigMap"}]})
         self.assertEqual(code, gate.gatelib.CANNOT_RUN, out)
         self.assertIn("renders a board or an alert rule group", out)
 
@@ -359,7 +474,9 @@ class TheShippedTree(unittest.TestCase):
         files = (roots.ROOT / "dashboards").rglob("*.yaml")
         written = sum(len(kind.findall(path.read_text(encoding="utf-8"))) for path in files)
         self.assertGreater(written, 0)
-        self.assertIn(f"({written} in {len(roots.roots())} roots)", out.getvalue())
+        self.assertIn(
+            f"✓ {written} board(s) and rule group(s) in {len(roots.roots())} roots", out.getvalue()
+        )
 
     def test_every_system_a_board_names_is_one_the_tree_places(self):
         apps = gate.applications()

@@ -6638,7 +6638,7 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        if any(values.empty for values in theirs.values()):\n',
+    '        if other.empty:\n',
     '        if False:\n',
     1,
 )
@@ -6709,18 +6709,124 @@ rejects "dashboard roots: meet a label two selectors require apart as the second
   test_a_label_two_selectors_require_apart_meets_on_no_cluster
 res $F
 
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            "In": "NotIn",\n',
+    '            "In": "DoesNotExist",\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: negate In as Exists" test_dashboard_roots \
+  test_a_requirement_negated_holds_wherever_it_does_not \
+  test_selectors_covering_another_between_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        return any(values.empty for values in self.allowed().values())\n',
+    '        return all(values.empty for values in self.allowed().values())\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: call a selector some cluster meets empty" test_dashboard_roots \
+  test_a_selector_no_cluster_meets_is_empty
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            self.meet(Selector({}, (broken.negated(),))).covered_by(rest)\n',
+    '            self.meet(Selector({}, (broken.negated(),))).empty\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: cover a selector by the first of the others alone" test_dashboard_roots \
+  test_selectors_covering_another_between_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        return all(\n            self.meet(Selector({}, (broken.negated(),))).covered_by(rest)\n',
+    '        return any(\n            self.meet(Selector({}, (broken.negated(),))).covered_by(rest)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: cover a selector the others leave part of" test_dashboard_roots \
+  test_selectors_covering_another_between_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            for broken in (*required, *first.expressions)\n',
+    '            for broken in first.expressions\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: cover a selector without the others' matchLabels" test_dashboard_roots \
+  test_selectors_covering_another_between_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '            for broken in (*required, *first.expressions)\n',
+    '            for broken in required\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: cover a selector without the others' matchExpressions" test_dashboard_roots \
+  test_selectors_covering_another_between_them
+res $F
+
 # Where each board and rule group lands against where the systems it reads run:
 # the two directions the root is held to the systems, the Applications and the
-# records it places them by, and the refusals that keep a run over nothing from
-# passing.
+# records it places them by, what it holds a root to whatever it renders, and the
+# refusals that keep a run over nothing from passing.
 F=scripts/check-dashboard-placement.py
 
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        if not any(p.selector.reaches_wherever(held.root.selector) for p in placed):\n',
-    '        if not any(held.root.selector.reaches_wherever(p.selector) for p in placed):\n',
+    '        if not held.root.selector.covered_by([p.selector for p in placed]):\n',
+    '        if False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: pass a board reaching clusters its system does not run on" test_dashboard_placement \
+  test_a_board_reaching_a_cluster_its_system_does_not_run_on
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if not held.root.selector.covered_by([p.selector for p in placed]):\n',
+    '        if not all(held.root.selector.reaches_wherever(p.selector) for p in placed):\n',
     1,
 )
 assert m != s, "mutation did not land"
@@ -6734,31 +6840,32 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        if not any(p.selector.reaches_wherever(held.root.selector) for p in placed):\n',
-    '        if False:\n',
-    1,
-)
-assert m != s, "mutation did not land"
-p.write_text(m)
-PY
-rejects "placement: pass a board reaching clusters its system does not run on" test_dashboard_placement \
-  test_a_board_reaching_a_cluster_its_system_does_not_run_on \
-  test_a_finding_fails_the_run
-res $F
-
-edit $F <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace(
-    '        if not any(p.selector.reaches_wherever(held.root.selector) for p in placed):\n',
+    '        if not held.root.selector.covered_by([p.selector for p in placed]):\n',
     '        if not all(p.selector.reaches_wherever(held.root.selector) for p in placed):\n',
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: hold a system two generators place to every one of them" test_dashboard_placement \
-  test_a_system_two_generators_place_holds_where_one_of_them_reaches
+rejects "placement: hold a system placed twice to every place it runs" test_dashboard_placement \
+  test_a_system_two_generators_place_holds_where_one_of_them_reaches \
+  test_a_system_placed_twice_is_held_to_both_places_together
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if not held.root.selector.covered_by([p.selector for p in placed]):\n',
+    '        if not any(p.selector.reaches_wherever(held.root.selector) for p in placed):\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: ask one place a system runs to hold the whole root" test_dashboard_placement \
+  test_a_system_placed_twice_is_held_to_both_places_together \
+  test_a_clean_tree_names_every_root_and_record
 res $F
 
 edit $F <<'PY'
@@ -6781,6 +6888,21 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
+    '    for combination in itertools.product(*found.values()):\n',
+    '    for combination in list(itertools.product(*found.values()))[:1]:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: hold a root to the first place its systems run" test_dashboard_placement \
+  test_a_board_missing_from_the_second_place_its_system_runs
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
     '        together = base.selector\n',
     '        together = dashboard_roots.Selector()\n',
     1,
@@ -6796,16 +6918,15 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '    return None\n\n\ndef spelled(',
-    '    return []\n\n\ndef spelled(',
+    '        if not placed:\n',
+    '        if False:\n',
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: read a system nothing places as running nowhere" test_dashboard_placement \
-  test_a_system_nothing_places \
-  test_a_system_nothing_places_has_no_placement
+rejects "placement: pass a system nothing places" test_dashboard_placement \
+  test_a_system_nothing_places
 res $F
 
 edit $F <<'PY'
@@ -6819,8 +6940,54 @@ m = s.replace(
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: leave out the systems installed elsewhere" test_dashboard_placement \
-  test_a_system_installed_elsewhere_is_placed_by_its_record
+rejects "placement: leave out what something outside the catalog runs" test_dashboard_placement \
+  test_a_system_installed_elsewhere_is_placed_by_its_record \
+  test_a_system_installed_here_and_elsewhere_is_placed_by_both
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    placed = list(apps.get(system, []))\n',
+    '    placed: list[Placed] = [] if system in EXTERNAL else list(apps.get(system, []))\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: place a system by its record alone" test_dashboard_placement \
+  test_a_system_installed_here_and_elsewhere_is_placed_by_both
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    placed = list(apps.get(system, []))\n',
+    '    placed = apps.get(system, [])\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: add a record's place to the Application's own" test_dashboard_placement \
+  test_a_system_installed_here_and_elsewhere_is_placed_by_both
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if held.key in UNINSTALLED:\n            return []\n',
+    '        if True:\n            return []\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: pass a board that names no system" test_dashboard_placement \
+  test_an_object_naming_no_system
 res $F
 
 edit $F <<'PY'
@@ -6857,30 +7024,109 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        if system in apps:\n',
-    '        if False:\n',
+    '        for key in sorted(set(UNINSTALLED) - keys)\n',
+    '        for key in sorted(set(UNINSTALLED) & set())\n',
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: pass a record standing in for an Application's placement" test_dashboard_placement \
-  test_records_nothing_uses_are
+rejects "placement: keep the record of a board no root renders" test_dashboard_placement \
+  test_a_board_no_root_renders
 res $F
 
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        elif system not in named:\n',
-    '        elif False:\n',
+    '        if system not in read:\n',
+    '        if False:\n',
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "placement: keep a record of a system nothing names" test_dashboard_placement \
-  test_a_system_recorded_and_named_by_nothing
+  test_a_system_recorded_and_named_by_nothing \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        elif external.selector.covered_by([p.selector for p in made]):\n',
+    '        elif False:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: pass a record of a system an Application runs there already" test_dashboard_placement \
+  test_a_system_an_application_runs_there_already
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        elif external.selector.covered_by([p.selector for p in made]):\n',
+    '        elif made:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: call a record redundant where an Application runs it anywhere" test_dashboard_placement \
+  test_records_in_use_are_not_stale \
+  test_a_clean_tree_names_every_root_and_record
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if not base.reaches_wherever(root)\n',
+    '        if False\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: pass a root landing past the full tier" test_dashboard_placement \
+  test_a_root_landing_past_base \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        for key in sorted(ours & theirs)\n',
+    '        for key in sorted(set(ours) & set())\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: pass one object two roots deliver to one cluster" test_dashboard_placement \
+  test_an_object_two_roots_deliver_to_one_cluster \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if not one.selector.meet(other.selector).empty\n',
+    '        if True\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: fail one object in two roots that share no cluster" test_dashboard_placement \
+  test_one_object_in_two_roots_that_share_no_cluster
 res $F
 
 edit $F <<'PY'
@@ -6917,6 +7163,21 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
+    '                fields = [ra.template_fields(gen, el) for el in gen.elements] or [{}]\n',
+    '                fields = [dict(el) for el in gen.elements] or [{}]\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: name an Application by a field the cluster sets" test_dashboard_placement \
+  test_a_name_the_cluster_sets_is_not_read_from_the_element
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
     '                    name = ra.application_name(path.name, template.get("name"), each)\n',
     '                    name = path.stem\n',
     1,
@@ -6947,15 +7208,31 @@ edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace(
-    '        d for d in yaml.safe_load_all(proc.stdout) if isinstance(d, dict) and d.get("kind") in HELD\n',
-    '        d for d in yaml.safe_load_all(proc.stdout) if isinstance(d, dict)\n',
+    '    return [d for d in yaml.safe_load_all(proc.stdout) if isinstance(d, dict)]\n',
+    '    return [d for d in yaml.safe_load_all(proc.stdout) if isinstance(d, dict) and d.get("kind") in HELD]\n',
     1,
 )
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "placement: read every kind a root renders" test_dashboard_placement \
-  test_only_boards_and_rule_groups_are_read
+rejects "placement: read a root's boards and rule groups alone" test_dashboard_placement \
+  test_every_object_the_root_builds_is_read
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '        if d.get("kind") in HELD\n',
+    '        if d.get("kind")\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: hold every kind a root renders to a system" test_dashboard_placement \
+  test_a_clean_tree_names_every_root_and_record \
+  test_roots_rendering_nothing_held_stop_the_gate
 res $F
 
 edit $F <<'PY'
@@ -7015,7 +7292,67 @@ assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "placement: pass a run with findings" test_dashboard_placement \
-  test_a_finding_fails_the_run
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    failures = beyond(roots, base) + claimed_twice(delivered)\n',
+    '    failures = claimed_twice(delivered)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: run without holding a root to the full tier" test_dashboard_placement \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    failures = beyond(roots, base) + claimed_twice(delivered)\n',
+    '    failures = beyond(roots, base)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: run without holding an object to one root" test_dashboard_placement \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    failures += [p for held in objects for p in problems(held, base, apps)] + stale(objects, apps)\n',
+    '    failures += stale(objects, apps)\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: run without holding an object to its systems" test_dashboard_placement \
+  test_each_kind_of_finding_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    failures += [p for held in objects for p in problems(held, base, apps)] + stale(objects, apps)\n',
+    '    failures += [p for held in objects for p in problems(held, base, apps)]\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "placement: run without holding the records to their use" test_dashboard_placement \
+  test_each_kind_of_finding_fails_the_run
 res $F
 
 # The routing gate across roots: a rule group is matched against the tree on its
@@ -7058,6 +7395,21 @@ p.write_text(m)
 PY
 rejects "alert routes: pass a contact point where the tree reaches further" test_alert_severity_routes \
   test_a_contact_point_where_the_tree_does_not_reach_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    '    for delivering in every:\n',
+    '    for delivering in roots:\n',
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: read only the roots with an alerting directory" test_alert_severity_routes \
+  test_a_rule_group_in_a_root_with_no_alerting_directory_is_reported
 res $F
 
 # The burn-rate gate across roots: a rule's objective is a panel delivered
