@@ -6739,12 +6739,16 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('        if operator in (EQUAL, REGEX)\n', '', 1)
+m = s.replace(
+    'for label, _, _ in node.get("object_matchers") or []}',
+    'for label, operator, _ in node.get("object_matchers") or [] if operator[0] != "!"}',
+    1,
+)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
-rejects "alert routes: ask every rule for a label a route negates" test_alert_severity_routes \
-  test_a_negated_matcher_asks_no_rule_for_its_label
+rejects "alert routes: pass a route that negates a label" test_alert_severity_routes \
+  test_a_negated_matcher_decides_and_vouches_for_nothing
 res $F
 
 edit $F <<'PY'

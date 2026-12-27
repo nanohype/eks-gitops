@@ -540,14 +540,14 @@ class TheKeysComeFromThePolicy(unittest.TestCase):
         self.assertEqual(gate.routing_keys(node), {"severity"})
         self.assertEqual(gate.matcher_pairs(node), [])
 
-    def test_a_negated_matcher_asks_no_rule_for_its_label(self):
-        """An alert without the label meets it, and it names a value it refuses
-        rather than one it routes."""
+    def test_a_negated_matcher_decides_and_vouches_for_nothing(self):
+        """`service != falco` on the page's route takes Falco's pages off it, so
+        a tree that negates a label fails on every rule carrying it."""
         for operator in ("!=", "!~"):
             with self.subTest(operator=operator):
-                node = {"receiver": "r", "object_matchers": [["sent_by", operator, "alpha"]]}
+                node = {"receiver": "r", "object_matchers": [["service", operator, "falco"]]}
                 self.assertEqual(gate.refused_matchers(node), [])
-                self.assertEqual(gate.routing_keys(node), set())
+                self.assertEqual(gate.routing_keys(node), {"service"})
                 self.assertEqual(gate.matcher_pairs(node), [])
 
 

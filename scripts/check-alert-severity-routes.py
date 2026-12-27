@@ -88,11 +88,9 @@ POLICY = "GrafanaNotificationPolicy"
 CONTACT_POINT = "GrafanaContactPoint"
 ALERTING_KINDS = (RULE_GROUP, POLICY, CONTACT_POINT)
 
-# The operators a matcher may carry, as Grafana's API reads them. An alert
-# without the label meets the two that negate, so only the other two ask a rule
-# to carry it.
-EQUAL, REGEX = "=", "=~"
-OPERATORS = (EQUAL, "!=", REGEX, "!~")
+# The operators a matcher may carry, as Grafana's API reads them.
+EQUAL = "="
+OPERATORS = (EQUAL, "!=", "=~", "!~")
 
 
 def under_root(path: pathlib.Path) -> str:
@@ -232,13 +230,12 @@ def matcher_pairs(route: dict) -> list[tuple[str, str]]:
 
 
 def routing_keys(route: dict) -> set[str]:
-    """The label keys the tree asks an alert to carry, matched exactly or by regex."""
-    return {
-        label
-        for node in routes_of(route)
-        for label, operator, _ in node.get("object_matchers") or []
-        if operator in (EQUAL, REGEX)
-    }
+    """The label keys the tree makes decisions on, whatever the operator.
+
+    A negated matcher decides too: `service != falco` on the page's route takes
+    Falco's pages off it, and names no value it routes.
+    """
+    return {label for node in routes_of(route) for label, _, _ in node.get("object_matchers") or []}
 
 
 def rule_labels(doc: dict):
