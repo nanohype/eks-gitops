@@ -35,13 +35,12 @@
 #
 # What neither objective sees: a request that never reaches the extproc, with
 # the Envoy proxy down or a listener refusing it, records nothing and spends no
-# budget. The proxy's own request metrics would count it, and each proxy pod is
-# annotated for scraping, but the tenant-ingress NetworkPolicy the operator
-# writes into each Platform namespace admits metrics scrapes from the
-# monitoring namespace alone, and the node agent scrapes from otel-agent. The
-# operator chart's networkPolicy.tenantMetricsScrapers widens that once a
-# release carries it, and this catalog does not set it; until it does, these
-# objectives cover the requests the gateway serves and no more.
+# budget. The proxy's own request metrics count it: each proxy pod is annotated
+# for scraping, and the tenant-ingress NetworkPolicy the operator writes into
+# each Platform namespace admits the node agent to the port it serves them on
+# (networkPolicy.tenantMetricsScrapers in addons/ai-platform/operator/
+# values.yaml). No rule here reads them, so these objectives cover the requests
+# the gateway serves and no more.
 #
 # This root, dashboards/agent-platform, lands only where the agent platform is
 # enabled, which is where the AI-platform stack, and so the gateway, is

@@ -411,6 +411,17 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   embedding model, so a route to either carries none. Nor does a route whose
   stored guardrailRef names no numbered version. The gateway's
   `GuardrailUnenforced` condition names each such route, and no alert reads it.
+- **Denial of service (the operator unwatched)** — the operator's latency
+  alerts, its budget and guardrail read alerts and its absence page
+  (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)
+  read what the node agent scrapes from the operator's `:8080`. The operator
+  chart's CiliumNetworkPolicy admits that port from the pods this catalog names
+  and no others (`addons/ai-platform/operator/values.yaml:"metricsScrapers: - namespace: otel-agent"`),
+  so an agent whose labels drifted from that list would be refused, and the
+  absence page would say so. The operator admits the same pods to every
+  Platform's namespace, on port 19001 and a port named metrics alone
+  (`addons/ai-platform/operator/values.yaml:"ports: [19001, metrics]"`), and
+  nothing pages when one of those scrapes stops.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
