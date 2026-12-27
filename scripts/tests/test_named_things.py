@@ -518,13 +518,69 @@ class ReadmeTree(unittest.TestCase):
         self.assertEqual(gate.tree_failures(tree, relative), [])
 
 
+class AgentsAddonList(unittest.TestCase):
+    """AGENTS.md's list of what each addon category holds, against the tree."""
+
+    TRACKED = [
+        "addons/net/cilium/values.yaml",
+        "addons/net/dns/base/kustomization.yaml",
+        "addons/sec/falco/values.yaml",
+        "addons/README.md",
+        "addons/sec/notes.md",
+    ]
+
+    def test_the_list_under_its_heading(self):
+        text = (
+            "# Title\n\n```\n## What this repo gives you\n- **`addons/x/`** — y\n```\n\n"
+            "## What this repo gives you\n\nProse.\n\n"
+            "- **`addons/net/`** — cilium, dns (the CNI and its DNS)\n"
+            "```\n- **`addons/fenced/`** — z\n```\n"
+            "- **`apps/`** — not a category\n"
+            "- **`addons/sec/`** — falco\n\n## Next\n\n- **`addons/late/`** — w\n"
+            "\n## What this repo gives you\n\n- **`addons/again/`** — v\n"
+        )
+        self.assertEqual(gate.addon_list(text), [("net", ["cilium", "dns"]), ("sec", ["falco"])])
+        self.assertIsNone(gate.addon_list("## What this repo gives you\n\nNo list.\n"))
+        self.assertIsNone(gate.addon_list("- **`addons/net/`** — cilium\n"))
+
+    def test_a_list_naming_every_addon_once(self):
+        listed = [("net", ["dns", "cilium"]), ("sec", ["falco"])]
+        self.assertEqual(gate.addon_list_failures(listed, self.TRACKED), [])
+
+    def test_where_the_list_and_the_tree_differ(self):
+        listed = [
+            ("net", ["cilium", "cilium", "ntp"]),
+            ("gone", ["x"]),
+            ("net", ["dns"]),
+        ]
+        self.assertEqual(
+            gate.addon_list_failures(listed, self.TRACKED),
+            [
+                "AGENTS.md: its addon list names `cilium` twice under `addons/net/`",
+                "AGENTS.md: its addon list names `ntp` under `addons/net/`, which git tracks "
+                "nothing under",
+                "AGENTS.md: its addon list leaves out `addons/net/dns/`",
+                "AGENTS.md: its addon list names `addons/gone/`, which git tracks no addon under",
+                "AGENTS.md: its addon list names `addons/net/` twice",
+                "AGENTS.md: its addon list leaves out `addons/sec/`",
+            ],
+        )
+
+    def test_agents_lists_every_addon_it_ships(self):
+        listed = gate.addon_list((REPO / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIsNotNone(listed)
+        relative = [p.relative_to(REPO).as_posix() for p in gate.tracked_files(REPO)]
+        self.assertEqual(gate.addon_list_failures(listed or [], relative), [])
+
+
 class Main(unittest.TestCase):
     """main() over a tree git tracks: the floors, and the exit status a run earns."""
 
     TREE = (
-        "\n## Directory Structure\n\n```\nfixture/\n├── scripts/\n│   └── gate.py\n"
-        "└── Taskfile.yaml\n```\n"
+        "\n## Directory Structure\n\n```\nfixture/\n├── addons/\n│   └── net/{dns}/\n"
+        "├── scripts/\n│   └── gate.py\n└── Taskfile.yaml\n```\n"
     )
+    AGENTS = "# Agents\n\n## What this repo gives you\n\n- **`addons/net/`** — dns\n"
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -534,12 +590,15 @@ class Main(unittest.TestCase):
         )
         (self.root / "scripts").mkdir()
         (self.root / "scripts" / "gate.py").write_text("BANDS = {}\n")
+        (self.root / "addons" / "net" / "dns").mkdir(parents=True)
+        (self.root / "addons" / "net" / "dns" / "values.yaml").write_text("{}\n")
+        (self.root / "AGENTS.md").write_text(self.AGENTS)
         (self.root / "README.md").write_text(
             'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n' + self.TREE
         )
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.floors = mock.patch.multiple(
-            gate, MIN_DOCS=1, MIN_REFS=2, MIN_QUOTES=1, MIN_TREE_PATHS=3
+            gate, MIN_DOCS=2, MIN_REFS=3, MIN_QUOTES=1, MIN_TREE_PATHS=6
         )
         self.floors.start()
 
@@ -558,8 +617,10 @@ class Main(unittest.TestCase):
         code, out = self.run_gate()
         self.assertEqual(code, 0, out)
         self.assertIn(
-            "all 2 reference(s) across 1 document(s) resolve, 1 of them quoted citations, and "
-            "README.md's directory tree names 3 tracked path(s)",
+            "all 3 reference(s) across 2 document(s) resolve, 1 of them quoted citations, and "
+            "README.md's directory tree names 6 tracked path(s), with every subdirectory "
+            "wherever it lists a directory's contents, and AGENTS.md's addon list names all 1 "
+            "addon(s) in its 1 categories",
             out,
         )
 
@@ -572,10 +633,31 @@ class Main(unittest.TestCase):
         self.assertIn("README.md has no fenced block under '## Directory Structure'", out)
 
     def test_a_tree_the_parser_stopped_reading_cannot_be_checked(self):
-        with mock.patch.object(gate, "MIN_TREE_PATHS", 4):
+        with mock.patch.object(gate, "MIN_TREE_PATHS", 7):
             code, out = self.run_gate()
         self.assertEqual(code, 2, out)
-        self.assertIn("read only 3 path(s) out of README.md's directory tree", out)
+        self.assertIn("read only 6 path(s) out of README.md's directory tree", out)
+
+    def test_an_agents_file_without_its_list_cannot_be_checked(self):
+        (self.root / "AGENTS.md").write_text(
+            "# Agents\n\n## What this repo gives you\n\nThe gate is `scripts/gate.py`.\n"
+        )
+        code, out = self.run_gate()
+        self.assertEqual(code, 2, out)
+        self.assertIn("AGENTS.md has no addon list under '## What this repo gives you'", out)
+
+    def test_a_list_that_left_an_addon_out_fails_the_run(self):
+        (self.root / "addons" / "net" / "ntp").mkdir()
+        (self.root / "addons" / "net" / "ntp" / "values.yaml").write_text("{}\n")
+        (self.root / "README.md").write_text(
+            'Run `task docs`. The bands are `scripts/gate.py:"BANDS = {}"`.\n'
+            + self.TREE.replace("net/{dns}/", "net/{dns,ntp}/")
+        )
+        code, out = self.run_gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn("AGENTS.md's addon list differs from the tracked tree in 1 place(s)", out)
+        self.assertIn("its addon list leaves out `addons/net/ntp/`", out)
+        self.assertNotIn("directory tree differs", out)
 
     def test_a_tree_that_left_a_directory_out_fails_the_run(self):
         (self.root / "docs").mkdir()
@@ -621,16 +703,16 @@ class Main(unittest.TestCase):
         self.assertIn("read only 1 quoted citation(s), fewer than the 2", out)
 
     def test_too_few_references_cannot_pass(self):
-        with mock.patch.object(gate, "MIN_REFS", 3):
+        with mock.patch.object(gate, "MIN_REFS", 4):
             code, out = self.run_gate()
         self.assertEqual(code, 2, out)
-        self.assertIn("extracted only 2 reference(s)", out)
+        self.assertIn("extracted only 3 reference(s)", out)
 
     def test_too_few_documents_cannot_pass(self):
-        with mock.patch.object(gate, "MIN_DOCS", 2):
+        with mock.patch.object(gate, "MIN_DOCS", 3):
             code, out = self.run_gate()
         self.assertEqual(code, 2, out)
-        self.assertIn("found 1 markdown file(s), fewer than the 2", out)
+        self.assertIn("found 2 markdown file(s), fewer than the 3", out)
 
     def test_a_taskfile_with_no_targets_cannot_pass(self):
         (self.root / "Taskfile.yaml").write_text("version: '3'\n")
