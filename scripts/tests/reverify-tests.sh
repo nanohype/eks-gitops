@@ -6472,6 +6472,20 @@ rejects "dashboard roots: read reaching every cluster the wrong way round" test_
   test_base_lands_everywhere_the_others_do
 res $F
 
+# kustomize writes a matcher's = unquoted, and loading the module is what lets
+# every gate that reads a root's render past it.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    "tag:yaml.org,2002:value",\n', '    "tag:yaml.org,2002:unused",\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: leave a plain = to PyYAML" test_dashboard_roots \
+  test_a_plain_equals_is_a_string
+res $F
+
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
@@ -6649,20 +6663,6 @@ rejects "dashboard roots: read In without values, or Exists with them" test_dash
   test_an_expression_kubernetes_would_not_read_is_refused
 res $F
 
-# kustomize writes a matcher's = unquoted, and loading the module is what lets
-# every gate that reads a root's render past it.
-
-edit $F <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace('    "tag:yaml.org,2002:value",\n', '    "tag:yaml.org,2002:unused",\n', 1)
-assert m != s, "mutation did not land"
-p.write_text(m)
-PY
-rejects "dashboard roots: leave a plain = to PyYAML" test_dashboard_roots \
-  test_a_plain_equals_is_a_string
-res $F
-
 # The routing gate across roots: a rule group is matched against the tree on its
 # own cluster, and a route against the contact points there.
 F=scripts/check-alert-severity-routes.py
@@ -6676,33 +6676,6 @@ p.write_text(m)
 PY
 rejects "alert routes: pass rules where the routing tree does not land" test_alert_severity_routes \
   test_rules_where_the_tree_does_not_land_are_reported
-res $F
-
-edit $F <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace(
-    "        if not policy_root.reaches_wherever(group_root):\n",
-    "        if not group_root.reaches_wherever(policy_root):\n",
-    1,
-)
-assert m != s, "mutation did not land"
-p.write_text(m)
-PY
-rejects "alert routes: hold the tree to the rules' reach the wrong way round" test_alert_severity_routes \
-  test_rules_where_the_tree_lands_pass \
-  test_rules_where_the_tree_does_not_land_are_reported
-res $F
-
-edit $F <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        if not point_root.reaches_wherever(policy_root):\n", "        if False:\n", 1)
-assert m != s, "mutation did not land"
-p.write_text(m)
-PY
-rejects "alert routes: pass a contact point where the tree reaches further" test_alert_severity_routes \
-  test_a_contact_point_where_the_tree_does_not_reach_is_reported
 res $F
 
 # The matchers themselves: Grafana applies a tree whole or refuses it whole, so
@@ -6783,6 +6756,35 @@ p.write_text(m)
 PY
 rejects "alert routes: let a pattern vouch for a value" test_alert_severity_routes \
   test_a_regex_matcher_routes_its_key_but_vouches_for_no_value
+res $F
+
+# Where the rules, the tree and the contact points land.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(
+    "        if not policy_root.reaches_wherever(group_root):\n",
+    "        if not group_root.reaches_wherever(policy_root):\n",
+    1,
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: hold the tree to the rules' reach the wrong way round" test_alert_severity_routes \
+  test_rules_where_the_tree_lands_pass \
+  test_rules_where_the_tree_does_not_land_are_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not point_root.reaches_wherever(policy_root):\n", "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass a contact point where the tree reaches further" test_alert_severity_routes \
+  test_a_contact_point_where_the_tree_does_not_reach_is_reported
 res $F
 
 # The burn-rate gate across roots: a rule's objective is a panel delivered
