@@ -10,6 +10,14 @@
 # scrape is plaintext and unauthenticated. If that job stops, these rules read no
 # data, and OperatorMetricsAbsent below pages for it.
 #
+# Each ratio divides by its reconcile rate filtered to positive,
+# `(sum(rate(...)) > 0)`: a window with no reconciles has no ratio, and a window
+# with any has its true one, however few. These rules carry no minimum-traffic
+# gate, because an operator with one tenant may reconcile only on that tenant's
+# five-minute tick. A five-minute window is then empty between ticks, so the
+# fast burn's reads `or vector(1)`: an empty window leaves the hour to decide.
+# Without it the page would clear and come back with each tick.
+#
 # Grafana-managed, evaluated by Amazon Managed Grafana against AMP. Operator chart
 # 0.7.6 ships no PrometheusRule: the operator repository keeps its alert rules
 # here, since this stack runs no Prometheus ruler to evaluate one.
@@ -54,7 +62,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1h])), 0.001))) / 0.01 > bool 14.4) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[5m])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[5m])), 0.001))) / 0.01 > bool 14.4)"
+            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1h])) > 0))) / 0.01 > bool 14.4) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[5m])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[5m])) > 0))) / 0.01 > bool 14.4 or vector(1))"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 3600, to: 0}
@@ -99,7 +107,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])), 0.001))) / 0.01 > bool 6) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30m])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30m])), 0.001))) / 0.01 > bool 6)"
+            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])) > 0))) / 0.01 > bool 6) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30m])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30m])) > 0))) / 0.01 > bool 6)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 21600, to: 0}
@@ -144,7 +152,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1d])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1d])), 0.001))) / 0.01 > bool 3) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[2h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[2h])), 0.001))) / 0.01 > bool 3)"
+            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1d])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1d])) > 0))) / 0.01 > bool 3) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[2h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[2h])) > 0))) / 0.01 > bool 3)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 86400, to: 0}
@@ -189,7 +197,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[3d])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[3d])), 0.001))) / 0.01 > bool 1) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])), 0.001))) / 0.01 > bool 1)"
+            expr: "((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[3d])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[3d])) > 0))) / 0.01 > bool 1) * ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])) > 0))) / 0.01 > bool 1)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 259200, to: 0}
@@ -234,7 +242,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / clamp_min(sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])), 0.001)"
+            expr: "sum(rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / (sum(rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])) > 0)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 900, to: 0}

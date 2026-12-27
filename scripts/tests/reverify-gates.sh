@@ -632,6 +632,21 @@ run nonzero "burn-rate-budgets: the panel measuring the objective stops shipping
   ./scripts/check-burn-rate-budgets.py
 res $F
 
+# A floor under a rate replaces it in a quiet window, and the ratio then reads
+# wrong while the rule parses, evaluates and passes its tests at real traffic.
+F=dashboards/hub/alerting/portal.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"/ \((sum\(rate\(portal_http_request_duration_seconds_count\[1h\]\)\)) > 0\)", r"/ clamp_min(\1, 0.001)", s, count=1)
+assert n==1, f"{n} positive-filtered 1h denominators"
+p.write_text(m)
+print("   portal.yaml: the fast burn's 1h denominator floored at 0.001/s")
+PYR
+run 1 "rate denominators: a ratio divides by a floored rate" \
+  ./scripts/check-rate-denominators.py
+res $F
+
 # The two states a rule takes when its query cannot be judged. Each is one word
 # on the rule, every query and threshold around it unchanged, so the rule still
 # fires in each of its tests; what moves is what an empty or a failed query does

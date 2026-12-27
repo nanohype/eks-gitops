@@ -143,3 +143,74 @@ tests:
     alerts:
       - at: 2h10m
         firing: []
+
+  # Low traffic. Each ratio divides by its reconcile rate filtered to positive,
+  # so a window with any reconciles has its true ratio however few there are,
+  # and one with none has no ratio. Floored at 0.001/s instead, a reconcile
+  # every half hour would read as 44% slow over the hour, and each empty
+  # five-minute window as 100% slow.
+  - rule: agent-operator-fast-burn
+    name: one tenant's slow five-minute ticks page through the empty windows between them, and the first fast one clears it
+    step: 1m
+    series:
+      # Ten fast reconciles before the load, then one at 3m and every five
+      # minutes after, slow until the one at 23m. The five-minute window holds
+      # none at 7m, 12m, 17m, 22m and 27m.
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="tenant",le="1"} 10x22 11x4 12x4'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="tenant"} 10x2 11x4 12x4 13x4 14x4 15x4 16x4'
+    alerts:
+      - at: 4m
+        firing: []
+      - at: 5m
+        firing:
+          - {}
+      - at: 17m
+        firing:
+          - {}
+      - at: 22m
+        firing:
+          - {}
+      - at: 23m
+        firing: []
+      - at: 27m
+        firing: []
+
+  - rule: agent-operator-fast-burn
+    name: a reconcile every half hour, every one inside a second, pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0x29 1x29 2x29 3x29'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0x29 1x29 2x29 3x29'
+    alerts:
+      - at: 1h59m
+        firing: []
+
+  - rule: agent-operator-slow-burn
+    name: a reconcile every half hour, every one inside a second, pages nobody
+    step: 10m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0x2 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0x2 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2'
+    alerts:
+      - at: 6h50m
+        firing: []
+
+  - rule: agent-operator-ticket-burn-1d
+    name: a reconcile every half hour, every one inside a second, files no ticket
+    step: 30m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+1x52'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+1x52'
+    alerts:
+      - at: 26h
+        firing: []
+
+  - rule: agent-operator-ticket-burn-3d
+    name: a reconcile every half hour, every one inside a second, files no ticket
+    step: 30m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+1x150'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+1x150'
+    alerts:
+      - at: 75h
+        firing: []

@@ -189,6 +189,11 @@ tasks:
       - cd scripts/promrules && go test ./...
       - ./scripts/check-alert-rule-tests.py
 
+  validate:rate-denominators:
+    desc: "Rate denominator gate — no ratio in a rule or on a board divides by a rate floored with clamp_min, which reads a quiet window wrong"
+    cmds:
+      - ./scripts/check-rate-denominators.py
+
   validate:empty-corpus:
     desc: "Vacuity gate — no gate reports success over a corpus that is not there"
     cmds:
@@ -398,6 +403,7 @@ tasks:
       - validate:gate-controls
       - validate:alert-severity-routes
       - validate:alert-rule-tests
+      - validate:rate-denominators
       - validate:empty-corpus
       - validate:named-things
       - validate:ai-config

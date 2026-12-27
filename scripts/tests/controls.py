@@ -141,6 +141,10 @@ MARKER = "zzcontrolzz"
 # most specific thing that rejection prints.
 IDENTIFIES["check-ai-config.py"] = f"route '{MARKER}'"
 
+# The rate-denominator gate reads each root's kustomize render too, and names
+# the rule group or board an expression sits in rather than its file.
+IDENTIFIES["check-rate-denominators.py"] = "GrafanaAlertRuleGroup/portal-slo"
+
 # Gates whose default invocation resolves a remote chart, registry or API. A
 # control for one of these would need the network, which the testing standard
 # forbids in the default run.
@@ -611,6 +615,22 @@ def m_burn_rate_budgets(root):
     )
 
 
+def m_rate_denominators(root):
+    """Floor the portal's fast-burn denominator.
+
+    The rule still parses, evaluates and passes its tests at any real traffic.
+    The floor replaces the rate only in a window quieter than 3.6 requests an
+    hour, and the ratio then reads wrong.
+    """
+    return _sub(
+        root,
+        "dashboards/hub/alerting/portal.yaml",
+        "/ (sum(rate(portal_http_request_duration_seconds_count[1h])) > 0)",
+        "/ clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
+        marker="clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
+    )
+
+
 def m_secret_store_refs(root):
     """Typo the store in the chart source that does not parse as YAML.
 
@@ -811,6 +831,10 @@ CONTROLS = {
     "check-burn-rate-budgets.py": (
         "a summary claiming a budget its expression does not spend",
         m_burn_rate_budgets,
+    ),
+    "check-rate-denominators.py": (
+        "a ratio dividing by a rate floored with clamp_min",
+        m_rate_denominators,
     ),
     "check-secret-store-refs.py": (
         "a reference to a store the catalog does not declare",
