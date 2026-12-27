@@ -22,6 +22,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
   name: kyverno
+  annotations:
+    nanohype.dev/system: kyverno
 spec:
   instanceSelector:
     matchLabels:

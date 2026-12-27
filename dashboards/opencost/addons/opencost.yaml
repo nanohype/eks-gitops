@@ -7,6 +7,7 @@ metadata:
     # What id 22208 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
     nanohype.dev/grafana-com-title: "OpenCost / Overview"
+    nanohype.dev/system: opencost
 spec:
   instanceSelector:
     matchLabels:

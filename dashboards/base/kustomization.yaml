@@ -34,7 +34,9 @@ resources:
   # dashboards/hub (the portal and the vend pipeline), dashboards/agent-platform
   # (the eks-agent-platform operator and what it runs), dashboards/falco (Falco),
   # dashboards/spokes (the other systems every spoke runs and the hub does not),
-  # dashboards/velero and dashboards/opencost.
+  # dashboards/velero and dashboards/opencost. Each board and group names the
+  # Applications it reads in its nanohype.dev/system annotation, and
+  # scripts/check-dashboard-placement.py holds its root to where those land.
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - platform/kubernetes-cluster.yaml

@@ -97,7 +97,7 @@ patch nothing, because a development cluster's tenants are tenants. `task valida
 fails an overlay that renders it at anything but Deny.
 
 ### Adding a board or an alert rule group
-`applicationsets/dashboards.yaml` delivers one kustomize root per generator, and a board or rule group goes in the root that lands where the system it reads runs. One for a system every full-tier cluster runs goes in `dashboards/base/`. One for a system that runs on some clusters only goes in a root that lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, `dashboards/falco/` for Falco, `dashboards/spokes/` for the other systems every spoke runs and the hub does not, `dashboards/velero/` where Velero keeps backups and `dashboards/opencost/` where managed monitoring is enabled. Elsewhere a board charts nothing, and an `absent()` rule pages for a system that is not there. The alert gates read every root, and fail one that lands where the routing tree in `dashboards/base` does not.
+`applicationsets/dashboards.yaml` delivers one kustomize root per generator, and a board or rule group goes in the root that lands where the system it reads runs. One for a system every full-tier cluster runs goes in `dashboards/base/`. One for a system that runs on some clusters only goes in a root that lands just there: `dashboards/hub/` for the portal and the vend pipeline, `dashboards/agent-platform/` for eks-agent-platform, `dashboards/falco/` for Falco, `dashboards/spokes/` for the other systems every spoke runs and the hub does not, `dashboards/velero/` where Velero keeps backups and `dashboards/opencost/` where managed monitoring is enabled. Elsewhere a board charts nothing, and an `absent()` rule pages for a system that is not there. Each board and group names the Applications whose series it reads in its `nanohype.dev/system` annotation, comma-separated and named as the sync-wave tables name them. `scripts/check-dashboard-placement.py` fails a root that lands where one of them does not run, or misses a full-tier cluster running them all; a system this catalog does not install is recorded in its `EXTERNAL`. The alert gates read every root too, and fail one that lands where the routing tree in `dashboards/base` does not.
 
 ## Validation Commands
 
@@ -135,6 +135,7 @@ task validate:secret-store-refs    # Every secret-store reference names the one 
 task validate:directory-manifest-size # Every directory-source Application fits the repo-server's combined-manifest ceiling
 task validate:lb-scheme-inputs     # Every input the AWS LB Controller decides a scheme on is one the injection policy reads
 task validate:dashboards           # grafana.com dashboards exist at their pinned revision and are AMG-saveable
+task validate:dashboard-placement  # Every board and alert rule group lands where the systems it reads run, and on every full-tier cluster running them
 task validate:athena-panel-columns # Every column a CUR panel names is one the export delivers
 task validate:alert-rule-tests     # Every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else
 task validate:fork-safety          # No hardcoded catalog repoURL in applied ApplicationSets (report-only locally)
@@ -151,7 +152,7 @@ task validate:image-vulnerabilities # Every fixed CRITICAL in a rendered image i
 `task validate` runs the structural gates (lint, typecheck, kustomize build, helm-render,
 ApplicationSet schema, sync-wave ordering, render determinism, values keys, disruption budgets,
 Cilium policies, node images, appset render, policy-admission,
-the policies' match conditions, pod security, the Druid runtime, secret-store references, directory-source sizes,
+the policies' match conditions, pod security, the Druid runtime, secret-store references, directory-source sizes, board placement,
 load-balancer scheme inputs,
 the alert rule tests, dashboards, fork-safety, workflow account-id masking). CI runs those plus
 several gates that have **no local `task` target**, and one that has a target

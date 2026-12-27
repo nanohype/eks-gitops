@@ -349,6 +349,24 @@ class ReachesWherever(unittest.TestCase):
             with self.subTest(name):
                 self.assertIs(mine.reaches_wherever(theirs), expected)
 
+    def test_two_selectors_meet_where_both_select(self):
+        both = roots.Selector(FULL).meet(roots.Selector({}, (env("NotIn", "hub"),)))
+        self.assertEqual(both, roots.Selector(FULL, (env("NotIn", "hub"),)))
+        self.assertTrue(both.reaches_wherever(root(FULL, env("NotIn", "hub")).selector))
+        self.assertFalse(both.reaches_wherever(roots.Selector(FULL)))
+        self.assertTrue(roots.Selector(FULL).reaches_wherever(both))
+
+    def test_a_label_two_selectors_require_apart_meets_on_no_cluster(self):
+        apart = roots.Selector(HUB).meet(roots.Selector({"environment": "staging"}))
+        self.assertEqual(
+            apart,
+            roots.Selector(FULL, (env("In", "hub"), env("In", "staging"))),
+        )
+        self.assertTrue(roots.Selector({"environment": "production"}).reaches_wherever(apart))
+        self.assertEqual(
+            apart.where(), "environment in (hub), environment in (staging), observability/tier=full"
+        )
+
     def test_how_a_root_is_named(self):
         self.assertEqual(self.HUB_ROOT.name, "dashboards/hub")
         self.assertEqual(self.HUB_ROOT.alerting, REPO / "dashboards" / "hub" / "alerting")

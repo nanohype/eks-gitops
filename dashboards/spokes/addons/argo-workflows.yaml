@@ -7,6 +7,7 @@ metadata:
     # What id 13927 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
     nanohype.dev/grafana-com-title: "ArgoWorkflow Metrics"
+    nanohype.dev/system: argo-workflows
 spec:
   instanceSelector:
     matchLabels:
