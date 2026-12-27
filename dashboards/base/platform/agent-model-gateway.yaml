@@ -76,7 +76,7 @@ spec:
           },
           "targets": [
             {
-              "expr": "1 - (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0))",
+              "expr": "1 - ((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0))",
               "instant": true
             }
           ],
@@ -118,7 +118,7 @@ spec:
           },
           "targets": [
             {
-              "expr": "clamp_min(1 - ((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0)) / 0.005), 0)",
+              "expr": "clamp_min(1 - (((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0)) / 0.005), 0)",
               "instant": true
             }
           ],
@@ -160,7 +160,7 @@ spec:
           },
           "targets": [
             {
-              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > 0)) / 0.005",
+              "expr": "((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > 0)) / 0.005",
               "instant": true
             }
           ],
@@ -202,7 +202,7 @@ spec:
           },
           "targets": [
             {
-              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > 0)) / 0.005",
+              "expr": "((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > 0)) / 0.005",
               "instant": true
             }
           ],
