@@ -8189,6 +8189,61 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    problems = arrow_problems(label, body) if statement.drawn else []\n', '    problems: list[str] = []\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: leave the diagram's arrows unread" test_sync_waves \
+  test_arrows_that_run_another_way_than_the_nodes_are_written
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if (a, b) not in written\n', '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass an arrow the written order does not hold" test_sync_waves \
+  test_arrows_that_run_another_way_than_the_nodes_are_written
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if (a, b) not in arrows\n', '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass two nodes no arrow joins" test_sync_waves \
+  test_arrows_that_run_another_way_than_the_nodes_are_written
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            problems.append(f"{label}: \'{line.strip()}\' is not nodes joined by arrows")\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: skip an arrow it cannot read" test_sync_waves \
+  test_arrows_in_a_shape_nothing_reads
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    if statement.drawn:\n', '    if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a diagram's comments as drawn" test_sync_waves \
+  test_arrows_chained_on_one_line_and_comments_beside_them
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace("    for key in stated if statement.ordered else ():\n",
               "    for key in stated:\n", 1)
 assert m != s, "mutation did not land"

@@ -739,11 +739,12 @@ class OfflineAssertions(unittest.TestCase):
             ("a.yaml", "operations", "velero", 0),
             ("a.yaml", "", "mystery", 7),
             ("a.yaml", "nowhere", "thing", 7),
-            ("a.yaml", "operations", "keda", 40),
+            ("a.yaml", "operations", "keda", sw.BANDS["operations"][0]),
         ]
         problems, out, _ = quiet(sw.band_problems, apps)
         self.assertEqual(len(problems), 3)
-        self.assertIn("velero wave 0 outside operations band [40, 44]", problems[0])
+        lo, hi = sw.BANDS["operations"]
+        self.assertIn(f"velero wave 0 outside operations band [{lo}, {hi}]", problems[0])
         self.assertIn("cannot classify addon 'mystery'", problems[1])
         self.assertIn("category 'nowhere' has no documented wave band", problems[2])
         self.assertIn("documented exception", out)
@@ -1039,6 +1040,44 @@ class BandStatements(unittest.TestCase):
         shared = (("late (5-9)", "gateway-crds (6)"), ("gateway-api CRDs (6)", "late (5-9)"))
         self.assertEqual(self.problems(0, *shared), [])
         self.assertTrue(self.TEXTS[1].index("- net") < self.TEXTS[1].index("- base"))
+
+    def test_arrows_that_run_another_way_than_the_nodes_are_written(self):
+        for new, problems in (
+            (
+                "D[Wave 20: End] --> C",
+                [
+                    "DOC.md draws D --> C, and C is not the node written after D",
+                    "DOC.md draws no arrow from C to D, the node written after it",
+                ],
+            ),
+            (
+                "B --> D[Wave 20: End]",
+                [
+                    "DOC.md draws B --> D, and D is not the node written after B",
+                    "DOC.md draws no arrow from C to D, the node written after it",
+                ],
+            ),
+            (
+                "C --> D[Wave 20: End]\n    D --> A",
+                ["DOC.md draws D --> A, and A is not the node written after D"],
+            ),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, ("C --> D[Wave 20: End]", new)), problems)
+
+    def test_arrows_in_a_shape_nothing_reads(self):
+        self.assertEqual(
+            self.problems(3, ("C --> D[Wave 20: End]", "C -.-> D[Wave 20: End]")),
+            ["DOC.md: 'C -.-> D[Wave 20: End]' is not nodes joined by arrows"],
+        )
+
+    def test_arrows_chained_on_one_line_and_comments_beside_them(self):
+        for old, new in (
+            ("Gateway API CRDs]\n    C --> D", "Gateway API CRDs] --> D"),
+            ("graph LR\n", "flowchart LR\n\n    %% D --> A, Wave 7: Old\n"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, (old, new)), [])
 
     def test_a_statement_that_is_gone_asserts_nothing_and_fails(self):
         self.assertEqual(

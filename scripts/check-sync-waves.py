@@ -69,7 +69,8 @@ Seven assertions:
   G. THE BANDS, RESTATED. Each document in BAND_STATEMENTS states each band and
      exception once, at the range BANDS and EXCEPTIONS give it, and names no
      other. The two that present them as the creation order put none after one
-     created later.
+     created later, and the one that draws it draws an arrow from each node to
+     the next and no other.
 
 THE RECORD AGAINST THE RENDERS
     `--rendered` derives C's edges from what the fleet renders: every Helm unit
@@ -107,6 +108,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import itertools
 import json
 import math
 import pathlib
@@ -1029,7 +1031,8 @@ def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int
 # states twice and a range other than the one here all fail, and so does a
 # statement this check can no longer find, which would otherwise pass by
 # asserting nothing. CLAUDE.md's sentence and the diagram give the bands as the
-# order they are created in, so a band after one created later fails there too.
+# order they are created in, so a band after one created later fails there too,
+# and the diagram's arrows run from each node to the one written after it.
 BAND_RANGE = r"(?P<lo>-?\d+)(?:(?: to |-)(?P<hi>-?\d+))?"
 
 
@@ -1048,6 +1051,8 @@ class BandStatement(NamedTuple):
     band: re.Pattern[str]
     # Whether it presents the bands as the order they are created in.
     ordered: bool = False
+    # Whether it draws that order, as mermaid arrows between its nodes.
+    drawn: bool = False
 
 
 BAND_STATEMENTS = (
@@ -1082,8 +1087,12 @@ BAND_STATEMENTS = (
         re.compile(r"(?:\bWave |/ )([^/\[\](){}\"\n]+)"),
         re.compile(rf"\s*{BAND_RANGE}: (?P<name>.+?)\s*"),
         ordered=True,
+        drawn=True,
     ),
 )
+
+# One end of a mermaid arrow: a node's id, and its text the first time it is drawn.
+NODE = re.compile(r"\s*(\w+)(?:[\[({].*[\])}])?\s*")
 
 # A band's name as the documents write it, lowercased with its spaces as
 # hyphens and any note in parentheses dropped, where that is not its key here.
@@ -1105,10 +1114,41 @@ def _band_text(band: tuple[int, int]) -> str:
     return str(lo) if lo == hi else f"{lo} to {hi}"
 
 
+def arrow_problems(label: str, diagram: str) -> list[str]:
+    """Why the arrows a mermaid `diagram` draws are not one from each node to the
+    node written after it. The arrows are the order a reader sees."""
+    problems: list[str] = []
+    nodes: dict[str, None] = {}
+    arrows: list[tuple[str, str]] = []
+    for line in diagram.splitlines():
+        if re.fullmatch(r"\s*(?:(?:graph|flowchart) \w+\s*)?", line):
+            continue
+        ends = [NODE.fullmatch(end) for end in line.split("-->")]
+        ids = [end[1] for end in ends if end is not None]
+        if len(ids) != len(ends):
+            problems.append(f"{label}: '{line.strip()}' is not nodes joined by arrows")
+            continue
+        nodes |= dict.fromkeys(ids)
+        arrows += itertools.pairwise(ids)
+    written = list(itertools.pairwise(nodes))
+    problems += [
+        f"{label} draws {a} --> {b}, and {b} is not the node written after {a}"
+        for a, b in arrows
+        if (a, b) not in written
+    ]
+    problems += [
+        f"{label} draws no arrow from {a} to {b}, the node written after it"
+        for a, b in written
+        if (a, b) not in arrows
+    ]
+    return problems
+
+
 def band_statement_problems(statement: BandStatement) -> list[str]:
     """Why `statement` differs from BANDS and EXCEPTIONS; empty when it states
     each band and exception once, at its range, names no other, and, where it
-    gives them as the creation order, puts none after one created later."""
+    gives them as the creation order, puts none after one created later and
+    draws no other order."""
     label = _shown(statement.doc)
     if not statement.doc.is_file():
         return [f"{label} does not exist, so its bands cannot be checked"]
@@ -1118,11 +1158,15 @@ def band_statement_problems(statement: BandStatement) -> list[str]:
             f"{label} no longer holds {statement.what}, or writes it in a shape this check "
             f"does not read, so this check asserts nothing about it"
         ]
+    body = found.group(1)
+    if statement.drawn:
+        # A comment is not in the picture, whatever band or arrow it holds.
+        body = re.sub(r"^\s*%%.*$", "", body, flags=re.M)
     expected = {name: (band, "BANDS") for name, band in BANDS.items()}
     expected |= {addon: ((wave, wave), "EXCEPTIONS") for _, addon, wave in sorted(EXCEPTIONS)}
-    problems: list[str] = []
+    problems = arrow_problems(label, body) if statement.drawn else []
     stated: dict[str, tuple[int, int]] = {}
-    for item in statement.items.finditer(found.group(1)):
+    for item in statement.items.finditer(body):
         text = item.group(1) if statement.items.groups else item.group(0)
         band = statement.band.fullmatch(text)
         if band is None:

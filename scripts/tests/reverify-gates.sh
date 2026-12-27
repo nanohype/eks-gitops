@@ -2301,6 +2301,18 @@ PY
 run nonzero "sync waves: the creation order with a band ahead of an earlier one" ./scripts/check-sync-waves.py
 res $F
 
+F=docs/architecture/overview.md; mut $F
+plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"^    (\w+) --> (\w+)(\[Wave [^\n]*Tenants\])$", r"    \2\3 --> \1", s, count=1, flags=re.M)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print(f"   {sys.argv[1]}: the arrow into tenants runs out of it")
+PY
+run nonzero "sync waves: the overview's diagram draws an arrow backwards" ./scripts/check-sync-waves.py
+res $F
+
 F=README.md; mut $F
 plant "$F" <<'PY'
 import pathlib,sys
