@@ -165,6 +165,9 @@ EXPECTED = (
     # The one render of the catalog's own charts, which every renderer of them
     # goes through, the image gates included.
     "test_catalog",
+    # The Kustomize roots every cluster renders alike, which the Taskfile
+    # builds, renders and scans from this derivation.
+    "test_kustomize_roots",
     # Where each dashboards root lands. The three alert gates read every root,
     # and what a rule relies on from another one, from this derivation.
     "test_dashboard_roots",

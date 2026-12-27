@@ -4,7 +4,7 @@ Ask the user which environment to render (development, staging, production, or h
 
 Steps:
 1. Run `task clean` to remove any previous rendered output
-2. Run `task render ENVIRONMENT=<env>` to render all overlays for the chosen environment
+2. Run `task render ENVIRONMENT=<env>` to render the chosen environment's overlays, the roots every cluster renders alike and the catalog charts
 3. List all files in `rendered/` with their sizes
 4. Offer to show the contents of any specific rendered file
 
