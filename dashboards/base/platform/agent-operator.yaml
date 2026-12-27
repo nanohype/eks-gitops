@@ -94,7 +94,7 @@ spec:
           "type": "stat",
           "title": "Reconcile-error fast burn, worst controller (1h)",
           "datasource": "managed-prometheus",
-          "description": "Error-budget burn over 1h, the worst of all controllers. Platforms page at 14.4x (2% of budget in 1h); the other controllers open tickets.",
+          "description": "Error-budget burn over 1h, the worst of all controllers. OperatorReconcilesFailing pages for the operator failing now: Platforms at 14.4x over five minutes, or Platforms or ModelGateways with errors and no pass at all, for 25 minutes. The other controllers open tickets.",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 14.4 } ] } }, "overrides": [] },
           "targets": [
             { "expr": "max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1h])) > 0)) / 0.01", "instant": true }
@@ -105,7 +105,7 @@ spec:
           "type": "stat",
           "title": "Reconcile-error slow burn, worst controller (6h)",
           "datasource": "managed-prometheus",
-          "description": "Error-budget burn over 6h, the worst of all controllers. Platforms page at 6x (5% of budget in 6h); the other controllers open tickets.",
+          "description": "Error-budget burn over 6h, the worst of all controllers. Platforms page at 6x (5% of budget in 6h) while some still pass; the other controllers open tickets.",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 6 } ] } }, "overrides": [] },
           "targets": [
             { "expr": "max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01", "instant": true }
