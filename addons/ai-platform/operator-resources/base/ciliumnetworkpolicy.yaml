@@ -6,8 +6,8 @@
 # agent instead, the otel-agent pod on the operator's node, whose
 # `eks-agent-platform-operator` job (addons/observability/otel-agent/values.yaml)
 # reads /metrics. Under the chart's policy alone Cilium drops that scrape, the
-# operator's SLO panels read nothing, and OperatorMetricsAbsent pages wherever the
-# platform is enabled.
+# operator's SLO panels read nothing, and OperatorMetricsAbsent pages on every
+# full-tier cluster that runs the platform.
 #
 # Cilium allows what any policy selecting a pod allows, so this one adds the
 # agent beside the chart's rule and narrows nothing. It selects the operator by
