@@ -207,6 +207,21 @@ tests:
             node: ip-10-0-0-2
 
   - rule: falco-nodes-unscraped
+    name: a target on another cluster's node of the same name does not hide a node with none
+    step: 1m
+    series:
+      - 'kube_node_info{job="kube-state-metrics",cluster="alpha",node="ip-10-0-0-1"} 1x20'
+      - 'kube_node_info{job="kube-state-metrics",cluster="alpha",node="ip-10-0-0-2"} 1x20'
+      - 'kube_node_info{job="kube-state-metrics",cluster="beta",node="ip-10-0-0-2"} 1x20'
+      - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x20'
+      - 'up{job="falco",namespace="falco",cluster="beta",node="ip-10-0-0-2",pod="falco-b",instance="10.0.0.12:8765"} 1x20'
+    alerts:
+      - at: 20m
+        firing:
+          - cluster: alpha
+            node: ip-10-0-0-2
+
+  - rule: falco-nodes-unscraped
     name: other nodes leaving do not hide a node with no target
     step: 1m
     series:

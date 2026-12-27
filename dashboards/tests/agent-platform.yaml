@@ -93,8 +93,12 @@ tests:
     name: one policy's stamp does not page for another's condition
     step: 1m
     series:
+      # The three that fired differ from the policy whose condition is True in
+      # its name, its namespace and its cluster.
       - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 0x30'
       - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="other",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="other",name="budget",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="beta",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x30'
       - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x30'
     alerts:
       - at: 30m
@@ -343,6 +347,22 @@ tests:
       - at: 45m
         firing:
           - namespace: tenants-acme
+            name: acme
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a suspended Platform hides neither another in its namespace nor its namesake in another
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x20'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="other"} 0x20'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-other",name="acme"} 0x20'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 1x20'
+    alerts:
+      - at: 20m
+        firing:
+          - namespace: tenants-acme
+            name: other
+          - namespace: tenants-other
             name: acme
 
   - rule: agent-platform-budget-evaluation-stale
