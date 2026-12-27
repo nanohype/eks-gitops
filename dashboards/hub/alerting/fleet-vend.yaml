@@ -18,7 +18,8 @@
 #     denominator is pinned at 1 reconcile/s, which the provider never reaches,
 #     and provider-opentofu failing 100% of reconciles at 0.1/s computes a burn
 #     of 10 against a 14.4 threshold: cluster vending completely broken, alert
-#     silent. scripts/check-rate-denominators.py refuses a floored divisor.
+#     silent. scripts/check-rate-denominators.py refuses a rate floored with
+#     clamp_min.
 #
 #   (rate(...) > bool 0.0167)  — a minimum-traffic gate, ~1 reconcile/minute over
 #     the long window, so a ratio taken over near-zero traffic cannot page.

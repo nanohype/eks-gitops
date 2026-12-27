@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""No ratio in a rule or on a board divides by a rate floored with clamp_min.
+"""No ratio in a rule or on a board divides by a rate floored with clamp_min, and
+no tile goes on showing a ratio whose window has emptied.
 
 WHY THIS EXISTS
 
@@ -20,21 +21,37 @@ events has no ratio, and one with any has its true ratio. An unguarded divisor i
 not a finding: a window with no events gives 0/0, a NaN, which a board leaves
 blank and no threshold passes.
 
+A tile is where a ratio with no value misleads. It shows one value, and queried
+over the board's time range it shows the last one there was. The one-hour burn of
+an operator that has stopped would stay a green 0.0 for hours. Queried for the
+instant, the tile reads no data.
+
 WHAT IT CHECKS
 
 Every PromQL expression a root renders, read out of `kustomize build` of each
 root applicationsets/dashboards.yaml delivers (dashboard_roots): each alert
 rule's query, and each query on a board whose JSON is in this tree. A board
 imported by its grafana.com id is not, so it is not read. A division is a
-finding when its divisor, under any vector matching and parentheses, is a
-`clamp_min` whose first argument reads a range: a range selector or a subquery,
-which is what makes it a rate over a window. A `clamp_min` over an instant
-value, such as a budget or a count, floors something that is not a rate, and a
-`clamp_min` that is not a divisor, such as a remaining budget floored at zero,
-divides nothing.
+finding when its divisor holds, at any depth, a `clamp_min` or a `clamp` whose
+first argument calls `rate`, `irate` or `increase`. At any depth, because
+scaling, summing or filtering a floored rate keeps the floor:
+`(clamp_min(sum(rate(total[w])), 0.001) > 0)` is positive for a window with no
+event in it. `increase` counts as `rate` does: a count floored at one event still
+gives an empty window a ratio.
 
-Expressions are tokenized, not matched: quoted label values cannot open or close
-a parenthesis, and a divisor is found by its brackets, not by its spelling.
+A tile, a panel that shows one value, is a finding when it divides by events as
+above, floored or not, and its query does not set `instant`, or sets `range` as
+well.
+
+A floor under anything else, such as a budget or a gauge's average over a window,
+floors no event rate, and a `clamp_min` that is not in a divisor, such as a
+remaining budget floored at zero, divides nothing. A constant added to the rate,
+or put in its place by `or vector(...)`, changes a quiet window's ratio too, and
+this does not look for one.
+
+Expressions are tokenized, not matched: a quoted label value or a comment cannot
+open or close a parenthesis, and a divisor is found by its brackets, not by its
+spelling.
 
 A tree whose roots render no expression at all stops the gate with CANNOT_RUN:
 a gate that read nothing has not passed.
@@ -45,7 +62,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
 
 import dashboard_roots
@@ -60,17 +77,29 @@ BOARD = "GrafanaDashboard"
 RENDER_TIMEOUT = 120
 
 # A token: a quoted string (so a label value cannot open or close anything), a
-# word, a bracket, or any other single character.
+# word, a bracket, or any other single character. A comment is white space.
 TOKEN = re.compile(
     r"""(?P<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)"""
     r"""|(?P<word>[A-Za-z_:][A-Za-z0-9_:]*)"""
-    r"""|(?P<space>\s+)"""
+    r"""|(?P<space>\s+|\#[^\n]*)"""
     r"""|(?P<other>.)""",
     re.S,
 )
 OPENS = {"(": ")", "[": "]", "{": "}"}
-MATCHING = ("on", "ignoring")
-GROUPING = ("group_left", "group_right")
+# What PromQL lets stand between a division and its divisor. It reads these words
+# in either case, and a function's name in lower case alone.
+MATCHING = ("on", "ignoring", "group_left", "group_right")
+# What ends a divisor, outside its own brackets, as a token's kind and text. A
+# power binds tighter than a division, so `^` does not.
+ENDS = frozenset(("other", mark) for mark in "*/%+-=!<>,)]}") | frozenset(
+    ("word", word) for word in ("and", "or", "unless", "atan2")
+)
+# The functions that raise their first argument to a minimum, and those that turn
+# a counter into the events of a window.
+FLOORS = ("clamp_min", "clamp")
+EVENTS = ("rate", "irate", "increase")
+# The panels that show one value.
+TILES = ("stat", "gauge", "bargauge")
 
 
 class Token(NamedTuple):
@@ -86,10 +115,12 @@ class Expression(NamedTuple):
 
     where: str
     expr: str
+    # Whether a tile shows it from a query over the board's time range.
+    ranged_tile: bool = False
 
 
 def tokens(expr: str) -> list[Token]:
-    """`expr` as tokens, white space dropped."""
+    """`expr` as tokens, white space and comments dropped."""
     out = []
     for m in TOKEN.finditer(expr):
         kind = str(m.lastgroup)
@@ -113,35 +144,34 @@ def closing(toks: Sequence[Token], start: int) -> int:
     return len(toks)
 
 
-def skip_modifiers(toks: Sequence[Token], i: int) -> int:
-    """The index past the vector matching after a binary operator at `i - 1`."""
-    for words in (MATCHING, GROUPING):
-        if i < len(toks) and toks[i].kind == "word" and toks[i].text in words:
-            i += 1
-            if i < len(toks) and toks[i].text == "(":
-                i = closing(toks, i) + 1
-    return i
+def divisor(toks: Sequence[Token], i: int) -> range:
+    """Where the divisor after a division at `i - 1` sits among `toks`.
+
+    Past any vector matching and sign, up to the first operator outside its own
+    brackets.
+    """
+    while i < len(toks) and toks[i].kind == "word" and toks[i].text.lower() in MATCHING:
+        i += 1
+        if i < len(toks) and toks[i].text == "(":
+            i = closing(toks, i) + 1
+    while i < len(toks) and toks[i].text in ("+", "-"):
+        i += 1
+    start = i
+    while i < len(toks):
+        kind, text = toks[i].kind, toks[i].text.lower()
+        if (kind, text) in ENDS:
+            break
+        if kind == "other" and text in OPENS:
+            i = closing(toks, i)
+        i += 1
+    return range(start, min(i, len(toks)))
 
 
-def reads_a_range(toks: Sequence[Token]) -> bool:
-    """Whether a range selector or a subquery is among `toks`."""
-    return any(t.kind == "other" and t.text == "[" for t in toks)
-
-
-def unwrap(toks: Sequence[Token], j: int) -> int:
-    """The index of the operand at `j`, past each pair of parentheses wrapping it whole."""
-    while j < len(toks) and toks[j].text == "(":
-        inner = j + 1
-        if inner < len(toks) and toks[inner].text == "(":
-            last = closing(toks, inner)
-        elif inner + 1 < len(toks) and toks[inner].kind == "word" and toks[inner + 1].text == "(":
-            last = closing(toks, inner + 1)
-        else:
-            return j
-        if last + 1 != closing(toks, j):
-            return j
-        j = inner
-    return j
+def calls(toks: Sequence[Token], i: int, functions: Sequence[str]) -> bool:
+    """Whether the token at `i` calls one of `functions`."""
+    if toks[i].kind != "word" or toks[i].text not in functions:
+        return False
+    return i + 1 < len(toks) and toks[i + 1].text == "("
 
 
 def first_argument(call: Sequence[Token]) -> Sequence[Token]:
@@ -157,33 +187,54 @@ def first_argument(call: Sequence[Token]) -> Sequence[Token]:
     return call
 
 
-def floored_divisors(expr: str) -> list[str]:
-    """Each divisor in `expr` that is a clamp_min over a range, as written."""
-    toks = tokens(expr)
-    found = []
+def divisors(toks: Sequence[Token]) -> Iterator[range]:
+    """Where the divisor of each division among `toks` sits."""
     for i, tok in enumerate(toks):
-        if tok.kind != "other" or tok.text != "/":
-            continue
-        j = unwrap(toks, skip_modifiers(toks, i + 1))
-        if j + 1 >= len(toks) or toks[j].text != "clamp_min" or toks[j + 1].text != "(":
-            continue
-        close = closing(toks, j + 1)
-        if reads_a_range(first_argument(toks[j + 2 : close])):
-            found.append(expr[toks[j].start : toks[min(close, len(toks) - 1)].end])
-    return found
+        if tok.kind == "other" and tok.text == "/":
+            yield divisor(toks, i + 1)
 
 
-def walk(node: Any) -> Iterator[str]:
-    """Every `expr` string under `node`, a board's JSON."""
+def divides_by_events(expr: str) -> bool:
+    """Whether a division in `expr` is by the events of a window."""
+    toks = tokens(expr)
+    return any(calls(toks, j, EVENTS) for span in divisors(toks) for j in span)
+
+
+def floored_divisors(expr: str) -> list[str]:
+    """Each floor under an event rate in a divisor of `expr`, as written."""
+    toks = tokens(expr)
+    # By where each starts: a floor inside two divisors is one floor.
+    found = {}
+    for span in divisors(toks):
+        for j in span:
+            if not calls(toks, j, FLOORS):
+                continue
+            close = closing(toks, j + 1)
+            floored = first_argument(toks[j + 2 : close])
+            if any(calls(floored, k, EVENTS) for k in range(len(floored))):
+                found[j] = expr[toks[j].start : toks[min(close, len(toks) - 1)].end]
+    return [found[j] for j in sorted(found)]
+
+
+def walk(node: Any, panel: Mapping[str, Any]) -> Iterator[tuple[dict, Mapping[str, Any]]]:
+    """Every query with an `expr` under `node`, a board's JSON or part of it, and
+    the panel it is on: the innermost to hold targets, or else `panel`."""
     if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "expr" and isinstance(value, str):
-                yield value
-            else:
-                yield from walk(value)
+        if "targets" in node:
+            panel = node
+        if isinstance(node.get("expr"), str):
+            yield node, panel
+        for value in node.values():
+            yield from walk(value, panel)
     elif isinstance(node, list):
         for value in node:
-            yield from walk(value)
+            yield from walk(value, panel)
+
+
+def ranged_tile(query: Mapping[str, Any], panel: Mapping[str, Any]) -> bool:
+    """Whether `panel` is a tile and Grafana runs `query` over the board's time
+    range: it does unless the query sets `instant`, and also when it sets both."""
+    return panel.get("type") in TILES and bool(query.get("range") or not query.get("instant"))
 
 
 def expressions(root: dashboard_roots.Root, docs: Sequence[dict]) -> list[Expression]:
@@ -206,8 +257,9 @@ def expressions(root: dashboard_roots.Root, docs: Sequence[dict]) -> list[Expres
                 sys.exit(
                     refuse(f"{root.name} renders {BOARD}/{name}, whose JSON does not parse: {exc}")
                 )
-            for expr in walk(board):
-                out.append(Expression(f"{root.name} {BOARD}/{name}", expr))
+            for query, panel in walk(board, {}):
+                where = f"{root.name} {BOARD}/{name} {panel.get('title', '')}".rstrip()
+                out.append(Expression(where, query["expr"], ranged_tile(query, panel)))
     return out
 
 
@@ -242,20 +294,31 @@ def main() -> int:
             f"no root {dashboard_roots.relative(dashboard_roots.APPSET)} delivers renders "
             f"a PromQL expression this gate reads."
         )
-    failures = [(e.where, divisor) for e in read for divisor in floored_divisors(e.expr)]
-    if failures:
-        print(f"✗ {len(failures)} ratio(s) divide by a rate floored with clamp_min:")
-        for where, divisor in failures:
-            print(f"  - {where}: divides by {divisor}")
+    floored = [(e.where, floor) for e in read for floor in floored_divisors(e.expr)]
+    if floored:
+        print(f"✗ {len(floored)} ratio(s) divide by a rate floored with clamp_min:")
+        for where, floor in floored:
+            print(f"  - {where}: divides by {floor}")
         print(
             "\nA floor replaces the rate wherever the window holds fewer events than it, "
             "and the ratio then reads wrong. Divide by the rate filtered to positive, "
             "`(sum(rate(total[w])) > 0)`, so a window with no events reads no data."
         )
+    stale = [e.where for e in read if e.ranged_tile and divides_by_events(e.expr)]
+    if stale:
+        print(f"✗ {len(stale)} tile(s) query a ratio of events over the board's time range:")
+        for where in stale:
+            print(f"  - {where}")
+        print(
+            "\nOnce its window holds no events the ratio has no value, and the tile goes on "
+            'showing the last one it had. Set `"instant": true` on the query, and no `range`.'
+        )
+    if floored or stale:
         return 1
     print(
-        f"✓ no ratio divides by a rate floored with clamp_min: {len(read)} expression(s) "
-        f"read across the rules and the boards whose JSON is in this tree"
+        f"✓ no ratio divides by a rate floored with clamp_min, and each tile showing a ratio "
+        f"of events queries for the instant: {len(read)} expression(s) read across the rules "
+        f"and the boards whose JSON is in this tree"
     )
     return 0
 

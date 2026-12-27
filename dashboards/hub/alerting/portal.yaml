@@ -16,7 +16,7 @@
 #     the denominator is pinned at 1 req/s whenever the portal is quieter than
 #     that, which is always, and the ratio degrades into an absolute error rate:
 #     a portal serving 40 req/hour and failing every one reads as healthy.
-#     scripts/check-rate-denominators.py refuses a floored divisor.
+#     scripts/check-rate-denominators.py refuses that form.
 #
 #   (rate(...) > bool 0.0167)  — a minimum-traffic gate, ~1 request/minute over
 #     the long window. A ratio SLI over near-zero traffic is not a measurement;

@@ -1,10 +1,11 @@
 """Unit tests for scripts/check-rate-denominators.py.
 
 The gate refuses a ratio that divides by a rate floored with clamp_min, in the
-rules and on the boards in this tree. These hold the divisor it finds in each
-shape PromQL can write one, the divisors it leaves alone, the expressions it
-reads out of a root's render, and the run, whole, over renders written for the
-case and over the shipped tree.
+rules and on the boards in this tree, and a tile that asks for a ratio of events
+over a time range. These hold the floors it finds in a divisor, the divisors it
+leaves alone, the tiles it takes for ranged, the expressions it reads out of a
+root's render, and the run, whole, over renders written for the case and over the
+shipped tree.
 """
 
 from __future__ import annotations
@@ -34,8 +35,11 @@ def group(*exprs: str, title: str = "Burn") -> dict:
     }
 
 
-def board(*exprs: str) -> dict:
-    panels = [{"targets": [{"expr": e}]} for e in exprs]
+def board(*exprs: str, kind: str = "timeseries", **query: bool) -> dict:
+    panels = [
+        {"type": kind, "title": f"Panel {n}", "targets": [{"expr": e, **query}]}
+        for n, e in enumerate(exprs, 1)
+    ]
     return {
         "kind": gate.BOARD,
         "metadata": {"name": "b"},
@@ -55,27 +59,72 @@ class FlooredDivisors(unittest.TestCase):
             with self.subTest(divisor=divisor):
                 self.assertEqual(gate.floored_divisors(f"sum(rate(bad[5m])) / {divisor}"), [])
 
-    def test_vector_matching_and_wrapping_parentheses_are_looked_through(self):
+    def test_vector_matching_in_either_case_is_looked_past(self):
+        for matching in (
+            "on(job)",
+            "ignoring(le) group_left(code)",
+            "on(job) group_right",
+            "ON() GROUP_LEFT()",
+        ):
+            # A sign after the matching belongs to the divisor and does not end it.
+            for sign in ("", "-"):
+                with self.subTest(matching=matching, sign=sign):
+                    expr = f"x / {matching} {sign}clamp_min({RATE}, 0.001)"
+                    self.assertEqual(gate.floored_divisors(expr), [f"clamp_min({RATE}, 0.001)"])
+
+    def test_a_floor_anywhere_in_the_divisor_is_a_floor(self):
         for divisor in (
-            f"on(job) clamp_min({RATE}, 0.001)",
-            f"ignoring(le) group_left(code) clamp_min({RATE}, 0.001)",
-            f"group_right clamp_min({RATE}, 0.001)",
             f"((clamp_min({RATE}, 0.001)))",
+            f"(clamp_min({RATE}, 0.001) > 0)",
+            f"(clamp_min({RATE}, 0.001) * 2)",
+            f"(60 * clamp_min({RATE}, 0.001))",
+            "sum(clamp_min(rate(total[5m]), 0.001))",
+            "sum by (job) (clamp_min(rate(total[5m]), 0.001))",
+            f"scalar(clamp_min({RATE}, 0.001))",
+            f"+clamp_min({RATE}, 0.001)",
+            f"2 ^ clamp_min({RATE}, 0.001)",
+            f"clamp({RATE}, 0.001, 1000)",
+            f"clamp_min({RATE}, 0.001) or y",
         ):
             with self.subTest(divisor=divisor):
                 self.assertEqual(len(gate.floored_divisors(f"x / {divisor}")), 1)
 
-    def test_parentheses_holding_more_than_the_floor_are_another_divisor(self):
-        for divisor in (f"(clamp_min({RATE}, 0.001) * 2)", f"({RATE} > 0)", "(1)", "((x) + 1)"):
-            with self.subTest(divisor=divisor):
-                self.assertEqual(gate.floored_divisors(f"x / {divisor}"), [])
+    def test_a_floor_past_the_divisor_is_not_in_it(self):
+        # The division ends at the next operator: each of these divides by 2, or by y.
+        for rest in (
+            f"2 * clamp_min({RATE}, 0.001)",
+            f"y OR clamp_min({RATE}, 0.001)",
+            f"y unless clamp_min({RATE}, 0.001)",
+        ):
+            with self.subTest(rest=rest):
+                self.assertEqual(gate.floored_divisors(f"x / {rest}"), [])
+        self.assertEqual(gate.floored_divisors(f"max(x / 2, clamp_min({RATE}, 0.001))"), [])
+        self.assertEqual(gate.floored_divisors(f"(x / 2) + clamp_min({RATE}, 0.001)"), [])
 
-    def test_a_subquery_is_a_range_too(self):
-        self.assertEqual(len(gate.floored_divisors("x / clamp_min(max_over_time(y[1h:5m]), 1)")), 1)
+    def test_a_floor_inside_two_divisors_is_one_finding(self):
+        self.assertEqual(len(gate.floored_divisors(f"x / (y / clamp_min({RATE}, 0.001))")), 1)
 
-    def test_a_floor_under_an_instant_value_is_not_a_rate_denominator(self):
-        expr = 'spend / ignoring(field) clamp_min(kube_field{field="monthlyUsd"}, 1)'
-        self.assertEqual(gate.floored_divisors(expr), [])
+    def test_every_function_that_counts_events_over_a_window_is_a_rate(self):
+        for events in (
+            "rate(y[5m])",
+            "irate(y[5m])",
+            "increase(y[30d])",
+            "max_over_time(rate(y[5m])[1h:5m])",
+        ):
+            with self.subTest(events=events):
+                self.assertEqual(len(gate.floored_divisors(f"x / clamp_min({events}, 1)")), 1)
+
+    def test_a_floor_under_anything_else_is_not_a_rate_denominator(self):
+        for value in (
+            'kube_field{field="monthlyUsd"}',
+            "avg_over_time(replicas[1h])",
+            'y{by="rate"}',
+            "rate",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    gate.floored_divisors(f"x / ignoring(field) clamp_min({value}, 1)"), []
+                )
 
     def test_a_floor_whose_value_is_read_from_a_rate_floors_no_rate(self):
         expr = "x / clamp_min(kube_field, scalar(sum(rate(y[5m]))))"
@@ -86,23 +135,66 @@ class FlooredDivisors(unittest.TestCase):
 
     def test_quoted_text_cannot_open_or_close_anything(self):
         # A bracket inside a label value does not end the floor's argument.
-        self.assertEqual(len(gate.floored_divisors('x / clamp_min(y{l=")"}[5m], 0.001)')), 1)
+        self.assertEqual(len(gate.floored_divisors('x / clamp_min(rate(y{l=")"}[5m]), 1)')), 1)
+        self.assertEqual(gate.floored_divisors('x / clamp_min(y{l=","}, rate(z[5m]))'), [])
         # A division written inside a label value divides nothing.
-        self.assertEqual(gate.floored_divisors('x{l="/ clamp_min(y[5m], 1)"} / z'), [])
+        self.assertEqual(gate.floored_divisors('x{l="/ clamp_min(rate(y[5m]), 1)"} / z'), [])
         self.assertEqual(gate.floored_divisors(f'x{{path=~"/a(b"}} / ({RATE} > 0)'), [])
+
+    def test_a_comment_is_white_space(self):
+        expr = f"x / # (the total\n clamp_min({RATE}, 0.001)"
+        self.assertEqual(len(gate.floored_divisors(expr)), 1)
+        self.assertEqual(gate.floored_divisors(f"x / y # / clamp_min({RATE}, 0.001)"), [])
 
     def test_a_divisor_cut_off_by_the_end_of_the_expression(self):
         for expr, found in (
             ("x /", []),
+            ("x / on", []),
             ("x / clamp_min", []),
-            ("x / clamp_min(y[5m]", ["clamp_min(y[5m]"]),
-            ("x / (clamp_min(y[5m], 1)", ["clamp_min(y[5m], 1)"]),
+            ("x / clamp_min(rate(y[5m])", ["clamp_min(rate(y[5m])"]),
+            ("x / (clamp_min(rate(y[5m]), 1)", ["clamp_min(rate(y[5m]), 1)"]),
         ):
             with self.subTest(expr=expr):
                 self.assertEqual(gate.floored_divisors(expr), found)
 
     def test_a_first_argument_without_a_comma_is_the_whole_call(self):
-        self.assertEqual(len(gate.floored_divisors("x / clamp_min(y[5m])")), 1)
+        self.assertEqual(len(gate.floored_divisors("x / clamp_min(rate(y[5m]))")), 1)
+
+
+class Tiles(unittest.TestCase):
+    """Which panels show one value, and which queries run over a time range."""
+
+    def test_a_tile_whose_query_runs_over_the_range(self):
+        for kind in ("stat", "gauge", "bargauge"):
+            for query in (
+                {},
+                {"instant": False},
+                {"range": True},
+                {"instant": True, "range": True},
+            ):
+                with self.subTest(kind=kind, query=query):
+                    self.assertTrue(gate.ranged_tile(query, {"type": kind}))
+            for query in ({"instant": True}, {"instant": True, "range": False}):
+                with self.subTest(kind=kind, query=query):
+                    self.assertFalse(gate.ranged_tile(query, {"type": kind}))
+
+    def test_a_panel_that_draws_the_range_is_no_tile(self):
+        for panel in ({"type": "timeseries"}, {"type": "table"}, {}):
+            with self.subTest(panel=panel):
+                self.assertFalse(gate.ranged_tile({}, panel))
+
+    def test_a_division_by_the_events_of_a_window(self):
+        for expr in (
+            f"bad / ({RATE} > 0)",
+            f"bad / {RATE}",
+            f"clamp_min(1 - (bad / ({RATE} > 0)) / 0.01, 0)",
+            "bad / increase(total[30d])",
+        ):
+            with self.subTest(expr=expr):
+                self.assertTrue(gate.divides_by_events(expr))
+        for expr in (RATE, f"{RATE} / 60", "spend / clamp_min(budget, 1)", "x{l='/ rate(y[5m])'}"):
+            with self.subTest(expr=expr):
+                self.assertFalse(gate.divides_by_events(expr))
 
 
 class Expressions(unittest.TestCase):
@@ -125,7 +217,13 @@ class Expressions(unittest.TestCase):
         found = gate.expressions(self.ROOT, docs)
         self.assertEqual([e.expr for e in found], ["a", "b", "c", "d"])
         self.assertEqual(found[0].where, "dashboards/hub GrafanaAlertRuleGroup/slo Burn")
-        self.assertEqual(found[2].where, "dashboards/hub GrafanaDashboard/b")
+        self.assertEqual(found[2].where, "dashboards/hub GrafanaDashboard/b Panel 1")
+        self.assertEqual([e.ranged_tile for e in found], [False] * 4)
+
+    def test_a_tile_is_read_with_the_query_it_shows(self):
+        ranged, instant = board("a", kind="stat"), board("a", kind="stat", instant=True)
+        found = gate.expressions(self.ROOT, [ranged, instant])
+        self.assertEqual([e.ranged_tile for e in found], [True, False])
 
     def test_board_json_that_does_not_parse_stops_the_gate(self):
         broken = {"kind": gate.BOARD, "metadata": {"name": "b"}, "spec": {"json": "{"}}
@@ -139,7 +237,14 @@ class Expressions(unittest.TestCase):
 
     def test_walk_reads_expr_strings_at_any_depth(self):
         node = {"a": [{"expr": "x"}, {"expr": 3}, {"b": {"expr": "y"}}], "c": "expr"}
-        self.assertEqual(list(gate.walk(node)), ["x", "y"])
+        self.assertEqual([q["expr"] for q, _ in gate.walk(node, {})], ["x", "y"])
+
+    def test_walk_pairs_a_query_with_the_panel_it_is_on(self):
+        stat = {"title": "s", "targets": [{"expr": "x"}]}
+        row = {"title": "r", "targets": [], "panels": [stat]}
+        node = {"panels": [row], "templating": {"list": [{"expr": "y"}]}}
+        found = [(q["expr"], panel.get("title")) for q, panel in gate.walk(node, {})]
+        self.assertEqual(found, [("x", "s"), ("y", None)])
 
 
 class Rendered(unittest.TestCase):
@@ -189,6 +294,23 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("✗ 1 ratio(s) divide by a rate floored with clamp_min", out)
         self.assertIn(f"GrafanaAlertRuleGroup/slo Burn: divides by clamp_min({RATE}, 0.001)", out)
+
+    def test_a_ranged_tile_of_a_ratio_fails_the_run_and_is_named(self):
+        ratio = f"bad / ({RATE} > 0)"
+        code, out = self.run_over([board("up", ratio, kind="stat")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ 1 tile(s) query a ratio of events over the board's time range", out)
+        self.assertIn("  - dashboards/hub GrafanaDashboard/b Panel 2\n", out)
+        for passes in (board(ratio), board(ratio, kind="stat", instant=True)):
+            with self.subTest(passes=passes):
+                code, out = self.run_over([passes])
+                self.assertEqual(code, 0, out)
+
+    def test_a_run_reports_both_findings(self):
+        code, out = self.run_over([board(f"bad / clamp_min({RATE}, 1)", kind="gauge")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ 1 ratio(s) divide by", out)
+        self.assertIn("✗ 1 tile(s) query", out)
 
     def test_roots_rendering_no_expression_stop_the_gate(self):
         code, out = self.run_over([{"kind": "ConfigMap"}])
