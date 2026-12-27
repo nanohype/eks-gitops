@@ -23,7 +23,7 @@ described:
     directory went unlisted while every name the drawing held still resolved
   * AGENTS.md's list of what each addon category holds, a line per directory
     under addons/, names every category and every addon directory git tracks a
-    file under, and nothing else
+    file under, and nothing else. A line in a shape this does not read fails too
 
 A citation by line number fails: `path:12`, `path:12-30`, a link's `#L12`
 anchor, and `(:41)` continuing the citation before it. A line number names
@@ -87,6 +87,7 @@ import shutil
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import gatelib
 
@@ -123,6 +124,10 @@ ADDON_LIST_HEADING = "## What this repo gives you"
 ADDON_LINE = re.compile(
     r"- \*\*`addons/(?P<category>[^/`]+)/`\*\* — (?P<addons>[^()]+?)(?: \([^()]*\))?"
 )
+# An item that opens with a category in any shape, so one that is not an
+# ADDON_LINE is reported as it stands. Skipped, it would leave its category
+# reading as left out, or pass beside the line that is read.
+ADDON_ITEM = re.compile(r"[-*+] \W*addons/(?P<category>[\w.-]+)")
 
 # Placeholder syntax: prose that names a SHAPE rather than a path. Angle
 # brackets and template braces are the two spellings this repo uses.
@@ -519,10 +524,19 @@ def tree_failures(tree: Tree, relative: Iterable[str]) -> list[str]:
     return failures
 
 
-def addon_list(text: str) -> list[tuple[str, list[str]]] | None:
-    """Each category line under ADDON_LIST_HEADING, outside fenced blocks, with
-    the addons it names, or None when the section holds none."""
-    listed: list[tuple[str, list[str]]] = []
+class AddonLine(NamedTuple):
+    """A category's line: the addons it names, or, where it is in a shape
+    ADDON_LINE does not read, none and the line as written."""
+
+    category: str
+    addons: tuple[str, ...]
+    unread: str | None = None
+
+
+def addon_list(text: str) -> list[AddonLine] | None:
+    """Each category line under ADDON_LIST_HEADING, outside fenced blocks, or
+    None when the section holds none."""
+    listed: list[AddonLine] = []
     in_section = in_fence = False
     for line in text.splitlines():
         if FENCE.match(line):
@@ -533,13 +547,17 @@ def addon_list(text: str) -> list[tuple[str, list[str]]] | None:
             if listed:
                 break
             in_section = line.strip() == ADDON_LIST_HEADING
-        elif in_section and (entry := ADDON_LINE.fullmatch(line.strip())):
-            addons = [name.strip() for name in entry.group("addons").split(",")]
-            listed.append((entry.group("category"), addons))
+        elif not in_section:
+            continue
+        elif entry := ADDON_LINE.fullmatch(line.strip()):
+            addons = tuple(name.strip() for name in entry["addons"].split(","))
+            listed.append(AddonLine(entry["category"], addons))
+        elif item := ADDON_ITEM.match(line.strip()):
+            listed.append(AddonLine(item["category"], (), line.strip()))
     return listed or None
 
 
-def addon_list_failures(listed: list[tuple[str, list[str]]], relative: Iterable[str]) -> list[str]:
+def addon_list_failures(listed: list[AddonLine], relative: Iterable[str]) -> list[str]:
     """Where the list differs from the addon directories git tracks a file under,
     given the tracked files relative to the root."""
     tracked: dict[str, set[str]] = {}
@@ -549,8 +567,16 @@ def addon_list_failures(listed: list[tuple[str, list[str]]], relative: Iterable[
             tracked.setdefault(parts[1], set()).add(parts[2])
     failures: list[str] = []
     seen: set[str] = set()
-    for category, addons in listed:
+    for category, addons, unread in listed:
         where = f"`addons/{category}/`"
+        if unread is not None:
+            failures.append(
+                f"{ADDON_LIST_DOC}: its addon list has a line this check cannot read: "
+                f"{unread!r}. Write it on one line, as - **{where}** — one-addon, "
+                f"another-addon (a note)"
+            )
+            seen.add(category)
+            continue
         if category in seen:
             failures.append(f"{ADDON_LIST_DOC}: its addon list names {where} twice")
             continue
@@ -768,7 +794,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     addon_drift = addon_list_failures(listed, relative)
-    addons = sum(len(names) for _, names in listed)
+    addons = sum(len(line.addons) for line in listed)
 
     if failures:
         print(f"Prose names {len(failures)} thing(s) that do not resolve:\n")

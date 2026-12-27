@@ -7550,6 +7550,30 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if held and len(problems) == before and (min(held), max(held)) != (lo, hi):\n",
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: pass a row wider than its Applications' waves" test_sync_waves \
+  test_a_row_runs_from_its_first_wave_to_its_last
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if held and len(problems) == before and (min(held), max(held)) != (lo, hi):\n",
+              "        if held and (min(held), max(held)) != (lo, hi):\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "sync waves: report a row's range beside a name in it nothing reads" test_sync_waves \
+  test_a_name_in_a_band_states_its_own_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace('        if not actual:\n', '        if False:\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
@@ -8023,7 +8047,7 @@ p.write_text(m)
 PY
 rejects "bands restated: pass a band at another range" test_sync_waves \
   test_each_statement_is_read_in_its_own_syntax \
-  test_a_drifted_statement_fails_the_run
+  test_any_drifted_statement_fails_the_run
 res $F
 
 edit $F <<'PY'
@@ -8118,9 +8142,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace(
-    '        re.compile(r"(?:\\[Wave |/ )([^/\\]]+?)(?=\\s*/|\\])"),\n',
-    '        re.compile(r"(?:\\[Wave | / )([^/\\]]+)"),\n', 1)
+m = s.replace('        re.compile(r"(?:\\bWave |/ )([', '        re.compile(r"(?:\\bWave )([', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -8137,7 +8159,105 @@ assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "bands restated: report a drifted statement and pass the run" test_sync_waves \
-  test_a_drifted_statement_fails_the_run
+  test_any_drifted_statement_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for statement in BAND_STATEMENTS:\n",
+              "    for statement in BAND_STATEMENTS[:1]:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read the first document alone" test_sync_waves \
+  test_any_drifted_statement_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if later is not None:\n",
+              "        if False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass an order with a band after a later one" test_sync_waves \
+  test_an_order_with_a_band_after_one_created_later
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    for key in stated if statement.ordered else ():\n",
+              "    for key in stated:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: hold a checklist to the creation order" test_sync_waves \
+  test_each_syntax_states_the_bands \
+  test_every_statement_in_the_tree_holds_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if expected[other][0][0] > last), None)\n",
+              "if expected[other][0][0] >= last), None)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: order two bands that share a wave" test_sync_waves \
+  test_each_syntax_states_the_bands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''(?:\s+\([^()\d]*\))?"),''',
+              r'''(?:\s+\([^()]*\))?"),''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass a wave written in a note" test_sync_waves \
+  test_a_wave_written_where_nothing_reads_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''(?P<name>[^()]+?)\s\(''',
+              r'''(?P<name>.+?)\s\(''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a first range as part of the name" test_sync_waves \
+  test_a_wave_written_where_nothing_reads_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''(?:\bWave |/ )''',
+              r'''(?:\[Wave |/ )''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read diagram nodes in square brackets alone" test_sync_waves \
+  test_a_wave_written_where_nothing_reads_it
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''((?:(?:- |  )[^\n]*\n)+)''',
+              r'''((?:- [^\n]*\n)+)''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: end a checklist at an item's second line" test_sync_waves \
+  test_a_statement_wrapped_onto_another_line \
+  test_each_syntax_states_the_bands
 res $F
 
 # The render-determinism gate: what it renders, that it renders everything twice,
@@ -9273,8 +9393,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("        elif in_section and (entry := ADDON_LINE.fullmatch(line.strip())):\n",
-              "        elif entry := ADDON_LINE.fullmatch(line.strip()):\n", 1)
+m = s.replace("        elif not in_section:\n            continue\n", "", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -9304,6 +9423,42 @@ PY
 rejects "named things: read no addon line that ends in a note" test_named_things \
   test_the_list_under_its_heading \
   test_agents_lists_every_addon_it_ships
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif item := ADDON_ITEM.match(line.strip()):\n",
+              "        elif (item := ADDON_ITEM.match(line.strip())) and False:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: pass over a category's line it cannot read" test_named_things \
+  test_a_category_line_in_another_shape_is_reported_as_it_stands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(r'''[-*+] \W*addons/''',
+              r'''[-*+] .*?addons/''', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: take an item about something else for a category's" test_named_things \
+  test_a_category_line_in_another_shape_is_reported_as_it_stands
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            seen.add(category)\n            continue\n",
+              "            continue\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "named things: report a line it cannot read as a category left out" test_named_things \
+  test_a_category_line_in_another_shape_is_reported_as_it_stands
 res $F
 
 edit $F <<'PY'

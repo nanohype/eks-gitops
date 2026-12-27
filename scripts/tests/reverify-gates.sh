@@ -2262,6 +2262,45 @@ PY
 run nonzero "sync waves: a wave table that leaves out an Application" ./scripts/check-sync-waves.py
 res $F
 
+F=docs/architecture/overview.md; mut $F
+plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"(?m)^\| (\d+)-(\d+) \| Observability \|", lambda r: f"| {int(r[1])-2}-{int(r[2])+5} | Observability |", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   overview: observability's row runs past its Applications' waves")
+PY
+run nonzero "sync waves: a wave-table row wider than its Applications' waves" ./scripts/check-sync-waves.py
+res $F
+
+# Every document in BAND_STATEMENTS, not the first alone: the gate reads four.
+for F in CLAUDE.md .claude/agents/validator.md .claude/commands/add-addon.md docs/architecture/overview.md; do
+  mut $F
+  plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"(?:(?<=tenants \()|(?<=tenants: )|(?<=\[Wave ))\d+(?=\)|\n|: Tenants\])", "7", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print(f"   {sys.argv[1]}: tenants at wave 7")
+PY
+  run nonzero "sync waves: $F gives a band another range" ./scripts/check-sync-waves.py
+  res $F
+done
+
+F=CLAUDE.md; mut $F
+plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"(networking \([^)]*\)) → (karpenter \([^)]*\))", r"\2 → \1", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   CLAUDE.md: karpenter ahead of networking, each at its own wave")
+PY
+run nonzero "sync waves: the creation order with a band ahead of an earlier one" ./scripts/check-sync-waves.py
+res $F
+
 F=README.md; mut $F
 plant "$F" <<'PY'
 import pathlib,sys
@@ -2272,6 +2311,30 @@ p.write_text(m)
 print("   README: the directory tree leaves out addons/argo-platform/argo-events/")
 PY
 run nonzero "named-things: a directory tree that leaves out a directory" ./scripts/check-named-things.py
+res $F
+
+F=AGENTS.md; mut $F
+plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"(?m)^(- \*\*`addons/networking/`\*\* — .*), [\w-]+$", r"\1", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   AGENTS.md: the networking line leaves out its last addon")
+PY
+run nonzero "named-things: an addon list that leaves out an addon" ./scripts/check-named-things.py
+res $F
+
+F=AGENTS.md; mut $F
+plant "$F" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"(?m)^(- \*\*`addons/networking/`\*\* )— (.*)$", r"\g<0>\n\1– \2, calico", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   AGENTS.md: a second networking line, with an en dash and an addon that is not there")
+PY
+run nonzero "named-things: an addon-list line in a shape the check does not read" ./scripts/check-named-things.py
 res $F
 
 # Planted in a TRACKED file, and restored after. An untracked probe file used

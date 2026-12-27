@@ -6,7 +6,8 @@
 ---
 # Cilium is not one of these: its chart runs the agent, Envoy and the operator at
 # Kubernetes' own system-node-critical and system-cluster-critical, above every
-# class here.
+# class here. Its Hubble relay, UI and certificate Job set no class, so they run at
+# the default, tenant-standard.
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:

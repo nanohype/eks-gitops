@@ -539,19 +539,50 @@ class AgentsAddonList(unittest.TestCase):
             "- **`addons/sec/`** — falco\n\n## Next\n\n- **`addons/late/`** — w\n"
             "\n## What this repo gives you\n\n- **`addons/again/`** — v\n"
         )
-        self.assertEqual(gate.addon_list(text), [("net", ["cilium", "dns"]), ("sec", ["falco"])])
+        self.assertEqual(
+            gate.addon_list(text),
+            [gate.AddonLine("net", ("cilium", "dns")), gate.AddonLine("sec", ("falco",))],
+        )
         self.assertIsNone(gate.addon_list("## What this repo gives you\n\nNo list.\n"))
         self.assertIsNone(gate.addon_list("- **`addons/net/`** — cilium\n"))
 
+    def test_a_category_line_in_another_shape_is_reported_as_it_stands(self):
+        read = "- **`addons/net/`** — cilium, dns\n- **`addons/sec/`** — falco\n"
+        for line in (
+            "- **`addons/net/`** – cilium, dns",
+            "- **`addons/net/`** — cilium (the CNI), dns",
+            "- **`addons/net/`** — cilium, dns (a note",
+            "* `addons/net`: cilium, dns",
+            "+ addons/net — cilium, dns",
+        ):
+            with self.subTest(line=line):
+                # In place of the line that is read, and beside it.
+                for text in (read.replace(read.splitlines()[0], line), f"{read}{line}\n"):
+                    listed = gate.addon_list(f"## What this repo gives you\n\n{text}")
+                    self.assertEqual(
+                        gate.addon_list_failures(listed or [], self.TRACKED),
+                        [
+                            f"AGENTS.md: its addon list has a line this check cannot read: "
+                            f"{line!r}. Write it on one line, as - **`addons/net/`** — "
+                            f"one-addon, another-addon (a note)"
+                        ],
+                    )
+        # An item about something else is not a category's line.
+        other = "- **`dashboards/`** — the boards `addons/net/` charts\n"
+        self.assertEqual(
+            gate.addon_list(f"## What this repo gives you\n\n{read}{other}"),
+            [gate.AddonLine("net", ("cilium", "dns")), gate.AddonLine("sec", ("falco",))],
+        )
+
     def test_a_list_naming_every_addon_once(self):
-        listed = [("net", ["dns", "cilium"]), ("sec", ["falco"])]
+        listed = [gate.AddonLine("net", ("dns", "cilium")), gate.AddonLine("sec", ("falco",))]
         self.assertEqual(gate.addon_list_failures(listed, self.TRACKED), [])
 
     def test_where_the_list_and_the_tree_differ(self):
         listed = [
-            ("net", ["cilium", "cilium", "ntp"]),
-            ("gone", ["x"]),
-            ("net", ["dns"]),
+            gate.AddonLine("net", ("cilium", "cilium", "ntp")),
+            gate.AddonLine("gone", ("x",)),
+            gate.AddonLine("net", ("dns",)),
         ]
         self.assertEqual(
             gate.addon_list_failures(listed, self.TRACKED),
