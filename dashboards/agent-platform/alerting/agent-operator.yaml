@@ -228,8 +228,7 @@ spec:
     # before the hold is up, and pages nobody. One that goes on is retried at
     # least every 17 minutes, so the slow burn's 30m window always holds a retry.
     #
-    # The SLO row on the operator dashboard
-    # (dashboards/base/platform/agent-operator.yaml) measures the same objective,
+    # The operator dashboard's reconcile-error row measures the same objective,
     # and check-burn-rate-budgets.py derives each summary's figure from it.
     - uid: agent-operator-error-fast-burn
       title: OperatorReconcileErrorFastBurn
