@@ -137,9 +137,11 @@ before it writes the condition, and `AgentBudgetSpendUnreadable` fires instead o
 this.
 
 1. **Read the Platform's phase.** `Suspended` means a later event landed since
-   the last tick, and the page clears on the next one, up to an hour away in
-   production. If there is no such Platform, delete its BudgetPolicy: nothing
-   updates the condition any more, and the page would stay. Anything else, go on.
+   the last tick, and the page clears on the next one to finish. That is at most
+   an hour away in production, unless ticks are failing, and then
+   `AgentBudgetSpendUnreadable` is firing as well. If there is no such Platform,
+   delete its BudgetPolicy: nothing updates the condition any more, and the page
+   would stay. Anything else, go on.
 
 2. **Suspend the tenant by hand.** Look at its role's tags first. If the
    `platform.nanohype.dev/suspended` tag is already there, the chain worked and it
