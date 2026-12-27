@@ -251,10 +251,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
 - **Residual** — a `privileged` namespace enforces nothing. Any pod admitted to
   falco, otel-agent, trivy-system or velero may run privileged with host
   access, which is why each holds only its node agent and that agent's runtime
-  pods. kube-system is EKS's own namespace, and stays unlabelled. The
-  eval-runner namespace's labels come from the agent-platform operator chart,
-  which pins no version, so its `restricted` follows the cluster's minor; the
-  gate lists it in `FLOATING_VERSION`.
+  pods. kube-system is EKS's own namespace, and stays unlabelled.
 - **Residual** — the Kyverno policies carry a fixed exclude list of platform/system
   namespaces (argocd, kyverno, cert-manager, monitoring, …) and, on the Deny
   tier, admit an UPDATE to an object that already violated them (the legacy

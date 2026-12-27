@@ -64,3 +64,7 @@ networkPolicy:
 # and work; the PrometheusRule duplicated them against a ruler that does not.
 evalRuntime:
   enabled: true
+  # The Pod Security version the eval-runner namespace's labels pin, the one every
+  # namespace this catalog creates pins: docs/configuration/pod-security.md.
+  podSecurity:
+    version: v1.36
