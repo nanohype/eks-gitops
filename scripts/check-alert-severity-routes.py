@@ -18,6 +18,12 @@ only thing there is.
 
 WHAT IT CHECKS
 
+Every matcher in the tree is one Grafana reads: an `object_matchers` entry of
+[label, operator, value]. Grafana applies a tree whole or refuses it whole, and
+refused, every alert goes to the workspace default policy. The CRD also takes
+`matchers`, which grafana-operator sends as objects and Grafana's API reads as
+strings, so a tree with one is refused, and it passes the CRD and every render.
+
 The keys come from the POLICY, not from a list here. Whatever label keys the
 routes match on are the keys that make a claim about delivery, so:
 
@@ -81,6 +87,12 @@ RULE_GROUP = "GrafanaAlertRuleGroup"
 POLICY = "GrafanaNotificationPolicy"
 CONTACT_POINT = "GrafanaContactPoint"
 ALERTING_KINDS = (RULE_GROUP, POLICY, CONTACT_POINT)
+
+# The operators a matcher may carry, as Grafana's API reads them. An alert
+# without the label meets the two that negate, so only the other two ask a rule
+# to carry it.
+EQUAL, REGEX = "=", "=~"
+OPERATORS = (EQUAL, "!=", REGEX, "!~")
 
 
 def under_root(path: pathlib.Path) -> str:
@@ -173,6 +185,36 @@ def routes_of(route: dict):
             yield from routes_of(child)
 
 
+def is_matcher(entry: object) -> bool:
+    """Whether Grafana reads `entry` as [label, operator, value]."""
+    return (
+        isinstance(entry, list)
+        and len(entry) == 3
+        and all(isinstance(part, str) for part in entry)
+        and entry[1] in OPERATORS
+    )
+
+
+def refused_matchers(tree: dict) -> list[str]:
+    """Each matcher in the tree that Grafana's API does not read, as a finding."""
+    out = []
+    for node in routes_of(tree):
+        route = f"the route to '{node.get('receiver')}'"
+        if "matchers" in node:
+            out.append(
+                f"{route} is written with `matchers`, which grafana-operator sends as "
+                f"objects and Grafana reads as strings. Write each as an `object_matchers` "
+                f"entry, [label, operator, value]."
+            )
+        for entry in node.get("object_matchers") or []:
+            if not is_matcher(entry):
+                out.append(
+                    f"{route} matches on {entry!r}, which is not three strings, [label, "
+                    f"operator, value], with an operator of {', '.join(OPERATORS)}."
+                )
+    return out
+
+
 def matcher_pairs(route: dict) -> list[tuple[str, str]]:
     """(label key, value) for every EXACT matcher on one route.
 
@@ -182,24 +224,21 @@ def matcher_pairs(route: dict) -> list[tuple[str, str]]:
     the thing it exists to check. A regex route still counts as a route for its
     key — it just cannot vouch for a particular value.
     """
-    pairs = []
-    for m in route.get("matchers") or []:
-        if not isinstance(m, dict) or m.get("isRegex"):
-            continue
-        name, value = m.get("name"), m.get("value")
-        if isinstance(name, str) and isinstance(value, str):
-            pairs.append((name, value))
-    return pairs
+    return [
+        (label, value)
+        for label, operator, value in route.get("object_matchers") or []
+        if operator == EQUAL
+    ]
 
 
 def routing_keys(route: dict) -> set[str]:
-    """The label keys the tree makes decisions on, exact or regex."""
-    keys = set()
-    for node in routes_of(route):
-        for m in node.get("matchers") or []:
-            if isinstance(m, dict) and isinstance(m.get("name"), str):
-                keys.add(m["name"])
-    return keys
+    """The label keys the tree asks an alert to carry, matched exactly or by regex."""
+    return {
+        label
+        for node in routes_of(route)
+        for label, operator, _ in node.get("object_matchers") or []
+        if operator in (EQUAL, REGEX)
+    }
 
 
 def rule_labels(doc: dict):
@@ -290,6 +329,16 @@ def main() -> int:
 
     policy_root, _, policy = policies[0]
     root = (policy.get("spec") or {}).get("route") or {}
+    refused = refused_matchers(root)
+    if refused:
+        print(
+            f"FAIL  Grafana refuses the {POLICY} over {len(refused)} matcher(s) and applies "
+            f"none of it, so every alert goes to the workspace default policy and its "
+            f"empty default contact point:\n"
+        )
+        for f in refused:
+            print(f"  {f}")
+        return 1
     keys = routing_keys(root)
     if not keys:
         print(

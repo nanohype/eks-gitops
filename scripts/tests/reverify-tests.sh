@@ -6649,6 +6649,20 @@ rejects "dashboard roots: read In without values, or Exists with them" test_dash
   test_an_expression_kubernetes_would_not_read_is_refused
 res $F
 
+# kustomize writes a matcher's = unquoted, and loading the module is what lets
+# every gate that reads a root's render past it.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    "tag:yaml.org,2002:value",\n', '    "tag:yaml.org,2002:unused",\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "dashboard roots: leave a plain = to PyYAML" test_dashboard_roots \
+  test_a_plain_equals_is_a_string
+res $F
+
 # The routing gate across roots: a rule group is matched against the tree on its
 # own cluster, and a route against the contact points there.
 F=scripts/check-alert-severity-routes.py
@@ -6689,6 +6703,86 @@ p.write_text(m)
 PY
 rejects "alert routes: pass a contact point where the tree reaches further" test_alert_severity_routes \
   test_a_contact_point_where_the_tree_does_not_reach_is_reported
+res $F
+
+# The matchers themselves: Grafana applies a tree whole or refuses it whole, so
+# one it cannot read leaves every alert with the workspace default.
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if "matchers" in node:\n', '        if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass a tree written with matchers" test_alert_severity_routes \
+  test_a_route_written_with_matchers_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if "matchers" in node:\n', '        if "matchers" in node and "object_matchers" not in node:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass matchers beside object_matchers" test_alert_severity_routes \
+  test_matchers_beside_object_matchers_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('            if not is_matcher(entry):\n', '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: pass a matcher Grafana does not read" test_alert_severity_routes \
+  test_a_matcher_grafana_does_not_read_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        and entry[1] in OPERATORS\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: take any operator a matcher carries" test_alert_severity_routes \
+  test_a_matcher_grafana_does_not_read_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    for node in routes_of(tree):\n', '    for node in [tree, *(tree.get("routes") or [])]:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: look for refused matchers on the first level only" test_alert_severity_routes \
+  test_a_matcher_refused_below_the_first_level_is_reported
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if operator in (EQUAL, REGEX)\n', '', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: ask every rule for a label a route negates" test_alert_severity_routes \
+  test_a_negated_matcher_asks_no_rule_for_its_label
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if operator == EQUAL\n', '        if operator in (EQUAL, REGEX)\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "alert routes: let a pattern vouch for a value" test_alert_severity_routes \
+  test_a_regex_matcher_routes_its_key_but_vouches_for_no_value
 res $F
 
 # The burn-rate gate across roots: a rule's objective is a panel delivered
