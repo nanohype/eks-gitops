@@ -44,6 +44,11 @@ spec:
     #    opens a ticket hours later and cannot say why. This counter says it on
     #    the first tick.
     #
+    #    A reconcile also fails when the operator cannot publish the kill switch's
+    #    event. There the spend was read and is past the limit, and the tenant is
+    #    not suspended. The operator counts it the same way, so the description
+    #    says how to tell the two apart.
+    #
     #    The counter exists only once it has counted, so a series is born at 1,
     #    a point increase() cannot see. The second half of the expression takes a
     #    series newer than the window, so the first unread tick pages too. The
@@ -87,8 +92,10 @@ spec:
           this BudgetPolicy (Platform {{ $labels.platform }}). Its budget was
           not evaluated against real spend, so its kill switch cannot fire. Read
           the BudgetPolicy's BudgetReconciled condition: ReconcileFailed names the
-          error. A policy reconciling without error while this fires has no CUR
-          leg: the cost pipeline has not published its outputs.
+          error. If that is a kill-switch event the operator could not publish, the
+          spend was read and is past 120%, and nothing has suspended the tenant:
+          suspend it by hand. A policy reconciling without error while this fires
+          has no CUR leg: the cost pipeline has not published its outputs.
         runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md
       data:
         - refId: A

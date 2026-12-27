@@ -121,10 +121,16 @@ spec:
     #     most, and keeps the condition True after the last, so the page stays
     #     until the Platform is suspended or the kill switch is re-armed.
     #
-    #     The condition is as old as the last budget tick, an hour at most in
-    #     production, so the page can outlast a suspension by that much. Once
-    #     killSwitchFiredAt is cleared nothing writes it again and it keeps its
-    #     last status, so the rule reads the stamp beside it.
+    #     A tick that cannot publish the event fails before it writes the
+    #     condition, so with every publish refused this never fires.
+    #     AgentBudgetSpendUnreadable (agent-budget-read.yaml) counts those ticks.
+    #
+    #     The condition is as old as the last budget tick to finish, an hour at
+    #     most in production while they do, so the page can outlast a suspension
+    #     by that much. Once killSwitchFiredAt is cleared nothing writes it again
+    #     and it keeps its last status, so the rule reads the stamp beside it. A
+    #     policy whose Platform is deleted keeps both, so the page stays until the
+    #     policy is deleted too.
     #
     #     Where landing-zone publishes no kill-switch bus, the operator runs in
     #     log-only mode: it records the breach and suspends nothing, so this
