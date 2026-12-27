@@ -111,7 +111,19 @@ config:
           # Annotation-gated pod scrape, this node only. Honors the
           # prometheus.io/scrape, prometheus.io/path and prometheus.io/port
           # annotations.
+          #
+          # Any pod can ask for this, a tenant's among them, and the agent that
+          # answers also reads Falco's counter and tails the node's logs. So a page
+          # past either limit is dropped whole and its target reads as down: with
+          # no limit, one 1.4 MB gzip reply that unpacks to 700 MB gets the agent
+          # killed at its 512Mi. The limits are wide because of Karpenter's page,
+          # which holds two samples for every instance type, zone and capacity type,
+          # about 50,000 in the largest region. A redirect is not followed, since it
+          # would have the agent fetch whatever address the pod names.
           - job_name: kubernetes-pods
+            body_size_limit: 16MB
+            sample_limit: 100000
+            follow_redirects: false
             kubernetes_sd_configs:
               - role: pod
                 selectors:
