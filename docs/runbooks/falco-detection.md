@@ -108,7 +108,7 @@ The ticket clears once a scrape of that target succeeds. Read the matches Falco 
 2. **Is Falco's pod there?** `kubectl get pods -n falco -o wide --field-selector spec.nodeName=<node>`. No Falco pod, or one not running, is the DaemonSet's to fix: `kubectl describe pod -n falco <pod>` for its events, or `kubectl describe daemonset -n falco falco` when no pod was created.
 3. **Is the node agent there?** A node whose Falco runs while it has no target points at the agent: `kubectl get pods -n otel-agent -o wide --field-selector spec.nodeName=<node>`.
 
-The ticket clears once the node has a target again, or has left the cluster. A target whose scrape fails is `FalcoScrapeFailing`'s, not this ticket's.
+The ticket clears once the node has a target again, or has left the cluster. It also clears, with nothing fixed, while kube-state-metrics is not scraped: the nodes come from it, and only the node agent on its own node scrapes it. If every one of these tickets clears at once, check that agent first. They open again fifteen minutes after the scrape is back. A target whose scrape fails is `FalcoScrapeFailing`'s, not this ticket's.
 
 ## What this alert does not cover
 

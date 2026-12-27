@@ -256,8 +256,10 @@ spec:
     #    shortfall no one node has.
     #
     #    It fires only while some target exists on the cluster: with none, it
-    #    returns nothing, and FalcoMetricsAbsent pages for the cluster. With
-    #    kube-state-metrics down there is no node to list either.
+    #    returns nothing, and FalcoMetricsAbsent pages for the cluster. Nor is
+    #    there a node to list while kube-state-metrics is not scraped, which is
+    #    down to one node agent, the one on its own node. Each open ticket clears
+    #    then, and each is back fifteen minutes after the scrape is.
     #    kube-state-metrics runs on every full-tier cluster
     #    (applicationsets/addons-observability.yaml), every cluster this root
     #    reaches, and the node agent's kube-state-metrics job scrapes it.

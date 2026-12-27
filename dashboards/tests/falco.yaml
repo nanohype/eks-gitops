@@ -175,9 +175,10 @@ tests:
       - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-1",pod="falco-a",instance="10.0.0.11:8765"} 1x40'
       - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-2",pod="falco-b",instance="10.0.0.12:8765"} 0x40'
       - 'up{job="falco",namespace="falco",cluster="alpha",node="ip-10-0-0-3",pod="falco-c",instance="10.0.0.13:8765"} _x20 1x20'
-      # Another cluster's nodes, with no target at all.
+      # Another cluster's nodes, with no Falco target at all beside a job that is scraped.
       - 'kube_node_info{job="kube-state-metrics",cluster="beta",node="ip-10-1-0-1"} 1x40'
       - 'kube_node_info{job="kube-state-metrics",cluster="beta",node="ip-10-1-0-2"} 1x40'
+      - 'up{job="cadvisor",cluster="beta",node="ip-10-1-0-1",instance="ip-10-1-0-1"} 1x40'
     alerts:
       - at: 20m
         firing: []
