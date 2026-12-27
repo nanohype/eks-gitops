@@ -68,6 +68,18 @@ tests:
       - at: 2h30m
         firing: []
 
+  - rule: agent-platform-killswitch-unrouted
+    name: a scrape gap does not make a count that stopped long ago look new
+    step: 1m
+    series:
+      # No scrape from 5h1m to 5h15m, so two hours later one instant finds none.
+      - 'agents_killswitch_unrouted_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 4x300 _x15 4x300'
+    alerts:
+      - at: 7h7m
+        firing: []
+      - at: 7h12m
+        firing: []
+
   - rule: agent-platform-budget-threshold-crossed
     name: spend at 110% of the monthly budget files a ticket after 15m
     step: 1m

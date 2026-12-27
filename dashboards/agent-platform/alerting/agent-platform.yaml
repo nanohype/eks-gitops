@@ -128,11 +128,12 @@ spec:
     #     so it cannot tell waiting from failed. The counter can.
     #
     #     The counter exists only once it has counted, so a series is born at 1,
-    #     a point increase() cannot see. The expression takes both shapes, as
-    #     AgentBudgetSpendUnreadable's does: a positive increase, or a series
-    #     newer than the window. The window is twice the longest tick,
-    #     production's 1h, and the page clears two hours after the last
-    #     unrouted tick.
+    #     a point increase() cannot see. The expression takes both shapes: a
+    #     positive increase, or a series with no sample in the two hours before
+    #     the window. It reads all of those two hours, because one instant of
+    #     them can fall in a scrape gap, and a count that stopped long ago would
+    #     then look new. The window is twice the longest tick, production's 1h,
+    #     and the page clears two hours after the last unrouted tick.
     #
     #     Where landing-zone publishes no kill-switch bus, the operator runs in
     #     log-only mode: it records the breach and suspends nothing, so this
@@ -189,7 +190,7 @@ spec:
               (increase(agents_killswitch_unrouted_total{namespace="eks-agent-platform"}[2h])) > 0)
               or sum by (cluster, exported_namespace, budgetpolicy, platform)
               (agents_killswitch_unrouted_total{namespace="eks-agent-platform"}
-              unless agents_killswitch_unrouted_total{namespace="eks-agent-platform"} offset 2h)
+              unless count_over_time(agents_killswitch_unrouted_total{namespace="eks-agent-platform"}[2h] offset 2h))
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 7200, to: 0}
