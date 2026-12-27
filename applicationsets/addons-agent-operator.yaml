@@ -64,7 +64,7 @@ spec:
         # note in policies/kyverno/tests/resources.yaml names each one.
         - repoURL: oci://ghcr.io/nanohype/eks-agent-platform/charts/operator
           chart: operator
-          targetRevision: 0.7.6
+          targetRevision: 0.8.14
           helm:
             # Matches the Application name above so Application == release ==
             # Deployment (eks-agent-platform-operator) — one fully-qualified name
@@ -106,6 +106,22 @@ spec:
       destination:
         server: https://kubernetes.default.svc
         namespace: eks-agent-platform
+      # The chart ships the eks-agent-platform-tenant-sync ClusterRole aggregated,
+      # with an empty rules list that Kubernetes' aggregation controller fills
+      # from every ClusterRole labelled
+      # agents.nanohype.dev/aggregate-to-tenant-sync. Argo CD reads the filled
+      # list as drift from the empty one, unless the host that installs it sets
+      # ignoreAggregatedRoles in resource.compareoptions, and selfHeal would
+      # empty the role for the controller to fill again without end. The
+      # controller overwrites any other change to the list, so ignoring it hides
+      # nothing. The RespectIgnoreDifferences syncOption makes a sync leave the
+      # list as it is, too.
+      ignoreDifferences:
+        - group: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: eks-agent-platform-tenant-sync
+          jqPathExpressions:
+            - .rules
       syncPolicy:
         automated:
           prune: true
@@ -123,6 +139,7 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - ServerSideApply=true
+          - RespectIgnoreDifferences=true
           # This Application renders a kind whose CRD another Application
           # installs (CRD_PRECEDENCE in scripts/check-sync-waves.py). On a new
           # cluster it can sync before that CRD exists, and a dry run of the

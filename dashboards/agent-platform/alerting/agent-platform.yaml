@@ -422,7 +422,7 @@ spec:
     #    land while the write does not — and a tenant that is supposed to be held
     #    and isn't keeps auto-syncing into a burning error budget.
     #
-    #    Operator chart 0.7.6 ships no PrometheusRule: the operator repository
+    #    Operator chart 0.8.14 ships no PrometheusRule: the operator repository
     #    keeps its alert rules here, since this stack runs no Prometheus ruler to
     #    evaluate one. This is the only definition of this alert.
     #

@@ -407,6 +407,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   routes while no gateway's status changes. Each such read opens a **ticket**
   (`dashboards/agent-platform/alerting/agent-guardrail-read.yaml:"title: AgentBaselineGuardrailUnreadable"`),
   which links eks-agent-platform's runbook for the baseline guardrail.
+- **Residual** — Bedrock applies no inline guardrail to an imported or an
+  embedding model, so a route to either carries none. Nor does a route whose
+  stored guardrailRef names no numbered version. The gateway's
+  `GuardrailUnenforced` condition names each such route, and no alert reads it.
 - **Residual** — this repo only **declares** the `BudgetPolicy` / `Platform` /
   `ModelGateway` CRs and the alert rules. The *enforcement* — measuring spend,
   suspending a Platform, revoking IRSA — is the eks-agent-platform operator (a
@@ -634,17 +638,15 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   the operator, a workload controller and the syncer add
   (`policies/kyverno/tests/tenant-pod-service-accounts/`).
 - **Residual** — The vcluster Application is excepted as the identity
-  eks-agent-platform's operator gives it from v0.8.2, `argocd-vcluster-sync`,
-  in a project of its own, and Argo CD syncs as it only once sync
-  impersonation is on. Until the catalog runs that operator and landing-zone
-  turns impersonation on, the Application syncs through the Platform's
-  project, as Argo CD's application controller or `argocd-sync`, so the pod
-  policy refuses its write of a vcluster's control-plane StatefulSet and a
-  vcluster-tier Platform cannot install or upgrade its vcluster; and on that
-  tier an Application aimed at the host namespace holds the syncer's rights,
-  exec on pods among them, under eks-agent-platform's vcluster sync role, so it
-  can act as the syncer the pod policy excepts. From v0.8.2 the Platform's
-  project holds no destination on the host on that tier. Until Argo CD syncs a tenant's
+  eks-agent-platform's operator gives it, `argocd-vcluster-sync`, in a project
+  of its own, and Argo CD syncs as it only once sync impersonation is on. Until
+  landing-zone turns impersonation on, the Application syncs as Argo CD's
+  application controller, so the pod policy refuses its write of a vcluster's
+  control-plane StatefulSet and a vcluster-tier Platform cannot install or
+  upgrade its vcluster. Under eks-agent-platform's vcluster sync role that
+  identity holds the syncer's rights, exec on pods among them; no tenant
+  Application reaches it, since on that tier the Platform's own project names no
+  destination on the host. Until Argo CD syncs a tenant's
   Applications as the tenant's own ServiceAccount, an Application can bind
   itself a namespaced role that impersonates any ServiceAccount there or
   requests a token for one, as ADR 0003 records, so the policies close the pod

@@ -169,6 +169,14 @@ either.**
 Adding only a route leaves the model IAM-denied; adding only the allowlist entry
 leaves callers with no route to select it.
 
+**Each chat route also carries a Bedrock guardrail:** the route's `guardrailRef`,
+else the gateway's `defaultGuardrailRef`, else the one landing-zone publishes for
+the environment. A ref names the guardrail by id or ARN, and by a numbered
+`version`. Bedrock applies no inline guardrail to an embedding or an imported
+model, so declare `task: embeddings` on a route to an embedding model. The
+gateway's `GuardrailUnenforced` condition names every route served without a
+guardrail, and why.
+
 ## Quick status reference
 
 ```bash
