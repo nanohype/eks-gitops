@@ -177,6 +177,22 @@ spec:
                 - op: replace
                   path: /spec/receivers/0/settings/title
                   value: '{{ index .metadata.labels "cluster_name" }}: {{ "{{" }} .CommonLabels.alertname {{ "}}" }} — {{ "{{" }} .CommonLabels.service {{ "}}" }}'
+            # Each cluster's pages open incidents of their own. PagerDuty folds
+            # events with one deduplication key into one incident, and Grafana
+            # makes that key from the route's matchers and the group's labels,
+            # which every cluster shares. Two clusters whose alert-destinations
+            # hold the same integration key would then share an incident: the
+            # second one's page would open none, and either one's recovery would
+            # close it for both. No rule sets an incident_key label, so this
+            # matcher holds for every page, and it puts the cluster in the key.
+            # rendertest holds route 0 to being the page's.
+            - target:
+                kind: GrafanaNotificationPolicy
+                name: platform-severity-routes
+              patch: |-
+                - op: add
+                  path: /spec/route/routes/0/object_matchers/-
+                  value: [incident_key, "!=", '{{ index .metadata.labels "cluster_name" }}']
             - target:
                 kind: CronJob
                 name: grafana-token-rotator

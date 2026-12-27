@@ -35,7 +35,9 @@ spec:
       - component
     routes:
       # Wakes a human. Repeated hourly while firing, because an unanswered page
-      # is the failure this whole tree exists to prevent.
+      # is the failure this whole tree exists to prevent. On each cluster
+      # applicationsets/dashboards.yaml adds a matcher here that puts the
+      # cluster's name in the key PagerDuty opens an incident by.
       - receiver: platform-page
         object_matchers:
           - [severity, "=", page]
