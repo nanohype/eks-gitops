@@ -648,12 +648,13 @@ spec:
     #    A Platform with spec.isolation: vcluster runs its tenant in a virtual
     #    cluster, and the operator reports the vcluster's health on the
     #    Platform's VClusterReady condition: False while it provisions, while
-    #    Argo CD is missing, and on a vcluster error. While it is False the
-    #    AgentFleet, AgentSandbox and Platform reconciles requeue with a nil
-    #    error, so the failure never reaches controller_runtime_reconcile_errors_total
-    #    and nothing that reads that counter (agent-operator.yaml) can see it.
-    #    Fifteen minutes is past a normal bring-up. A ticket, not a page: the
-    #    Platform's host side, and the synced pods already running, are unaffected.
+    #    Argo CD is missing, and on a vcluster error. The first two requeue with
+    #    no error. A vcluster error does count in
+    #    controller_runtime_reconcile_errors_total, as one Platform's among the
+    #    operator's, and nothing that reads that counter (agent-operator.yaml)
+    #    names a Platform. Fifteen minutes is past a normal bring-up. A ticket,
+    #    not a page: the Platform's host side, and the synced pods already
+    #    running, are unaffected.
     #
     #    kube-state-metrics projects each condition with its status as a label
     #    and takes the value from that status, 1 for True and 0 for False, so a
@@ -662,14 +663,18 @@ spec:
     #    counts it, so its presence is the condition. A condition that turns
     #    True drops the False series, and the ticket resolves.
     #
+    #    A suspended Platform is left out. The operator sets the condition False
+    #    on one and never True, so a vcluster that restarted during a suspension
+    #    would read as down until the suspension lifts, however healthy.
+    #
     #    The catalog's own Platform, ops, is isolation: namespace, so this reads
     #    the vcluster-tier Platforms an adopter creates.
     #
     #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
     #      Platform condition projection (condition_type and condition_status
-    #      labels, valueFrom status); eks-agent-platform at operator-v0.7.2,
-    #      platform_controller.go (setVClusterReady) and vcluster.go
-    #      (conditionVClusterReady).
+    #      labels, valueFrom status) and its phase, a state set; eks-agent-platform
+    #      at operator-v0.7.2, platform_controller.go (setVClusterReady) and
+    #      vcluster.go (conditionVClusterReady).
     - uid: agent-platform-vcluster-not-ready
       title: AgentVClusterNotReady
       condition: B
@@ -705,7 +710,11 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "count by (namespace, name) (kube_customresource_condition{customresource_kind=\"Platform\",condition_type=\"VClusterReady\",condition_status=\"False\"})"
+            expr: >-
+              count by (namespace, name)
+              (kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False"})
+              unless on (namespace, name)
+              kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended"} == 1
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}
@@ -722,16 +731,17 @@ spec:
                 reducer: {type: last, params: []}
     # 8. Budget evaluation stale — TICKET.
     #    The budget reconciler stamps BudgetPolicy.status.lastReconciled on each
-    #    tick that evaluated the budget, and only then. A tick whose status
-    #    write fails returns the error, which shows only in the operator-wide
-    #    error ratio, where one policy among many barely registers; a reconciler
-    #    that has stopped ticking stamps nothing at all. Either way the budget
-    #    goes unevaluated and its kill switch cannot fire. Two hours is two of
-    #    production's 1h ticks.
+    #    tick whose reconcile succeeded. A tick whose status write fails returns
+    #    the error, which counts in the operator's error ratio and names no
+    #    policy there; a reconciler that has stopped ticking stamps nothing at
+    #    all. Either way the budget goes unevaluated and its kill switch cannot
+    #    fire. Two hours is two of production's 1h ticks.
     #
     #    A spend read that fails leaves the stamp where it was too, so this
-    #    follows AgentBudgetSpendUnreadable (agent-budget-read.yaml) two hours
-    #    on; that rule names the cause.
+    #    follows AgentBudgetSpendUnreadable (agent-budget-read.yaml), which names
+    #    the cause, by an hour or two. A tick that finds no cost pipeline
+    #    succeeds, with a CUR leg of zero, and moves the stamp, so that case is
+    #    AgentBudgetSpendUnreadable's alone.
     #
     #    Reads the kube-state-metrics projection, which reports the stamp
     #    whether or not the operator is up. nilIsZero makes a policy that has
@@ -756,11 +766,11 @@ spec:
       annotations:
         summary: >-
           BudgetPolicy {{ $labels.namespace }}/{{ $labels.name }} has not been
-          evaluated for two hours
+          evaluated for two hours, or never has been
         description: >
           BudgetPolicy.status.lastReconciled has not advanced in two hours, two
-          of production's ticks, so the budget has not been evaluated against its
-          spend and its kill switch cannot fire. Read the policy's
+          of production's ticks, or has never been set, so the budget is not being
+          evaluated against its spend and its kill switch cannot fire. Read the policy's
           BudgetReconciled condition: ReconcileFailed names a failed spend read,
           which AgentBudgetSpendUnreadable reports as well. With no failed
           condition, the reconcile is failing at its status write or not running

@@ -39,9 +39,10 @@ spec:
     #    pipeline that never published its outputs to SSM, where the CUR leg
     #    reads zero. On each one the budget was not evaluated against its real
     #    spend, so the kill switch cannot fire. None of them reaches
-    #    controller_runtime_reconcile_errors_total, and a policy that has never
-    #    once succeeded has no lastReconciled for a lag alert to read, so this
-    #    counter is the only signal there is.
+    #    controller_runtime_reconcile_errors_total, and AgentBudgetEvaluationStale
+    #    (agent-platform.yaml), which reads how long ago a policy last succeeded,
+    #    opens a ticket hours later and cannot say why. This counter says it on
+    #    the first tick.
     #
     #    The counter exists only once it has counted, so a series is born at 1,
     #    a point increase() cannot see. The second half of the expression takes a

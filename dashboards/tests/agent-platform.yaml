@@ -284,6 +284,9 @@ tests:
     step: 1m
     series:
       - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x20'
+      # The phase is a state set: one series per phase, 1 on the one it is in.
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Provisioning",namespace="tenants-acme",name="acme"} 1x20'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 0x20'
     alerts:
       - at: 14m
         firing: []
@@ -312,6 +315,43 @@ tests:
     alerts:
       - at: 2h15m
         firing: []
+      - at: 2h16m
+        firing:
+          - namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-vcluster-not-ready
+    name: another of a Platform's conditions False stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="EvalIdentityReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x30'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="True",namespace="tenants-acme",name="acme"} 1x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a suspended Platform's condition stays False over a healthy vcluster, and files no ticket until the suspension lifts
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x60'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 1x29 0x31'
+    alerts:
+      - at: 29m
+        firing: []
+      # Suspended no longer, and still down.
+      - at: 45m
+        firing:
+          - namespace: tenants-acme
+            name: acme
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy never evaluated files the same ticket
+    step: 1m
+    series:
+      # kube-state-metrics writes an unset lastReconciled as 0.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 0x150'
+    alerts:
       - at: 2h16m
         firing:
           - namespace: tenants-ops
