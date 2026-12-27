@@ -185,14 +185,16 @@ spec:
             # second one's page would open none, and either one's recovery would
             # close it for both. No rule sets an incident_key label, so this
             # matcher holds for every page, and it puts the cluster in the key.
-            # rendertest holds route 0 to being the page's.
+            # An alert without the label reads as empty, so the value must not be:
+            # where a cluster's Secret has no name, `unnamed` keeps its pages on
+            # this route. rendertest holds both, and route 0 to being the page's.
             - target:
                 kind: GrafanaNotificationPolicy
                 name: platform-severity-routes
               patch: |-
                 - op: add
                   path: /spec/route/routes/0/object_matchers/-
-                  value: [incident_key, "!=", '{{ index .metadata.labels "cluster_name" }}']
+                  value: [incident_key, "!=", '{{ index .metadata.labels "cluster_name" | default "unnamed" }}']
             - target:
                 kind: CronJob
                 name: grafana-token-rotator

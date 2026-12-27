@@ -12,9 +12,12 @@ import (
 // The dashboards ApplicationSet puts the cluster's name in the key PagerDuty
 // opens an incident by. Grafana makes that key from the route's matchers and the
 // group's labels, which every cluster shares, so without it two clusters sending
-// through one integration key share an incident. The patch appends a matcher that
-// holds for every alert to the page's route, which it names by index: these tests
-// render it the way the controller does, and hold that index to the page.
+// through one integration key share an incident. The patch appends a matcher to
+// the page's route, which it names by index, and no rule sets the label it
+// matches on. An alert without the label reads as empty, so the matcher holds for
+// every page as long as its value is not empty, whatever the cluster's Secret
+// says. These tests render the patch the way the controller does, and hold the
+// index to the page.
 
 const (
 	routingTree  = "platform-severity-routes"
@@ -23,14 +26,23 @@ const (
 
 func TestThePageRouteCarriesTheCluster(t *testing.T) {
 	patch := loadDashboardsPatch(t, "GrafanaNotificationPolicy", routingTree)
-	for _, cluster := range []string{"alpha", "beta"} {
-		t.Run(cluster, func(t *testing.T) {
-			labels := map[string]string{"environment": "production", "cluster_name": cluster, "region": "us-west-2"}
-			ops := renderPatch(t, patch, labels, map[string]string{})
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+		want   string
+	}{
+		{"one cluster", map[string]string{"cluster_name": "alpha"}, "alpha"},
+		{"another", map[string]string{"cluster_name": "beta"}, "beta"},
+		{"a cluster whose name is empty", map[string]string{"cluster_name": ""}, "unnamed"},
+		{"a cluster with no name", map[string]string{}, "unnamed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.labels["environment"] = "production"
+			ops := renderPatch(t, patch, tc.labels, map[string]string{})
 			if len(ops) != 1 || ops[0].Op != "add" || ops[0].Path != pageMatchers {
 				t.Fatalf("the patch renders %+v, want one add to %s", ops, pageMatchers)
 			}
-			if want := []any{"incident_key", "!=", cluster}; !reflect.DeepEqual(ops[0].Value, want) {
+			if want := []any{"incident_key", "!=", tc.want}; !reflect.DeepEqual(ops[0].Value, want) {
 				t.Fatalf("the patch adds the matcher %v, want %v", ops[0].Value, want)
 			}
 		})
