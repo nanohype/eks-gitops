@@ -290,9 +290,10 @@ printf 'pytest==8.4.2\nhypothesis==6.140.3\n' > requirements-dev.txt
 plant "$F" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
-a="          pip install --require-hashes -r requirements.txt"
+cmd="pip install --require-hashes -r requirements.txt"
+a=f"        run: {cmd}\n"
 assert a in s, "install step anchor not found"
-m=s.replace(a, a+"\n          pip install -r requirements-dev.txt", 1)
+m=s.replace(a, f"        run: |\n          {cmd}\n          pip install -r requirements-dev.txt\n", 1)
 assert m!=s, "mutation did not land"
 p.write_text(m)
 print("   added: pip install -r requirements-dev.txt")
