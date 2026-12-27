@@ -1091,8 +1091,9 @@ BAND_STATEMENTS = (
     ),
 )
 
-# One end of a mermaid arrow: a node's id, and its text the first time it is drawn.
-NODE = re.compile(r"\s*(\w+)(?:[\[({].*[\])}])?\s*")
+# One end of a mermaid arrow: a node's id, and its text where it is given. One
+# node alone, though mermaid lets `&` put several at one end.
+NODE = re.compile(r'\s*(\w+)(?:[\[({]+("[^"]*"|[^"\])}]*)[\])}]+)?\s*')
 
 # A band's name as the documents write it, lowercased with its spaces as
 # hyphens and any note in parentheses dropped, where that is not its key here.
@@ -1116,20 +1117,27 @@ def _band_text(band: tuple[int, int]) -> str:
 
 def arrow_problems(label: str, diagram: str) -> list[str]:
     """Why the arrows a mermaid `diagram` draws are not one from each node to the
-    node written after it. The arrows are the order a reader sees."""
+    node written after it, each node giving a wave. The arrows are the order a
+    reader sees."""
     problems: list[str] = []
-    nodes: dict[str, None] = {}
+    nodes: dict[str, str] = {}
     arrows: list[tuple[str, str]] = []
     for line in diagram.splitlines():
         if re.fullmatch(r"\s*(?:(?:graph|flowchart) \w+\s*)?", line):
             continue
         ends = [NODE.fullmatch(end) for end in line.split("-->")]
-        ids = [end[1] for end in ends if end is not None]
-        if len(ids) != len(ends):
+        read = [(end[1], end[2]) for end in ends if end is not None]
+        if len(read) != len(ends):
             problems.append(f"{label}: '{line.strip()}' is not nodes joined by arrows")
             continue
-        nodes |= dict.fromkeys(ids)
-        arrows += itertools.pairwise(ids)
+        for node, text in read:
+            nodes[node] = nodes.get(node) or text or ""
+        arrows += itertools.pairwise(node for node, _ in read)
+    problems += [
+        f"{label} draws {node}, which gives no wave"
+        for node, text in nodes.items()
+        if "Wave " not in text
+    ]
     written = list(itertools.pairwise(nodes))
     problems += [
         f"{label} draws {a} --> {b}, and {b} is not the node written after {a}"

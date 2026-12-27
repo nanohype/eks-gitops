@@ -8233,6 +8233,50 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("""(?:[\\[({]+("[^"]*"|[^"\\])}]*)[\\])}]+)?""", r"""(?:[\[({](.*)[\])}])?""", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read two nodes joined by & as one" test_sync_waves \
+  test_several_nodes_at_one_end_of_an_arrow
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("""("[^"]*"|[^"\\])}]*)""", """([^"\\])}]*)""", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: refuse a node whose text is quoted" test_sync_waves \
+  test_a_node_quoted_or_given_its_text_after_its_id
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if "Wave " not in text\n', '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: pass a node that gives no wave" test_sync_waves \
+  test_a_node_that_gives_no_wave
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('nodes[node] = nodes.get(node) or text or ""', 'nodes.setdefault(node, text or "")', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "bands restated: read a node's text only where it is first drawn" test_sync_waves \
+  test_a_node_quoted_or_given_its_text_after_its_id
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
 m = s.replace('    if statement.drawn:\n', '    if False:\n', 1)
 assert m != s, "mutation did not land"
 p.write_text(m)

@@ -1066,10 +1066,37 @@ class BandStatements(unittest.TestCase):
                 self.assertEqual(self.problems(3, ("C --> D[Wave 20: End]", new)), problems)
 
     def test_arrows_in_a_shape_nothing_reads(self):
+        for new in ("C -.-> D[Wave 20: End]", "B[Wave 3: Net] & C --> D[Wave 20: End]"):
+            with self.subTest(new=new):
+                self.assertEqual(
+                    self.problems(3, ("C --> D[Wave 20: End]", new))[0],
+                    f"DOC.md: '{new}' is not nodes joined by arrows",
+                )
+
+    def test_several_nodes_at_one_end_of_an_arrow(self):
+        # `&` draws both bands after net at once, whatever waves they give.
+        line = "B --> C[Wave 5-9: Late / 6: Gateway API CRDs] & D[Wave 20: End]"
+        text = ("CRDs]\n    C --> D[Wave 20: End]", "CRDs] & D[Wave 20: End]")
         self.assertEqual(
-            self.problems(3, ("C --> D[Wave 20: End]", "C -.-> D[Wave 20: End]")),
-            ["DOC.md: 'C -.-> D[Wave 20: End]' is not nodes joined by arrows"],
+            self.problems(3, text), [f"DOC.md: '{line}' is not nodes joined by arrows"]
         )
+
+    def test_a_node_that_gives_no_wave(self):
+        for node in ("E", "E[60: Boards]"):
+            with self.subTest(node=node):
+                self.assertEqual(
+                    self.problems(3, ("20: End]", f"20: End]\n    D --> {node}")),
+                    ["DOC.md draws E, which gives no wave"],
+                )
+
+    def test_a_node_quoted_or_given_its_text_after_its_id(self):
+        for old, new in (
+            ("D[Wave 20: End]", 'D["Wave 20: End (last & only)"]'),
+            ("D[Wave 20: End]", "D((Wave 20: End))"),
+            ("C --> D[Wave 20: End]", "C --> D\n    D[Wave 20: End]"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, (old, new)), [])
 
     def test_arrows_chained_on_one_line_and_comments_beside_them(self):
         for old, new in (
