@@ -229,18 +229,33 @@ spec:
     # then read as healthy between those retries, with every Platform failing,
     # because a ready ModelGateway beside each one passes every two minutes.
     #
-    # The short windows are as long as that retry gap needs. A failure that goes
-    # on is retried at least every 17 minutes, so a 20m window always holds a
-    # retry, and a 5m one mostly does not. Each rule holds for longer than its
-    # short window. A failure of ten seconds counts about a dozen errors, which
-    # on a controller that reconciles once a minute is over 14.4% of the hour,
-    # and one that ends within five minutes has left the short window before the
-    # hold is up, and pages nobody.
+    # The pages read the platform and modelgateway controllers only, which their
+    # short windows name. Those two reconcile a healthy object on a timer, so the
+    # objects that work are counted beside the one that fails. The AgentFleet,
+    # SandboxPool, EvalSuite and AgentSandbox controllers reconcile only on a
+    # change, so one failing object is nearly all of their ratio, and a tenant's
+    # mistake in one manifest is enough. They open tickets. The Tenant, SLO and
+    # BudgetPolicy reconcilers log a failed evaluation and return success, so it
+    # is counted as one. AgentBudgetSpendUnreadable reads the BudgetPolicy's own
+    # counter of the ticks that could not read its spend.
     #
-    # These ratios see a Platform or a ModelGateway that fails. The Tenant, SLO
-    # and BudgetPolicy reconcilers log a failed evaluation and return success, so
-    # it is counted as one. AgentBudgetSpendUnreadable reads the BudgetPolicy's
-    # own counter of the ticks that could not read its spend.
+    # The retries fall about 5, 11 and 22 minutes in, and every 17 after that, so
+    # the fast burn's 5m window is mostly empty between them. An empty one counts
+    # as burning while the last 20m hold an error, as they do for as long as the
+    # failure goes on. The first pass fills it, and ends that. The hold of 25m is
+    # past the retry at 22 minutes, so what that retry finds working again pages
+    # nobody.
+    #
+    # The other short windows always hold a retry, and those rules hold for longer
+    # than their short window. A failure of ten seconds counts about a dozen
+    # errors, and has left the window before the hold is up. The slow burn holds
+    # for an hour, so an outage of about that length pages once, on the fast burn,
+    # and not again when it is over.
+    #
+    # The tickets need at least five errors in their short window too. One that
+    # passes on its first retry, such as a write conflict, is a single error, and
+    # half of the ratio on a controller that reconciles nothing else that day. A
+    # failure that goes on is about seven every two hours.
     #
     # The operator dashboard's reconcile-error row measures the same objective,
     # and check-burn-rate-budgets.py derives each summary's figure from it.
@@ -260,7 +275,9 @@ spec:
         description: >
           The fraction of the {{ $labels.controller }} controller's reconciles
           returning an error exceeds 14.4x the 99% success objective over both the
-          1h and 20m windows. Probable cause: an AWS-side outage or an operator IAM
+          1h and 5m windows. A 5m window with no reconcile at all counts too, while
+          the last 20m hold an error, because a failing object is retried up to 17
+          minutes apart. Probable cause: an AWS-side outage or an operator IAM
           regression. Check CloudTrail for the operator role and the controller
           logs, which name each object that fails.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
@@ -276,7 +293,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1h])) > 0)) / 0.01 > bool 14.4) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[20m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[20m])) > 0)) / 0.01 > bool 14.4)"
+            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1h])) > 0)) / 0.01 > bool 14.4) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[5m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[5m])) > 0)) / 0.01 > bool 14.4 or sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[20m])) > bool 0)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 3600, to: 0}
@@ -294,7 +311,7 @@ spec:
     - uid: agent-operator-error-slow-burn
       title: OperatorReconcileErrorSlowBurn
       condition: B
-      for: 35m
+      for: 1h
       noDataState: OK
       execErrState: Error
       isPaused: false
@@ -323,7 +340,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01 > bool 6) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[30m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[30m])) > 0)) / 0.01 > bool 6)"
+            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01 > bool 6) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[30m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[30m])) > 0)) / 0.01 > bool 6)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 21600, to: 0}
@@ -354,8 +371,9 @@ spec:
         description: >
           The fraction of the {{ $labels.controller }} controller's reconciles
           returning an error exceeds 3x the 99% success objective over both the 1d
-          and 2h windows: a slow burn that exhausts its error budget in days. File
-          a ticket; this does not page.
+          and 2h windows: a slow burn that exhausts its error budget in days. The
+          controller logs name each object that fails. File a ticket; this does
+          not page.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
       data:
         - refId: A
@@ -369,7 +387,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1d])) > 0)) / 0.01 > bool 3) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[2h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[2h])) > 0)) / 0.01 > bool 3)"
+            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1d])) > 0)) / 0.01 > bool 3) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[2h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[2h])) > 0)) / 0.01 > bool 3) * (sum by (controller) (increase(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[2h])) >= bool 5)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 86400, to: 0}
@@ -401,7 +419,8 @@ spec:
           The fraction of the {{ $labels.controller }} controller's reconciles
           returning an error exceeds 1x the 99% success objective over both the 3d
           and 6h windows: its budget is being spent at least at the rate that
-          exhausts it over the 30d SLO window. File a ticket.
+          exhausts it over the 30d SLO window. The controller logs name each object
+          that fails. File a ticket.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
       data:
         - refId: A
@@ -415,7 +434,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[3d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[3d])) > 0)) / 0.01 > bool 1) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01 > bool 1)"
+            expr: "((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[3d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[3d])) > 0)) / 0.01 > bool 1) * ((sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01 > bool 1) * (sum by (controller) (increase(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) >= bool 5)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 259200, to: 0}
