@@ -21,19 +21,14 @@
 # operator's own counter instead, is in agent-budget-read.yaml: a group of its
 # own, so its severity can follow the cluster's environment.
 #
-# One rule here reads the operator's own counter as well: AgentKillSwitchUnrouted,
-# on agents_killswitch_unrouted_total, as the otel-agent's authenticated
-# eks-agent-platform-operator scrape delivers it. That scrape sets `namespace` as a
-# target label, so the BudgetPolicy's namespace arrives as `exported_namespace`.
-# Its `derived_from:` note cites the operator source the name and labels come from.
-#
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
 # `customresource_kind`; see addons/observability/kube-state-metrics/values.yaml):
 #   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget | lastReconciled
 #   EvalSuite:    field=lastScore | passThreshold | lastRunAt
 #   SLOPolicy:    field=holdEngagedAt | holdObservedAt | lastEvaluated
-#   Platform:     kube_customresource_condition{condition_type, condition_status},
+#   Platform, BudgetPolicy:
+#                 kube_customresource_condition{condition_type, condition_status},
 #                 whose value is the status itself: 1 for True, 0 for False
 #
 # Severity vocabulary matches every other rule group's (page | ticket);
@@ -79,8 +74,8 @@ spec:
           the EventBridge/SFN bus wired this suspends the Platform (phase Suspended,
           IRSA revoked, AgentFleets scaled to zero); in log-only mode only the
           KillSwitchFired condition is recorded. This does not self-clear — follow
-          the recovery runbook (deal with spend, un-suspend, then re-arm by
-          clearing status.killSwitchFiredAt).
+          the recovery runbook (deal with spend, re-arm by clearing
+          status.killSwitchFiredAt, then un-suspend).
         runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md
       data:
         - refId: A
@@ -118,36 +113,30 @@ spec:
     #     the same whether the suspension landed or the tenant is still spending
     #     past 120%. This pages on the second.
     #
-    #     Once three budget ticks have passed since killSwitchFiredAt with the
-    #     Platform still not Suspended, the budget reconciler counts every tick
-    #     on agents_killswitch_unrouted_total. It re-publishes the event with
-    #     backoff, five times at most, and keeps counting after the last, so the
-    #     page stays lit until the Platform is suspended or the kill switch is
-    #     re-armed. The KillSwitchUnrouted condition beside it is set inside the
-    #     grace window too, and kube-state-metrics does not project its reason,
-    #     so it cannot tell waiting from failed. The counter can.
+    #     The budget reconciler says which on the BudgetPolicy's
+    #     KillSwitchUnrouted condition, on every budget tick while the stamp is
+    #     set: False for the first three budget ticks after the switch fires,
+    #     True after them if the Platform is still not Suspended, and False once
+    #     it is. The operator re-publishes the event with backoff, five times at
+    #     most, and keeps the condition True after the last, so the page stays
+    #     until the Platform is suspended or the kill switch is re-armed.
     #
-    #     The counter exists only once it has counted, so a series is born at 1,
-    #     a point increase() cannot see. The expression takes both shapes: a
-    #     positive increase, or a series with no sample in the two hours before
-    #     the window. It reads all of those two hours, because one instant of
-    #     them can fall in a scrape gap, and a count that stopped long ago would
-    #     then look new. The window is twice the longest tick, production's 1h,
-    #     and the page clears two hours after the last unrouted tick.
+    #     The condition is as old as the last budget tick, an hour at most in
+    #     production, so the page can outlast a suspension by that much. Once
+    #     killSwitchFiredAt is cleared nothing writes it again and it keeps its
+    #     last status, so the rule reads the stamp beside it.
     #
     #     Where landing-zone publishes no kill-switch bus, the operator runs in
     #     log-only mode: it records the breach and suspends nothing, so this
     #     fires three ticks after AgentKillSwitchFired and clears with the same
     #     re-arm.
     #
-    #     If the operator scrape stops, this rule reads no data and stays OK;
-    #     agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
-    #
-    #     derived_from: eks-agent-platform at operator-v0.7.2, the operator the
-    #       pinned chart 0.7.6 runs: operators/internal/controller/metrics.go
-    #       (the counter and its namespace, budgetpolicy and platform labels), and
-    #       budget_reconcile.go (killSwitchEffect's grace window and re-fire
-    #       bound, and the increment in reconcileBudget).
+    #     derived_from: addons/observability/kube-state-metrics/values.yaml — the
+    #       BudgetPolicy condition projection (condition_type and
+    #       condition_status labels) and its killSwitchFiredAt field;
+    #       eks-agent-platform at operator-v0.7.2, the operator the pinned chart
+    #       0.7.6 runs: budget_reconcile.go (killSwitchEffect, whose status the
+    #       condition takes).
     - uid: agent-platform-killswitch-unrouted
       title: AgentKillSwitchUnrouted
       condition: B
@@ -161,22 +150,24 @@ spec:
         component: kill-switch
       annotations:
         summary: >-
-          BudgetPolicy {{ $labels.exported_namespace }}/{{ $labels.budgetpolicy }}
-          fired its kill switch, and Platform {{ $labels.platform }} is still not suspended
+          BudgetPolicy {{ $labels.namespace }}/{{ $labels.name }} fired its kill
+          switch, and its Platform is still not suspended
         description: >
-          The kill switch fired at least three budget ticks ago, and on every
-          tick since the operator has found Platform {{ $labels.platform }}
-          still not Suspended. The spend ceiling is not enforced: the tenant is
-          still spending past 120% of its budget. The BudgetBreach event did not
-          reach the suspension state machine, the state machine failed, or the
-          Platform reconciler has not acted on the suspended tag. Where no
-          kill-switch bus is configured, nothing suspends by design. Suspend the
-          tenant by hand first, then find where the chain broke.
-        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/kill-switch-fired.md#failure-mode-kill-switch-fired-but-the-platform-never-suspended
+          The kill switch fired at least three budget ticks ago, and on the last
+          tick the operator found the policy's Platform still not Suspended. The
+          spend ceiling is not enforced: the tenant can still spend past 120% of
+          its budget. The BudgetBreach event did not reach the suspension state
+          machine, the state machine failed, or the Platform reconciler has not
+          acted on the suspended tag. Where no kill-switch bus is configured,
+          nothing suspends by design. Read the Platform's status.phase first: a
+          suspension that landed since the last tick clears this on the next
+          one. If it is not Suspended, suspend the tenant by hand, then find
+          where the chain broke.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md#a-kill-switch-that-fired-and-never-suspended
       data:
         - refId: A
           datasourceUid: managed-prometheus
-          relativeTimeRange: {from: 7200, to: 0}
+          relativeTimeRange: {from: 600, to: 0}
           model:
             refId: A
             datasource: {type: prometheus, uid: managed-prometheus}
@@ -186,14 +177,13 @@ spec:
             intervalMs: 1000
             maxDataPoints: 43200
             expr: >-
-              (sum by (cluster, exported_namespace, budgetpolicy, platform)
-              (increase(agents_killswitch_unrouted_total{namespace="eks-agent-platform"}[2h])) > 0)
-              or sum by (cluster, exported_namespace, budgetpolicy, platform)
-              (agents_killswitch_unrouted_total{namespace="eks-agent-platform"}
-              unless count_over_time(agents_killswitch_unrouted_total{namespace="eks-agent-platform"}[2h] offset 2h))
+              max by (cluster, namespace, name)
+              (kube_customresource_condition{customresource_kind="BudgetPolicy",condition_type="KillSwitchUnrouted",condition_status="True"})
+              and on (cluster, namespace, name)
+              kube_customresource_status_field{customresource_kind="BudgetPolicy",field="killSwitchFiredAt"} > 0
         - refId: B
           datasourceUid: __expr__
-          relativeTimeRange: {from: 7200, to: 0}
+          relativeTimeRange: {from: 600, to: 0}
           model:
             refId: B
             type: threshold

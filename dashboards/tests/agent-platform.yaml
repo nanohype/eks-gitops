@@ -1,11 +1,10 @@
 # Tests for dashboards/agent-platform/alerting/agent-platform.yaml, run by
 # scripts/check-alert-rule-tests.py. The series are the kube-state-metrics
-# projections the rules read, with the labels the expressions match on, and for
-# AgentKillSwitchUnrouted the operator's own counter, whose BudgetPolicy
-# namespace arrives as `exported_namespace` because the scrape sets `namespace`
-# as a target label. The group evaluates every minute, and the engine's time()
-# is seconds since the series' 0s, so a timestamp field of 1 means "at the
-# start".
+# projections the rules read, with the labels the expressions match on. A
+# condition is one series per status it has held, and a scrape that finds it at
+# another status ends the last one: `stale` below. The group evaluates every
+# minute, and the engine's time() is seconds since the series' 0s, so a timestamp
+# field of 1 means "at the start".
 tests:
   - rule: agent-platform-killswitch-fired
     name: the kill switch's stamp pages the moment it is set
@@ -23,61 +22,82 @@ tests:
             name: ops-budget
 
   - rule: agent-platform-killswitch-unrouted
-    name: the first unrouted tick pages, though increase() cannot see a series born at 1
+    name: a switch that has suspended nothing pages when its condition turns True
     step: 1m
     series:
-      - 'agents_killswitch_unrouted_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} _x3 1x10'
+      # Fired at 1m. False for three of production's 1h ticks, then True.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 0 1765000000x239'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} _ 0x179 stale'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} _x181 1x59'
     alerts:
-      - at: 2m
+      - at: 3h
         firing: []
-      - at: 3m
+      - at: 3h1m
         firing:
           - cluster: alpha
-            exported_namespace: tenants-ops
-            budgetpolicy: ops-budget
-            platform: ops
-
-  - rule: agent-platform-killswitch-unrouted
-    name: an hourly count pages while it rises and clears two hours after its last tick
-    step: 1m
-    series:
-      # Production's 1h tick: unrouted at 0, 1h and 2h, then suspended.
-      - 'agents_killswitch_unrouted_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 1x59 2x59 3x200'
-    alerts:
-      - at: 1h30m
-        firing:
-          - cluster: alpha
-            exported_namespace: tenants-ops
-            budgetpolicy: ops-budget
-            platform: ops
-      - at: 3h30m
-        firing:
-          - cluster: alpha
-            exported_namespace: tenants-ops
-            budgetpolicy: ops-budget
-            platform: ops
+            namespace: ops
+            name: budget
       - at: 4h
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+
+  - rule: agent-platform-killswitch-unrouted
+    name: a suspension that lands late clears the page on the tick that sees it
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x90'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x59 stale'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} _x60 0x30'
+    alerts:
+      - at: 59m
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+      - at: 1h
+        firing: []
+      - at: 1h30m
         firing: []
 
   - rule: agent-platform-killswitch-unrouted
-    name: a count that stopped long ago stays quiet
+    name: re-arming clears the page, though the condition keeps its last status
     step: 1m
     series:
-      - 'agents_killswitch_unrouted_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 4x150'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x9 0x50'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x60'
     alerts:
-      - at: 2h30m
+      - at: 9m
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+      - at: 10m
+        firing: []
+      - at: 1h
         firing: []
 
   - rule: agent-platform-killswitch-unrouted
-    name: a scrape gap does not make a count that stopped long ago look new
+    name: a fired switch whose other conditions are True is quiet
     step: 1m
     series:
-      # No scrape from 5h1m to 5h15m, so two hours later one instant finds none.
-      - 'agents_killswitch_unrouted_total{namespace="eks-agent-platform",cluster="alpha",exported_namespace="tenants-ops",budgetpolicy="ops-budget",platform="ops"} 4x300 _x15 4x300'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} 0x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="BudgetReconciled",condition_status="True"} 1x30'
     alerts:
-      - at: 7h7m
+      - at: 30m
         firing: []
-      - at: 7h12m
+
+  - rule: agent-platform-killswitch-unrouted
+    name: one policy's stamp does not page for another's condition
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 0x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="other",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x30'
+    alerts:
+      - at: 30m
         firing: []
 
   - rule: agent-platform-budget-threshold-crossed

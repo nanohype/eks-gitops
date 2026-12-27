@@ -395,8 +395,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
   `dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
   Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`,
-  but AgentKillSwitchUnrouted and AgentBudgetEvaluationStale, which link
-  eks-agent-platform's runbooks for a suspension that never landed and for a
+  but AgentBudgetEvaluationStale, which links eks-agent-platform's runbook for a
   stale budget.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The

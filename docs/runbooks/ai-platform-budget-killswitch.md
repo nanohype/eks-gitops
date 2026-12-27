@@ -125,18 +125,42 @@ governance EventBridge/SFN wiring.
 ## A kill-switch that fired and never suspended
 
 `AgentKillSwitchUnrouted` pages when the kill-switch fired at least three budget
-ticks ago and the Platform is still not `Suspended`. The operator counts every
-such tick on `agents_killswitch_unrouted_total` and re-publishes the breach
-event with backoff, five times at most, so a short EventBridge or Step Functions
-fault heals itself, and this pages only when one did not. While it fires the
-spend ceiling is not enforced. Suspend the tenant by hand first, as
-eks-agent-platform's
-[kill-switch runbook](https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/kill-switch-fired.md#failure-mode-kill-switch-fired-but-the-platform-never-suspended)
-shows, then use its three checks to find where the chain broke.
+ticks ago and the last tick found the Platform still not `Suspended`. The
+operator reports it on the BudgetPolicy's `KillSwitchUnrouted` condition, and
+from the tick that turns it `True` it publishes the breach event again, with
+backoff and five times at most. Until one of those lands the spend ceiling is
+not enforced.
+
+1. **Read the Platform's phase.** `Suspended` means a later event landed since
+   the last tick, and the page clears on the next one, up to an hour away in
+   production. Anything else, go on.
+
+2. **Suspend the tenant by hand.** Tag its role, then detach the baseline policy
+   its Bedrock access comes from. In that order: the operator attaches the policy
+   again to a role that is not tagged, and detaches nothing from one that is. The
+   tag counts only with the value `true`. On its next reconcile the Platform
+   turns `Suspended` and its AgentFleets scale to zero.
+
+   ```bash
+   # The tenant's role
+   kubectl get platform <name> -n <namespace> -o jsonpath='{.status.iamRoleArn}'
+
+   aws iam tag-role --role-name <role> \
+     --tags Key=platform.nanohype.dev/suspended,Value=true
+   aws iam list-attached-role-policies --role-name <role>
+   aws iam detach-role-policy --role-name <role> --policy-arn <baseline policy>
+   ```
+
+3. **Find where the chain broke.** The event goes to the kill-switch bus, whose
+   rule starts the suspension state machine, which tags the role. Take them in
+   that order: the operator's logs for a failed publish, the rule's `Invocations`
+   and `FailedInvocations` metrics, then the state machine's executions. If
+   nobody tagged the role by hand and it carries the tag, the chain worked, and
+   it is the operator that has not acted on it: read its logs for the Platform.
 
 In log-only mode nothing suspends by design, so this fires three ticks after
-every `AgentKillSwitchFired`. Either way it clears two hours after the Platform
-is suspended or the kill-switch is re-armed (step 3 below).
+every `AgentKillSwitchFired`. In either mode it also clears once the kill-switch
+is re-armed (step 2 below).
 
 ## Recovery — un-suspending a platform
 
@@ -148,15 +172,26 @@ is a deliberate, auditable action, not an automatic reset:
    if that ceiling is also hit). Raise them in Git, in the environment's
    overlay under `addons/ai-platform/agent-platform/overlays/`, and let the
    Application sync. It syncs with self-heal on, so a `kubectl edit` of either
-   spec is reverted at the next reconcile. Confirm the new headroom against
-   `status.currentSpendUsd`.
-2. **Remove the `suspended` tag** from the tenant IAM role. On the next Platform
-   reconcile the operator sees `Suspended: false`, sets `phase: Ready`, clears
-   `suspendedAt`/`suspendedReason`, and reattaches the baseline policy. IRSA
-   grants and AgentFleet scaling come back with it.
-3. **Re-arm the kill-switch:** clear `BudgetPolicy.status.killSwitchFiredAt`
-   (e.g. `kubectl patch --subresource=status`). Until this is cleared the
-   switch will not fire again even if spend climbs.
+   spec is reverted at the next reconcile. Wait until `status.percentOfBudget`
+   reads under 120: re-armed over it, the switch fires again on the next tick.
+2. **Re-arm the kill-switch, before you remove the tag.** Clear the stamp and
+   the two fields that count its re-publishes, which a second firing would
+   otherwise start from:
+
+   ```bash
+   kubectl patch budgetpolicy <name> -n <namespace> --subresource=status --type=merge \
+     -p '{"status":{"killSwitchFiredAt":null,"killSwitchRefireCount":null,"killSwitchLastRefireAt":null}}'
+   ```
+
+   With the tag gone and the stamp still set, the next budget tick finds a
+   Platform that should be suspended and is not, whatever its spend. It pages
+   `AgentKillSwitchUnrouted`, and it can publish the breach event again, which
+   suspends the tenant a second time.
+3. **Remove the `suspended` tag** from the tenant IAM role
+   (`aws iam untag-role --role-name <role> --tag-keys platform.nanohype.dev/suspended`).
+   On the next Platform reconcile the operator sees `Suspended: false`, sets
+   `phase: Ready`, clears `suspendedAt`/`suspendedReason`, and reattaches the
+   baseline policy. IRSA grants and AgentFleet scaling come back with it.
 
 Verify recovery: `Platform.status.phase == Ready`, `Suspended` condition gone,
 and a fresh AgentSandbox session schedules.
