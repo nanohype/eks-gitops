@@ -248,6 +248,17 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `validationActions`, validation expression, `failurePolicy: Fail` and admission
   evaluation, and — via a deliberately non-compliant canary every
   validation must deny — that the run evaluated anything at all.
+- **Elevation of privilege — a workload exempted by a PolicyException.** An
+  exception lifts the Kyverno policies it names for whatever it matches, in this
+  boundary and in boundaries 3, 5 and 7. Kyverno honours one only in its own
+  namespace (`addons/security/kyverno/values.yaml:"namespace: kyverno"`), so
+  granting an exemption takes write access to PolicyExceptions there. One
+  written in any other namespace, a tenant's included, exempts nothing: the API
+  server stores it and Kyverno warns its author. The catalog ships none. The
+  policy-admission gate fails a render, in any environment, whose controllers
+  honour exceptions without naming one namespace
+  (`scripts/check-policy-admission.py:"def exception_scope_problems("`). Pod
+  Security Admission reads no PolicyException.
 - **Residual** — a `privileged` namespace enforces nothing. Any pod admitted to
   falco, otel-agent, trivy-system or velero may run privileged with host
   access, which is why each holds only its node agent and that agent's runtime
