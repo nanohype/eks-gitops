@@ -46,7 +46,7 @@ For each Helm addon (directories with `values.yaml` at the top level), verify th
 
 ### 7. Sync Wave Ordering
 Verify sync waves follow the documented category ranges (the authoritative bands
-live in `scripts/check-sync-waves.py`; keep this list in sync with it):
+live in `scripts/check-sync-waves.py`, which holds this list to them):
 - bootstrap: -1 to 2
 - networking: 1
 - security: 10-12
@@ -54,10 +54,11 @@ live in `scripts/check-sync-waves.py`; keep this list in sync with it):
 - observability: 29-34
 - workflow-crds: 13
 - gateway-crds: 30
-- operations: 40-44 (karpenter is a documented exception at wave 5)
-- ai-platform: 21-44 (agent-operator 21, envoy-ai-gateway 40-42, agent-platform CRs 44)
+- operations: 40-44
+- karpenter: 5 (catalogued under operations, the one documented exception)
+- ai-platform: 21-44 (from the operator to the agent platform's CRs)
 - argo-platform: 50-52
-- apps (dashboards): 50-60
+- apps: 50-60 (the dashboards)
 - tenants: 100
 
 Flag any addon or policy with a sync wave outside its category's range, and any
