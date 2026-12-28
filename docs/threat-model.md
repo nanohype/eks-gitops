@@ -416,10 +416,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `task` at its word: a chat model's route declared `task: embeddings` is served
   without a guardrail, and the condition calls it an embedding model. The CRD
   refuses that declaration on an `anthropic` route alone.
-- **Denial of service (the operator unwatched)** — the operator's latency
-  alerts, its budget and guardrail read alerts and its absence page
-  (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)
-  read what the node agent scrapes from the operator's `:8080`. The operator
+- **Denial of service (the operator unwatched)** — every alert on the operator's
+  own metrics, its absence page among them
+  (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`),
+  reads what the node agent scrapes from the operator's `:8080`. The operator
   chart's CiliumNetworkPolicy admits that port from the pods this catalog names
   and no others (`addons/ai-platform/operator/values.yaml:"metricsScrapers: - namespace: otel-agent"`),
   so an agent whose labels drifted from that list would be refused, and the
