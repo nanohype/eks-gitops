@@ -412,7 +412,10 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   route that names no guardrail on a cluster whose environment publishes none: a
   read that finds none opens the ticket above only where the operator already
   holds one. The gateway's `GuardrailUnenforced` condition names each route
-  served without a guardrail, and no alert reads it.
+  served without a guardrail, and no alert reads it. The operator takes a route's
+  `task` at its word: a chat model's route declared `task: embeddings` is served
+  without a guardrail, and the condition calls it an embedding model. The CRD
+  refuses that declaration on an `anthropic` route alone.
 - **Denial of service (the operator unwatched)** — the operator's latency
   alerts, its budget and guardrail read alerts and its absence page
   (`dashboards/agent-platform/alerting/agent-operator.yaml:"title: OperatorMetricsAbsent"`)

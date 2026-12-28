@@ -174,8 +174,10 @@ the API server fills in reads as drift.
 **Each chat route also carries a Bedrock guardrail:** the route's `guardrailRef`,
 else the gateway's `defaultGuardrailRef`, else the one landing-zone publishes for
 the environment. A ref names the guardrail by id or ARN, and by a numbered
-`version`. Bedrock applies no inline guardrail to an embedding or an imported
-model, so declare `task: embeddings` on a route to an embedding model. The
+`version`. A stored ref without a version is not passed over for the next one: its
+route is served with no guardrail. Bedrock applies no inline guardrail to an
+embedding or an imported model, so declare `task: embeddings` on a route to an
+embedding model, and on no other: it takes a chat model's guardrail off. The
 gateway's `GuardrailUnenforced` condition names every route served without a
 guardrail, and why.
 
