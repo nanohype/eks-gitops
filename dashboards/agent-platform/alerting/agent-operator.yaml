@@ -11,7 +11,7 @@
 # data, and OperatorMetricsAbsent below pages for it.
 #
 # Grafana-managed, evaluated by Amazon Managed Grafana against AMP. Operator chart
-# 0.8.14 ships no PrometheusRule: the operator repository keeps its alert rules
+# 0.8.17 ships no PrometheusRule: the operator repository keeps its alert rules
 # here, since this stack runs no Prometheus ruler to evaluate one.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup

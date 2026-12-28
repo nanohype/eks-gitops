@@ -28,8 +28,8 @@
 # carries no guardrail at all is reported by the gateway's own
 # GuardrailUnenforced condition, which this rule does not read.
 #
-# derived_from: eks-agent-platform at operator-v0.8.2, the operator the pinned
-#   chart 0.8.14 runs: operators/internal/controller/metrics.go (the counter and
+# derived_from: eks-agent-platform at operator-v0.8.3, the operator the pinned
+#   chart 0.8.17 runs: operators/internal/controller/metrics.go (the counter and
 #   its reason label) and modelgateway_reconcile.go (the five-minute re-read and
 #   both increments).
 apiVersion: grafana.integreatly.org/v1beta1

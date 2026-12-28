@@ -149,8 +149,8 @@ LEGACY_SIGNED_FIXTURES = {
 # pinned operator chart renders, so an operator chart bump moves them.
 BUNDLE_SIGNED_FIXTURES = {
     "ghcr.io/nanohype/eks-agent-platform/operator@sha256:"
-    "70f9b1343579020e5a1b8becf7bf9301e26058ea8cdeb8cd9f0233aa96364eee": _RELEASE
-    + "operator-v0.8.2",
+    "be3bf90a0116d53056987090eeb4ba0c15e9dbdc47d7880c1e0c698fc9d9916a": _RELEASE
+    + "operator-v0.8.3",
     "ghcr.io/nanohype/eks-agent-platform/eval-runner@sha256:"
     "572fd6217883e5f8abaaace72771e47fe83fa46c49e155c95ea9d0eb3fb583d0": _RELEASE
     + "eval-runner-v0.1.3",
