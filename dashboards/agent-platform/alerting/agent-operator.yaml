@@ -294,14 +294,19 @@ spec:
     # after that, so 23m holds an error while the failure goes on, through a few
     # missed scrapes too. The hold is longer than those 23m, so one burst of errors
     # cannot page. It is also past the retry at 22 minutes and the pass that follows
-    # it, so what that retry finds working again pages nobody. A new cluster's first
-    # Platform gets the same 26 minutes to come up, because the hold starts at its
-    # first error.
+    # it, so what that retry finds working again pages nobody. Tries that take some
+    # seconds each put that retry later, up to 31 minutes in. An outage of 15 to 21
+    # minutes can then page for a few minutes after it is over. A new cluster's
+    # first Platform gets the same 26 minutes to come up, because the hold starts at
+    # its first error.
     #
-    # A Platform whose vcluster is not up yet can hide the others' failure from this
-    # rule: a few whose AWS calls hang, or ten whose calls are refused at once. The
-    # operator looks at it again every 15 seconds, returns no error, and makes none
-    # of its AWS calls until the vcluster is there, so each look is a pass.
+    # An object the operator only waits for can hide the others' failure from this
+    # rule, because each look at it returns no error and is a pass. The operator
+    # looks at a Platform whose vcluster is not up yet every 15 seconds, before any
+    # of its AWS calls. One hides a few Platforms whose calls hang, or ten whose
+    # calls are refused at once. It looks at a ModelGateway that waits for its
+    # Platform, its CRDs or its proxy every 5 to 30 seconds, and one hides the
+    # failure of every other ModelGateway.
     - uid: agent-operator-failing
       title: OperatorReconcilesFailing
       condition: B
