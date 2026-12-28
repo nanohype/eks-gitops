@@ -1245,9 +1245,83 @@ class BuildingAndApplyingThePolicies(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], gate.RENDER_TIMEOUT)
 
 
+def controller(*args, name="kyverno-admission-controller"):
+    """A Kyverno controller's Deployment, carrying `args`."""
+    doc = deployment(name=name, namespace="kyverno")
+    doc["spec"]["template"] = {"spec": {"containers": [{"name": "kyverno", "args": list(args)}]}}
+    return doc
+
+
+class ExceptionsAreHonouredInOneNamespace(unittest.TestCase):
+    """A PolicyException lifts the policies this gate proves, so where Kyverno
+    honours one is held in every environment's render."""
+
+    ON = "--enablePolicyException=true"
+
+    def problems(self, *docs):
+        return gate.exception_scope_problems(yaml.safe_dump_all(docs))
+
+    def test_one_named_namespace_passes(self):
+        self.assertEqual(self.problems(controller(self.ON, "--exceptionNamespace=kyverno")), [])
+
+    def test_a_missing_empty_or_wildcard_namespace_is_refused(self):
+        for args in ((), ("--exceptionNamespace=",), ("--exceptionNamespace=*",)):
+            with self.subTest(args=args):
+                (problem,) = self.problems(controller(self.ON, *args))
+                self.assertIn("in every namespace", problem)
+
+    def test_the_last_of_a_repeated_flag_is_the_one_read(self):
+        named, every = "--exceptionNamespace=kyverno", "--exceptionNamespace=*"
+        self.assertEqual(len(self.problems(controller(self.ON, named, every))), 1)
+        self.assertEqual(self.problems(controller(self.ON, every, named)), [])
+
+    def test_each_controller_is_read(self):
+        (problem,) = self.problems(
+            controller(self.ON, "--exceptionNamespace=kyverno"),
+            controller(self.ON, name="kyverno-reports-controller"),
+        )
+        self.assertIn("Deployment/kyverno-reports-controller", problem)
+
+    def test_exceptions_turned_off_need_no_namespace(self):
+        self.assertEqual(self.problems(controller("--enablePolicyException=false")), [])
+
+    def test_a_render_without_the_switch_is_not_vacuously_right(self):
+        (problem,) = self.problems(controller("--v=2"))
+        self.assertIn("nothing was checked", problem)
+
+    def scope(self, units, answers):
+        with (
+            mock.patch.object(gate, "discover", return_value=units),
+            mock.patch.object(
+                gate.render_addons, "template", side_effect=lambda _, env: answers[env]
+            ),
+        ):
+            return quietly(gate.check_exception_scope)
+
+    def test_every_environment_is_held_and_the_wrong_one_named(self):
+        named = yaml.safe_dump(controller(self.ON, "--exceptionNamespace=kyverno"))
+        answers = dict.fromkeys(gate.EXPECTED_ACTIONS, (True, "rendered", named))
+        units = [unit(), unit(chart="kyverno")]
+        self.assertTrue(self.scope(units, answers)[0])
+        answers["development"] = (True, "rendered", yaml.safe_dump(controller(self.ON)))
+        ok, out = self.scope(units, answers)
+        self.assertFalse(ok)
+        self.assertIn("FAIL  development", out)
+        self.assertIn("OK    production", out)
+
+    def test_a_failed_render_is_not_a_pass(self):
+        answers = dict.fromkeys(gate.EXPECTED_ACTIONS, (False, "helm said no", ""))
+        ok, out = self.scope([unit(chart="kyverno")], answers)
+        self.assertFalse(ok)
+        self.assertIn("helm said no", out)
+
+    def test_a_fleet_without_kyverno_is_not_a_pass(self):
+        self.assertFalse(self.scope([unit()], {})[0])
+
+
 class TheWholeRun(unittest.TestCase):
     """`main` passes only when parity, coverage, the tier split, the boundary
-    policies and both kyverno runs all hold."""
+    policies, the exception namespace and both kyverno runs all hold."""
 
     RULES = {"require-readiness-probe/0"}
 
@@ -1259,6 +1333,7 @@ class TheWholeRun(unittest.TestCase):
         verdicts=(True, True),
         actions=True,
         boundary=True,
+        exceptions=True,
     ):
         judged = iter(verdicts)
         with (
@@ -1277,6 +1352,7 @@ class TheWholeRun(unittest.TestCase):
             ),
             mock.patch.object(gate, "check_validation_actions", return_value=actions),
             mock.patch.object(gate, "check_boundary_policies", return_value=boundary) as bounded,
+            mock.patch.object(gate, "check_exception_scope", return_value=exceptions),
             mock.patch.object(
                 gate, "kyverno_apply", return_value=({"results": []}, completed())
             ) as apply,
@@ -1307,6 +1383,7 @@ class TheWholeRun(unittest.TestCase):
             {"coverage": False},
             {"actions": False},
             {"boundary": False},
+            {"exceptions": False},
             {"verdicts": (False, True)},
             {"verdicts": (True, False)},
         ):

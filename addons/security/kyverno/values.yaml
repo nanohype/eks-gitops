@@ -69,8 +69,12 @@ cleanupController:
 
 # Enable policy reports for visibility
 features:
+  # Kyverno honours a PolicyException only in this namespace, its own. One
+  # anywhere else exempts nothing. policy-admission fails a render that names no
+  # namespace, or every one.
   policyExceptions:
     enabled: true
+    namespace: kyverno
   reporting:
     validate: true
     mutate: true

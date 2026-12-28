@@ -62,6 +62,11 @@ WHAT IT DOES
        invisible to all of it. One Argo-shaped workflow pod rides along and must
        be ADMITTED, and must be shown to have been evaluated. See "WHY THE
        RUNTIME POD".
+    6. EXCEPTIONS — a PolicyException lifts these policies for whatever it
+       matches, so who may exempt a workload is part of what they enforce. In
+       every environment, each Kyverno container that turns exceptions on must
+       name the one namespace it honours them in: Kyverno reads a missing or
+       empty `--exceptionNamespace`, or `*`, as every namespace.
 
 WHY THE CANARY
     Without it this gate passed while evaluating NOTHING. Every namespace the
@@ -822,6 +827,57 @@ def check_boundary_policies(mode: str, policy_files: list[str]) -> bool:
     return not problems
 
 
+def exception_scope_problems(rendered: str) -> list[str]:
+    """What is wrong with where a Kyverno render honours PolicyExceptions.
+
+    The last of a repeated flag wins, as Go's flag package reads it. A render in
+    which no container carries the switch is a problem too: it is a chart that
+    spells the flag some other way, not one that turned exceptions off, which
+    renders the switch as false."""
+    problems: list[str] = []
+    switches = 0
+    for doc in workloads(rendered):
+        pod = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+        for container in pod.get("containers") or []:
+            flags = dict(
+                str(arg).lstrip("-").partition("=")[::2] for arg in container.get("args") or []
+            )
+            if "enablePolicyException" not in flags:
+                continue
+            switches += 1
+            namespace = flags.get("exceptionNamespace", "")
+            if flags["enablePolicyException"] != "false" and namespace in ("", "*"):
+                problems.append(
+                    f"{doc['kind']}/{doc['metadata']['name']} honours a PolicyException in every "
+                    f"namespace (--exceptionNamespace is {namespace or 'missing or empty'})"
+                )
+    if not switches:
+        problems.append("no container carries --enablePolicyException, so nothing was checked")
+    return problems
+
+
+def check_exception_scope() -> bool:
+    """Kyverno honours PolicyExceptions in one named namespace, in every environment."""
+    print("── PolicyException namespace ──")
+    units = [u for u in discover() if u.chart == "kyverno"]
+    if not units:
+        print("  FAIL  no ApplicationSet deploys the kyverno chart, so nothing was checked\n")
+        return False
+    ok = True
+    for unit in units:
+        for env in EXPECTED_ACTIONS:
+            rendered, message, manifest = render_addons.template(unit, env)
+            problems = exception_scope_problems(manifest) if rendered else [message]
+            for problem in problems:
+                print(f"  FAIL  {env}: {problem}")
+            if problems:
+                ok = False
+            else:
+                print(f"  OK    {env}")
+    print()
+    return ok
+
+
 def build_policies(
     mode: str, dest: pathlib.Path, groups: Sequence[str] = POLICY_GROUPS
 ) -> list[str]:
@@ -1134,6 +1190,8 @@ def main() -> int:
         boundary_ok = all(bounded.values())
         print()
 
+        exceptions_ok = check_exception_scope()
+
         # Deny (staging/production): the canary must be refused by every
         # validation, and nothing else may be.
         enforce_ok = judge(
@@ -1153,7 +1211,7 @@ def main() -> int:
             expected_rules=expected_rules,
         )
 
-    if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:
+    if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):
         print("Policy-admission gate PASSED.")
         return 0
     print("Policy-admission gate FAILED.")
