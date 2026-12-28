@@ -94,7 +94,7 @@ import pathlib
 import re
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -274,6 +274,33 @@ FIELD_REF = re.compile(
 )
 
 
+def fill_fields(raw: str, fields: Mapping[str, object]) -> str:
+    """`raw` with each action reading one of `fields` replaced by its value, and
+    the white space its trim markers take with it, as the ApplicationSet
+    controller renders a template string from a list element. An action reading
+    anything else is left as written, so a caller can tell a value that reads
+    more than the fields from one that reads only them. Every reader of a name
+    the controller fills from an element goes through here, so two gates cannot
+    name one Application two ways."""
+    return FIELD_REF.sub(
+        lambda ref: str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0),
+        raw,
+    )
+
+
+def application_name(appset: str, template_name: object, fields: Mapping[str, object]) -> str:
+    """The name an Application carries: the template's metadata.name with the
+    list element's fields it reads filled in, through the filler release_name
+    reads a release through, so every gate names an Application alike.
+
+    `fields` are those its template can read (template_fields). Where the name
+    reads anything else, such as a git generator's path, there is one
+    Application per generated parameter, and it is named by its ApplicationSet
+    instead: the file name less `.yaml`."""
+    name = fill_fields(str(template_name or ""), fields)
+    return name if name and "{{" not in name else appset.removesuffix(".yaml")
+
+
 def release_name(template: dict, helm: dict, fields: dict) -> tuple[str, str]:
     """The Helm release Argo CD installs a source's chart as, or why it cannot be read.
 
@@ -290,10 +317,7 @@ def release_name(template: dict, helm: dict, fields: dict) -> tuple[str, str]:
     raw = helm.get("releaseName") or (template.get("metadata") or {}).get("name")
     if not raw:
         return ("", "the template names neither a release nor an Application")
-    name = FIELD_REF.sub(
-        lambda ref: str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0),
-        str(raw),
-    )
+    name = fill_fields(str(raw), fields)
     if "{{" in name:
         return (
             "",
@@ -364,6 +388,12 @@ class Generated(NamedTuple):
     # parameters under its first's (applicationset/generators/matrix.go, at
     # v3.6.4), so there a template reads the cluster's value, not the element's.
     shadowed: frozenset[str] = frozenset()
+
+
+def template_fields(gen: Generated, element: Mapping[str, object]) -> dict[str, object]:
+    """The fields of `element` a template of `gen` reads: every one but those a
+    clusters member ahead of the list sets as well (Generated.shadowed)."""
+    return {k: v for k, v in element.items() if k not in gen.shadowed}
 
 
 def generators_of(doc: dict) -> list[Generated]:
@@ -480,7 +510,7 @@ def discover() -> list[Unit]:
                 for el in gen.elements:
                     if "chart" not in el:
                         continue
-                    fields = {k: v for k, v in el.items() if k not in gen.shadowed}
+                    fields = template_fields(gen, el)
                     release, release_refused = release_name(template_doc, helm, fields)
                     units.append(
                         Unit(

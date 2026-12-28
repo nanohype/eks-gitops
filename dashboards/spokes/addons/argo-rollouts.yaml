@@ -1,17 +1,18 @@
-# VPA / Goldilocks (verify ID)
+# Argo Rollouts
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: goldilocks-vpa
+  name: argo-rollouts
   annotations:
-    # What id 14588 must resolve to on grafana.com. Asserted by
+    # What id 15386 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "VPA Recommendations"
+    nanohype.dev/grafana-com-title: "k8s-argo-rollout"
+    nanohype.dev/system: argo-rollouts
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 14588
+    id: 15386
     revision: 5

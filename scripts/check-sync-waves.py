@@ -879,24 +879,6 @@ TABLE_WAVES = re.compile(r"(-?\d+)(?:\s*-\s*(-?\d+))?")
 # An Application a row names, with the wave it syncs at when the row spans more
 # than one. A backticked path, kind or field is not a name.
 TABLE_APPLICATION = re.compile(r"`([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)`(?:\s*\((-?\d+)\))?")
-# An action in a template's metadata.name that reads one of a list element's
-# fields, such as `{{ .appName }}`.
-FIELD_REF = re.compile(r"\{\{-?\s*\.(\w+)\s*-?\}\}")
-
-
-def application_name(appset: str, template_name: Any, fields: Mapping[str, Any]) -> str:
-    """The name an Application carries, as the wave tables name it: the
-    template's metadata.name with the list element's fields it reads filled in.
-
-    Where the name reads anything else, such as a git generator's path, there is
-    one Application per generated parameter, and the tables name the
-    ApplicationSet instead, by its file name less `.yaml`."""
-
-    def field_value(ref: re.Match[str]) -> str:
-        return str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0)
-
-    name = FIELD_REF.sub(field_value, str(template_name or ""))
-    return name if name and "{{" not in name else appset.removesuffix(".yaml")
 
 
 def _shown(path: pathlib.Path) -> str:
@@ -1033,15 +1015,16 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.appset_waves[name] = int(ann[WAVE_ANNOTATION])
 
         template_name = ((spec.get("template") or {}).get("metadata") or {}).get("name")
-        elements = _list_elements(spec)
+        elements = [(gen, el) for gen in ra.generators_of(doc) for el in gen.elements]
         if elements:
-            for el in elements:
+            for gen, el in elements:
                 path = el.get("path")
                 category = _category(name, path)
                 addon = (path or el.get("appName", "")).rsplit("/", 1)[-1]
                 cat.apps.append((name, category or "", addon, int(el["syncWave"])))
+                fields = ra.template_fields(gen, el)
                 cat.applications.append(
-                    (application_name(name, template_name, el), int(el["syncWave"]))
+                    (ra.application_name(name, template_name, fields), int(el["syncWave"]))
                 )
             continue
         path = _single_path(spec)
@@ -1053,7 +1036,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.unannotated.append(name)
             continue
         cat.apps.append((name, category or "", addon, int(wave)))
-        cat.applications.append((application_name(name, template_name, {}), int(wave)))
+        cat.applications.append((ra.application_name(name, template_name, {}), int(wave)))
     return cat
 
 
@@ -1182,6 +1165,11 @@ def _load(name: str, file: str) -> ModuleType:
     sys.modules[name] = module  # a dataclass resolves its annotations here
     spec.loader.exec_module(module)
     return module
+
+
+# How an Application is named from its template and a list element, read where
+# render-addons.py reads it, so both gates name an Application alike.
+ra = _load("render_addons", "render-addons.py")
 
 
 _ManifestLoader: Any = type("_ManifestLoader", (getattr(yaml, "CSafeLoader", yaml.SafeLoader),), {})

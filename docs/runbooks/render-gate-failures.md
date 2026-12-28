@@ -1,6 +1,6 @@
 # Runbook — Render-Gate Failures on PRs
 
-**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders every kustomize root (per environment: development, staging, production, hub) plus the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice, its values-key step, which holds every key the values files set to one the pinned chart declares or reads, its disruption-budget step, which holds every PodDisruptionBudget to what it covers; its Cilium policy step, which holds every CiliumNetworkPolicy the catalog writes to the pods it names; and its node-image step, which holds every EC2NodeClass to a pinned release and the promotion order.
+**Severity**: low (nothing is deployed — CI blocked the merge, which is the gate doing its job). **Scope**: the `validate` job in `.github/workflows/ci.yml`, which renders each environment's overlays (development, staging, production, hub), the roots its render step lists and the druid catalog chart with synthetic tenant values, then runs three gates over the *rendered* output; the `charts` job, which fetches every pinned chart for the jobs that render one; the `image-vulnerabilities` job, which scans every image those charts render; and the `helm-render` job's render-determinism step, which renders every source twice, its values-key step, which holds every key the values files set to one the pinned chart declares or reads, its disruption-budget step, which holds every PodDisruptionBudget to what it covers; its Cilium policy step, which holds every CiliumNetworkPolicy the catalog writes to the pods it names; and its node-image step, which holds every EC2NodeClass to a pinned release and the promotion order.
 
 ## Symptoms
 
@@ -20,7 +20,7 @@ Reproduce locally before reading CI logs twice — the Taskfile mirrors the pipe
 
 ```bash
 task lint:yaml     # yamllint over the repo
-task render        # kustomize + helm render into rendered/ (incl. druid chart)
+task render        # kustomize + helm render into rendered/ (incl. the roots every cluster renders alike, and the druid chart)
 task scan          # kubeconform + trivy config over rendered/
 task validate      # every gate the Taskfile aggregates; render and scan are separate
 ```
