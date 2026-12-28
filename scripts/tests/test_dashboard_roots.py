@@ -349,6 +349,71 @@ class ReachesWherever(unittest.TestCase):
             with self.subTest(name):
                 self.assertIs(mine.reaches_wherever(theirs), expected)
 
+    def test_two_selectors_meet_where_both_select(self):
+        both = roots.Selector(FULL).meet(roots.Selector({}, (env("NotIn", "hub"),)))
+        self.assertEqual(both, roots.Selector(FULL, (env("NotIn", "hub"),)))
+        self.assertTrue(both.reaches_wherever(root(FULL, env("NotIn", "hub")).selector))
+        self.assertFalse(both.reaches_wherever(roots.Selector(FULL)))
+        self.assertTrue(roots.Selector(FULL).reaches_wherever(both))
+
+    def test_a_label_two_selectors_require_apart_meets_on_no_cluster(self):
+        apart = roots.Selector(HUB).meet(roots.Selector({"environment": "staging"}))
+        self.assertEqual(
+            apart,
+            roots.Selector(FULL, (env("In", "hub"), env("In", "staging"))),
+        )
+        self.assertTrue(roots.Selector({"environment": "production"}).reaches_wherever(apart))
+        self.assertEqual(
+            apart.where(), "environment in (hub), environment in (staging), observability/tier=full"
+        )
+
+    def test_a_requirement_negated_holds_wherever_it_does_not(self):
+        for requirement in (
+            env("In", "hub"),
+            env("NotIn", "hub"),
+            env("Exists"),
+            env("DoesNotExist"),
+        ):
+            with self.subTest(str(requirement)):
+                apart = roots.Selector({}, (requirement,)).meet(
+                    roots.Selector({}, (requirement.negated(),))
+                )
+                self.assertTrue(apart.empty)
+                self.assertEqual(requirement.negated().negated(), requirement)
+
+    def test_a_selector_no_cluster_meets_is_empty(self):
+        self.assertTrue(roots.Selector({}, (env("Exists"), env("DoesNotExist"))).empty)
+        self.assertFalse(roots.Selector().empty)
+        self.assertFalse(roots.Selector({}, (env("DoesNotExist"),)).empty)
+
+    def test_selectors_covering_another_between_them(self):
+        """Every cluster the first selects is one some selector after it does."""
+        anywhere, full = roots.Selector(), roots.Selector(FULL)
+        hub = roots.Selector({"environment": "hub"})
+        spokes = roots.Selector({}, (env("NotIn", "hub"),))
+        dev = roots.Selector({}, (env("In", "development"),))
+        rest = roots.Selector({}, (env("NotIn", "development", "hub"),))
+        cases = (
+            ("one that reaches it", full, (anywhere,), True),
+            ("two that split a label", full, (spokes, hub), True),
+            ("the two the other way about", full, (hub, spokes), True),
+            ("one of the two alone", full, (spokes,), False),
+            ("three that split a label", anywhere, (dev, hub, rest), True),
+            ("two of the three", anywhere, (dev, rest), False),
+            (
+                "one narrower by a second label",
+                anywhere,
+                (spokes, roots.Selector(HUB)),
+                False,
+            ),
+            ("that one, for full-tier clusters", full, (spokes, roots.Selector(HUB)), True),
+            ("none", hub, (), False),
+            ("none, for a selector no cluster meets", hub.meet(spokes), (), True),
+        )
+        for name, mine, others, expected in cases:
+            with self.subTest(name):
+                self.assertIs(mine.covered_by(others), expected)
+
     def test_how_a_root_is_named(self):
         self.assertEqual(self.HUB_ROOT.name, "dashboards/hub")
         self.assertEqual(self.HUB_ROOT.alerting, REPO / "dashboards" / "hub" / "alerting")
@@ -368,13 +433,19 @@ class ReachesWherever(unittest.TestCase):
 class TheShippedRoots(unittest.TestCase):
     """Over the tree: the roots the catalog's ApplicationSet delivers."""
 
+    OTHERS = (
+        "dashboards/agent-platform",
+        "dashboards/falco",
+        "dashboards/hub",
+        "dashboards/opencost",
+        "dashboards/spokes",
+        "dashboards/velero",
+    )
+
     def test_base_lands_everywhere_the_others_do(self):
         found = {r.name: r for r in roots.roots()}
-        self.assertEqual(
-            sorted(found),
-            ["dashboards/agent-platform", "dashboards/base", "dashboards/falco", "dashboards/hub"],
-        )
-        for name in ("dashboards/agent-platform", "dashboards/falco", "dashboards/hub"):
+        self.assertEqual(sorted(found), sorted(("dashboards/base", *self.OTHERS)))
+        for name in self.OTHERS:
             with self.subTest(root=name):
                 self.assertTrue(found["dashboards/base"].reaches_wherever(found[name]))
                 self.assertFalse(found[name].reaches_wherever(found["dashboards/base"]))
@@ -383,14 +454,35 @@ class TheShippedRoots(unittest.TestCase):
             {"observability/tier": "full", "eks-agent-platform/enabled": "true"},
         )
 
-    def test_the_falco_root_lands_on_every_full_tier_cluster_but_the_hub(self):
-        """Falco runs on every spoke, and addons-security.yaml leaves the hub out
-        by the same expression."""
+    def test_the_spoke_roots_land_on_every_full_tier_cluster_but_the_hub(self):
+        """The systems every spoke runs, Falco among them, leave the hub out by
+        this expression."""
         found = {r.name: r for r in roots.roots()}
-        falco = found["dashboards/falco"]
-        self.assertEqual((dict(falco.labels), falco.expressions), (FULL, (env("NotIn", "hub"),)))
-        self.assertFalse(falco.reaches_wherever(found["dashboards/hub"]))
-        self.assertFalse(found["dashboards/hub"].reaches_wherever(falco))
+        for name in ("dashboards/falco", "dashboards/spokes"):
+            with self.subTest(root=name):
+                spoke = found[name]
+                self.assertEqual(
+                    (dict(spoke.labels), spoke.expressions), (FULL, (env("NotIn", "hub"),))
+                )
+                self.assertFalse(spoke.reaches_wherever(found["dashboards/hub"]))
+                self.assertFalse(found["dashboards/hub"].reaches_wherever(spoke))
+
+    def test_the_velero_root_leaves_out_development_as_well(self):
+        """Velero keeps no backups on the hub or in development, and
+        addons-velero.yaml leaves both out by this expression."""
+        found = {r.name: r for r in roots.roots()}
+        velero = found["dashboards/velero"]
+        self.assertEqual(
+            (dict(velero.labels), velero.expressions), (FULL, (env("NotIn", "development", "hub"),))
+        )
+        self.assertTrue(found["dashboards/spokes"].reaches_wherever(velero))
+        self.assertFalse(velero.reaches_wherever(found["dashboards/spokes"]))
+
+    def test_the_opencost_root_lands_where_managed_monitoring_is_enabled(self):
+        found = {r.name: r for r in roots.roots()}
+        self.assertEqual(
+            dict(found["dashboards/opencost"].labels), {**FULL, "monitoring/managed": "true"}
+        )
 
 
 if __name__ == "__main__":

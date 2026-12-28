@@ -1,17 +1,18 @@
-# External DNS (verify ID)
+# Argo Workflows
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: external-dns
+  name: argo-workflows
   annotations:
-    # What id 15038 must resolve to on grafana.com. Asserted by
+    # What id 13927 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "External DNS"
+    nanohype.dev/grafana-com-title: "ArgoWorkflow Metrics"
+    nanohype.dev/system: argo-workflows
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 15038
-    revision: 3
+    id: 13927
+    revision: 4

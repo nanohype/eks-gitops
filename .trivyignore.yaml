@@ -8,6 +8,7 @@ misconfigurations:
   - id: KSV-0125
     paths:
       - "*dashboards_base*"
+      - "*dashboards-base*"
     statement: >-
       Registry-allowlist check; the rotator runs AWS's official CLI image from
       public.ecr.aws, which trivy's default allowlist predates. It is

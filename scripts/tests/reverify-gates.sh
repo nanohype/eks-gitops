@@ -423,6 +423,24 @@ run nonzero "alert-severity-routes: a root of rules lands where the routing tree
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# Every alert gate reads a root's rules from its alerting directory. A rule group
+# listed beside a root's boards is delivered like any other and none of them
+# opens it, so a root with no such directory is read for one too.
+F=dashboards/spokes/addons/kyverno.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1])
+assert not (p.parent.parent/"alerting").exists(), "dashboards/spokes has an alerting directory"
+docs=yaml.safe_load_all(pathlib.Path("dashboards/falco/alerting/falco.yaml").read_text())
+group=next(d for d in docs if d and d["kind"]=="GrafanaAlertRuleGroup")
+group["metadata"]["name"]="stray"
+p.write_text(p.read_text()+"---\n"+yaml.safe_dump(group))
+print("   a rule group sits beside the Kyverno board")
+PYR
+run 1 "alert-severity-routes: a rule group beside a root's boards" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
 # Each root reaches clusters only through its own generator, and the tree's roots
 # are held to the generators: one deleted takes its root off every cluster, and
 # the gates reading the roots refuse rather than read one fewer.
@@ -466,6 +484,115 @@ print("   deleted the generator delivering dashboards/agent-platform")
 PYD
 run nonzero "dashboard roots: the generator delivering dashboards/agent-platform is deleted" \
   ./scripts/check-alert-severity-routes.py
+res $F
+
+# A board or rule group lands where its root's generator places it, and the
+# system it reads where that system's ApplicationSet does. Each plant moves one
+# side and leaves the other where it was, and every file still renders.
+F=applicationsets/dashboards.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gens=[g for g in doc["spec"]["generators"] if g["matrix"]["generators"][1]["list"]["elements"][0]["path"]=="dashboards/spokes"]
+assert len(gens)==1, f"{len(gens)} generators deliver dashboards/spokes"
+selector=gens[0]["matrix"]["generators"][0]["clusters"]["selector"]
+assert selector.pop("matchExpressions", None), "the spokes generator leaves out no cluster"
+p.write_text(yaml.safe_dump(doc))
+print("   the generator delivering dashboards/spokes no longer leaves out the hub")
+PYP
+run 1 "dashboard placement: the spoke systems' boards reach the hub" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=applicationsets/dashboards.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gens=[g for g in doc["spec"]["generators"] if g["matrix"]["generators"][1]["list"]["elements"][0]["path"]=="dashboards/velero"]
+assert len(gens)==1, f"{len(gens)} generators deliver dashboards/velero"
+(requirement,)=gens[0]["matrix"]["generators"][0]["clusters"]["selector"]["matchExpressions"]
+assert "development" in requirement["values"], requirement
+requirement["values"].remove("development")
+p.write_text(yaml.safe_dump(doc))
+print("   the generator delivering dashboards/velero reaches development")
+PYP
+run 1 "dashboard placement: Velero's board reaches development" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=applicationsets/addons-velero.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"(\n(\s*)- hub\n)\2- development\n", r"\1", s)
+assert n==1, f"{n} exclusions of development beside the hub's"
+p.write_text(m)
+print("   addons-velero.yaml installs Velero in development too")
+PYP
+run 1 "dashboard placement: Velero reaches development and its board does not" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+# The hub runs Cilium as well, installed by landing-zone and not by an
+# ApplicationSet here, so its boards in the spokes' root would leave the hub
+# running it with none.
+F=dashboards/base/kustomization.yaml; mut $F; mut dashboards/spokes/addons/kyverno.yaml
+plant "$F" dashboards/spokes/addons/kyverno.yaml <<'PYP'
+import pathlib,sys
+base,spokes=map(pathlib.Path,sys.argv[1:]); s=base.read_text()
+line="  - platform/cilium-overview.yaml\n"
+assert s.count(line)==1, "dashboards/base does not list the Cilium board"
+base.write_text(s.replace(line,""))
+spokes.write_text(spokes.read_text()+"---\n"+(base.parent/"platform/cilium-overview.yaml").read_text())
+print("   the Cilium board lands on the spokes alone")
+PYP
+run 1 "dashboard placement: the hub runs Cilium with no board for it" \
+  ./scripts/check-dashboard-placement.py
+res dashboards/spokes/addons/kyverno.yaml
+res $F
+
+# Only the full tier runs a grafana-operator, so a root landing past it is an
+# Application that cannot sync.
+F=applicationsets/dashboards.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys,yaml
+p=pathlib.Path(sys.argv[1]); doc=yaml.safe_load(p.read_text())
+gens=[g for g in doc["spec"]["generators"] if g["matrix"]["generators"][1]["list"]["elements"][0]["path"]=="dashboards/spokes"]
+assert len(gens)==1, f"{len(gens)} generators deliver dashboards/spokes"
+labels=gens[0]["matrix"]["generators"][0]["clusters"]["selector"]["matchLabels"]
+assert labels.pop("observability/tier", None)=="full", labels
+p.write_text(yaml.safe_dump(doc))
+print("   the generator delivering dashboards/spokes reaches floor-tier clusters")
+PYP
+run 1 "dashboard placement: a root lands past the full tier" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+# Two roots land on one spoke, and an object both render is one two Applications
+# claim there.
+F=dashboards/spokes/addons/kyverno.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); board=pathlib.Path("dashboards/falco/addons/falco.yaml").read_text()
+assert "kind: GrafanaDashboard" in board, "dashboards/falco has no board"
+p.write_text(p.read_text()+"---\n"+board)
+print("   the Falco board sits in dashboards/spokes as well")
+PYP
+run 1 "dashboard placement: one board in two roots on one cluster" \
+  ./scripts/check-dashboard-placement.py
+res $F
+
+F=dashboards/base/platform/cert-manager.yaml; mut $F
+plant "$F" <<'PYP'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"\n    nanohype\.dev/system: [^\n]*", "", s)
+assert n==1, f"{n} system annotations"
+p.write_text(m)
+print("   the cert-manager board names no system")
+PYP
+run 1 "dashboard placement: a board naming no system" \
+  ./scripts/check-dashboard-placement.py
 res $F
 
 # A consumer retries without end, so once its waits reach the cap, the cap is how
@@ -620,7 +747,7 @@ res $F
 # kustomization's resources. The rules ship and burn, the panel measuring what
 # they burn against does not, and every figure is then anchored to a document no
 # cluster receives.
-F=dashboards/base/kustomization.yaml; mut $F
+F=dashboards/agent-platform/kustomization.yaml; mut $F
 plant "$F" <<'PYZ'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text()
