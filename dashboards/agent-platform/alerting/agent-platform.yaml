@@ -140,7 +140,7 @@ spec:
     #     derived_from: addons/observability/kube-state-metrics/values.yaml — the
     #       BudgetPolicy condition projection (condition_type and
     #       condition_status labels) and its killSwitchFiredAt field;
-    #       eks-agent-platform at operator-v0.8.2, budget_reconcile.go
+    #       eks-agent-platform at operator-v0.8.3, budget_reconcile.go
     #       (killSwitchEffect, whose status the condition takes).
     - uid: agent-platform-killswitch-unrouted
       title: AgentKillSwitchUnrouted
@@ -678,7 +678,7 @@ spec:
     #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
     #      Platform condition projection (condition_type and condition_status
     #      labels, valueFrom status) and its phase, a state set; eks-agent-platform
-    #      at operator-v0.8.2, platform_controller.go (setVClusterReady) and
+    #      at operator-v0.8.3, platform_controller.go (setVClusterReady) and
     #      vcluster.go (conditionVClusterReady).
     - uid: agent-platform-vcluster-not-ready
       title: AgentVClusterNotReady
@@ -755,7 +755,7 @@ spec:
     #
     #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
     #      BudgetPolicy lastReconciled projection (nilIsZero); eks-agent-platform
-    #      at operator-v0.8.2, budget_reconcile.go (applyBudgetStatus stamps it,
+    #      at operator-v0.8.3, budget_reconcile.go (applyBudgetStatus stamps it,
     #      applyBudgetStatusError does not).
     - uid: agent-platform-budget-evaluation-stale
       title: AgentBudgetEvaluationStale
