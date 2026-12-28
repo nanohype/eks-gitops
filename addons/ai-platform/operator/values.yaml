@@ -30,8 +30,9 @@ networkPolicy:
         app.kubernetes.io/instance: otel-agent
         component: agent-collector
   # The pods in every Platform's namespace, on 19001, the port each ModelGateway's
-  # Envoy proxy serves its metrics on. The agent's kubernetes-pods job reads those
-  # proxies and no other pod there, whatever port a tenant opens to it itself.
+  # Envoy proxy serves its metrics on. Whatever port a tenant opens to the agent
+  # itself, its kubernetes-pods job reads only the pods there that carry Envoy
+  # Gateway's proxy labels.
   tenantMetricsScrapers:
     - namespace: otel-agent
       podLabels:

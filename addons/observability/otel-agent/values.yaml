@@ -112,22 +112,23 @@ config:
           # prometheus.io/scrape, prometheus.io/path and prometheus.io/port
           # annotations.
           #
-          # In a tenant's namespace, tenants-<platform>, it reads the Envoy proxies
+          # In a Platform's namespace, tenants-<platform>, it reads the Envoy proxies
           # of the tenant's gateways and no other pod, each once, by its envoy
-          # container. The restrict-gateway-proxy-labels policy keeps the three
-          # labels to the pods Envoy Gateway makes. What any other pod there answers
-          # is the tenant's to choose, and the agent holds each page in memory
-          # beside the work that reads Falco's counter and tails the node's logs: ten
-          # pods on a node, each serving a page just inside the limits below, get it
-          # killed at its 512Mi. A tenant's own metrics go to the gateway collector
-          # over OTLP.
+          # container. It tells them by the three labels that the
+          # restrict-gateway-proxy-labels policy keeps to the pods Envoy Gateway
+          # makes, so it holds for as long as that policy does. What any other pod
+          # there answers is the tenant's to choose, and the agent holds each page in
+          # memory beside the work that reads Falco's counter and tails the node's
+          # logs: ten pods on a node, each serving a page just inside the limits
+          # below, get it killed at its 512Mi. A tenant's own metrics go to the
+          # gateway collector over OTLP.
           #
           # A page past either limit is dropped whole and its target reads as down.
-          # They bound what a gateway's routes can grow its proxy's page to, and are
-          # wide because of Karpenter's page, which holds two samples for every
-          # instance type, zone and capacity type, about 50,000 in the largest
-          # region. A redirect is not followed, since it would have the agent fetch
-          # whatever address the pod names.
+          # They bound one page from any annotated pod, in any namespace, and are wide
+          # because of Karpenter's, which holds two samples for every instance type,
+          # zone and capacity type, about 50,000 in the largest region. A redirect is
+          # not followed, since it would have the agent fetch whatever address the pod
+          # names.
           - job_name: kubernetes-pods
             body_size_limit: 16MB
             sample_limit: 100000

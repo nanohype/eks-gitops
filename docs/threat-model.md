@@ -432,18 +432,21 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Falco's counter and tails the node's logs, and a tenant's own ingress policy can
   admit the agent to any of its pods. Such a pod could answer with a page that
   unpacks past the agent's memory, or with a redirect that has the agent fetch an
-  address the tenant's own egress fence refuses. Mitigated: in a tenant's namespace
+  address the tenant's own egress fence refuses. Mitigated: in a Platform's namespace
   that job reads the gateways' Envoy proxies and no other pod
   (`addons/observability/otel-agent/values.yaml:"regex: envoy;proxy;envoy-gateway;envoy"`),
   told by the labels `restrict-gateway-proxy-labels` keeps to the pods Envoy
-  Gateway makes. It drops a page past 16 MB unpacked or 100,000 samples, since a
-  proxy's grows with the routes its tenant declares, and follows no redirect
+  Gateway makes. In every namespace it drops a page past 16 MB unpacked or 100,000
+  samples, and follows no redirect
   (`addons/observability/otel-agent/values.yaml:"body_size_limit: 16MB"`,
   `addons/observability/otel-agent/values.yaml:"follow_redirects: false"`).
 - **Residual** — those limits hold for one page. About ten pages just inside them
-  on one node get the agent there killed, so a tenant could still do it with that
-  many gateways' proxies on a node, each given enough routes. Until the agent is
-  back, that node's logs go uncollected and its Falco counter unread.
+  on one node get the agent there killed, and until it is back that node's logs go
+  uncollected and its Falco counter unread. A gateway holds at most 15 routes, so
+  its proxy's page would need over 6,000 samples for each to reach a limit. Two
+  other pods still could: one the label policy failed to refuse, and an annotated
+  one outside the Platforms' namespaces, such as a Druid tenant's in
+  `druid-<name>`.
 - **Residual (elevation of privilege)** — the operator's ClusterRole may create a
   RoleBinding in any namespace and bind the two ClusterRoles its tenants' syncs
   use, `eks-agent-platform-tenant-sync` and `eks-agent-platform-vcluster-sync`.
