@@ -137,7 +137,7 @@ task validate:lb-scheme-inputs     # Every input the AWS LB Controller decides a
 task validate:dashboards           # grafana.com dashboards exist at their pinned revision and are AMG-saveable
 task validate:athena-panel-columns # Every column a CUR panel names is one the export delivers
 task validate:alert-rule-tests     # Every alert rule runs on Prometheus's engine against its tests in dashboards/tests, and fires where they say and nowhere else
-task validate:rate-denominators    # No ratio in a rule or on a board divides by a rate floored with clamp_min, which reads a quiet window wrong, and no tile keeps showing one after its window empties
+task validate:rate-denominators    # No ratio divides by a rate floored or filtered above zero, which reads a quiet window wrong or not at all, and no tile keeps showing one after its window empties
 task validate:fork-safety          # No hardcoded catalog repoURL in applied ApplicationSets (report-only locally)
 task validate:workflow-id-masking  # Every AWS account id / role ARN a workflow reads is a secret, masked first by the vendored mask-aws-ids.sh
 task validate:log-volume-budget    # Loki declares the fraction at which it stops ingesting, and the alert leads it

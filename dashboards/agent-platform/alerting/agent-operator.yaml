@@ -269,20 +269,21 @@ spec:
                 query: {params: [A]}
                 reducer: {type: last, params: []}
     # The operator failing now, by either half of the expression, on one alert per
-    # controller. The first half is errors and not one pass in three minutes. It
+    # controller. The first half is errors and at most one pass in seven minutes. It
     # reads the platform and modelgateway controllers, whose healthy objects
     # reconcile on a timer: a Platform every 60 to 72 seconds, a ready ModelGateway
     # every two minutes. The catalog ships one of each beside the operator on every
-    # cluster (addons/ai-platform/agent-platform). So three minutes without a pass
-    # means that none works, and one tenant's broken object cannot look like that.
+    # cluster (addons/ai-platform/agent-platform). So a hold without two passes in
+    # any seven minutes means that none works, and one tenant's broken object cannot
+    # look like that, even where the rule runs before the newest sample is in. One
+    # pass is no recovery: a Platform or a ModelGateway created during an outage
+    # passes once, when the operator adds its finalizer, and fails from then on.
     #
     # The second half is over 14.4% of the Platforms' reconciles failing over five
     # minutes, which spends the 30-day error budget below in about two days. It sees
-    # an outage that leaves some Platforms working. It also holds the page through a
-    # pass that is no recovery: a Platform created during an outage passes once,
-    # when the operator adds its finalizer, and fails from then on. `> bool` makes a
-    # healthy evaluation a 0: Grafana holds a pending alert through one that
-    # returns nothing.
+    # an outage that leaves some Platforms working. `> bool` makes a healthy
+    # evaluation a 0, which ends a pending alert at once. Grafana keeps one whose
+    # series goes missing beside another controller's for two evaluations.
     #
     # The hold confirms the failure, where the latency fast burn has a one-hour
     # window do it. When every AWS call hangs until it times out, a worker finishes
@@ -292,17 +293,19 @@ spec:
     # A failing object's retries fall about 5, 11 and 22 minutes in, and every 17
     # after that, so 23m holds an error while the failure goes on, through a few
     # missed scrapes too. The hold is longer than those 23m, so one burst of errors
-    # cannot page, and it is past the retry at 22 minutes, so what that retry finds
-    # working again pages nobody. A new cluster's first Platform gets the same 25
-    # minutes to come up, because the hold starts at its first error.
+    # cannot page. It is also past the retry at 22 minutes and the pass that follows
+    # it, so what that retry finds working again pages nobody. A new cluster's first
+    # Platform gets the same 26 minutes to come up, because the hold starts at its
+    # first error.
     #
-    # A Platform whose vcluster is not up yet hides a failure of the few beside it.
-    # The operator looks at it again every 15 seconds, returns no error, and makes
-    # none of its AWS calls until the vcluster is there, so each look is a pass.
+    # A Platform whose vcluster is not up yet can hide the others' failure from this
+    # rule: a few whose AWS calls hang, or ten whose calls are refused at once. The
+    # operator looks at it again every 15 seconds, returns no error, and makes none
+    # of its AWS calls until the vcluster is there, so each look is a pass.
     - uid: agent-operator-failing
       title: OperatorReconcilesFailing
       condition: B
-      for: 25m
+      for: 26m
       noDataState: OK
       execErrState: Error
       isPaused: false
@@ -311,14 +314,16 @@ spec:
         service: eks-agent-platform
         component: operator
       annotations:
-        summary: operator {{ $labels.controller }} reconciles failing for 25 minutes
+        summary: operator {{ $labels.controller }} reconciles failing for 26 minutes
         description: >
-          For 25 minutes the {{ $labels.controller }} controller has returned
-          errors, and either no object of it has passed or, for Platforms, over
-          14.4% of its reconciles have failed. A change to an object that fails
-          waits until it passes. Probable cause: an AWS-side outage or an operator
-          IAM regression. Check CloudTrail for the operator role and the
-          controller logs, which name each object that fails.
+          For 26 minutes the {{ $labels.controller }} controller has returned
+          errors, and either almost none of its reconciles have passed or, for
+          Platforms, over 14.4% of them have failed. A change to an object that
+          fails waits until it passes. The controller logs name each object that
+          fails, and why. Platforms failing together point to an AWS-side outage
+          or an operator IAM regression: check CloudTrail for the operator role.
+          An AWS call that fails does not fail a ModelGateway, so CloudTrail does
+          not explain those.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/reconcile-errors.md
       data:
         - refId: A
@@ -332,7 +337,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[23m])) > 0 unless sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\",result!=\"error\"}[3m])) > 0) or (sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=\"platform\"}[5m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=\"platform\"}[5m])) > 0) > bool 0.144)"
+            expr: "(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\"}[23m])) > 0 unless sum by (controller) (increase(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=~\"platform|modelgateway\",result!=\"error\"}[7m])) >= 2) or (sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\",controller=\"platform\"}[5m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\",controller=\"platform\"}[5m])) > 0) > bool 0.144)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 1380, to: 0}
@@ -367,7 +372,7 @@ spec:
     #
     # How many must fail depends on how often each is retried. A failing Platform
     # left to its backoff is retried every 17 minutes, and two of three page. One
-    # that an SLOPolicy names is retried on that policy's five-minute tick as well,
+    # that an SLOPolicy names is retried on that policy's five-minute tick instead,
     # and one of two or three pages.
     #
     # Its short window names the platform controller, and every other controller
@@ -390,6 +395,10 @@ spec:
     # passes on its first retry, such as a write conflict, is a single error, and
     # half of the ratio on a controller that reconciles nothing else that day. A
     # failure that goes on is about seven every two hours.
+    #
+    # An object the operator waits for counts as passes: a ModelGateway whose proxy
+    # is not ready every 5 seconds, a Platform whose vcluster is not up every 15.
+    # Beside one, the tickets for another object's failures come later, or never.
     #
     # The operator dashboard's reconcile-error row measures the same objective,
     # and check-burn-rate-budgets.py derives each summary's figure from it.

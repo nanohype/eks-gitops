@@ -647,6 +647,21 @@ run 1 "rate denominators: a ratio divides by a floored rate" \
   ./scripts/check-rate-denominators.py
 res $F
 
+# A filter above zero is that floor written another way: a quieter window has no
+# ratio, and the rule stays silent in it with every request failing.
+F=dashboards/hub/alerting/portal.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"/ \((sum\(rate\(portal_http_request_duration_seconds_count\[1h\]\)\)) > 0\)", r"/ (\1 > 0.05)", s, count=1)
+assert n==1, f"{n} positive-filtered 1h denominators"
+p.write_text(m)
+print("   portal.yaml: the fast burn's 1h denominator kept above 0.05/s alone")
+PYR
+run 1 "rate denominators: a ratio divides by a rate filtered above zero" \
+  ./scripts/check-rate-denominators.py
+res $F
+
 # A tile over the board's time range keeps the last ratio it had after its window
 # has emptied, and nothing on the board says how old it is. The board is found by
 # name, so the plant lands whichever root delivers it.

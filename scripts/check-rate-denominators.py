@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""No ratio in a rule or on a board divides by a rate floored with clamp_min, and
-no tile goes on showing a ratio whose window has emptied.
+"""No ratio in a rule or on a board divides by a rate floored with clamp_min or
+filtered above zero, and no tile goes on showing a ratio whose window has emptied.
 
 WHY THIS EXISTS
 
@@ -21,6 +21,10 @@ events has no ratio, and one with any has its true ratio. An unguarded divisor i
 not a finding: a window with no events gives 0/0, a NaN, which a board leaves
 blank and no threshold passes.
 
+A filter above zero is the floor written another way. With `> 0.05`, a window with
+fewer than three events a minute has no ratio, so its rule stays silent there with
+every event failing, and the rule still passes its tests at real traffic.
+
 A tile is where a ratio with no value misleads. It shows one value, and queried
 over the board's time range it shows the last one there was. The one-hour burn of
 an operator that has stopped would stay a green 0.0 for hours. Queried for the
@@ -37,7 +41,9 @@ first argument calls `rate`, `irate` or `increase`. At any depth, because
 scaling, summing or filtering a floored rate keeps the floor:
 `(clamp_min(sum(rate(total[w])), 0.001) > 0)` is positive for a window with no
 event in it. `increase` counts as `rate` does: a count floored at one event still
-gives an empty window a ratio.
+gives an empty window a ratio. A `>` or a `<` in a divisor that calls one of the
+three is a finding too, unless it reads `> 0`. A least amount of traffic that a
+rule is to wait for stands beside the ratio, as a condition of its own.
 
 A tile, a panel that shows one value, is a finding when it divides by events as
 above, floored or not, and its query does not set `instant`, or sets `range` as
@@ -216,6 +222,27 @@ def floored_divisors(expr: str) -> list[str]:
     return [found[j] for j in sorted(found)]
 
 
+def filtered_divisors(expr: str) -> list[str]:
+    """Each comparison but `> 0` in a divisor of `expr` by the events of a window, as written."""
+    toks = tokens(expr)
+    # By where each starts: a filter inside two divisors is one filter.
+    found = {}
+    for span in divisors(toks):
+        if not any(calls(toks, j, EVENTS) for j in span):
+            continue
+        for j in span:
+            if toks[j].kind != "other" or toks[j].text not in (">", "<"):
+                continue
+            # What it compares with sits as a divisor does, after its operator: one
+            # character, or two with an equals sign.
+            single = "=" not in [t.text for t in toks[j + 1 : j + 2]]
+            against = divisor(toks, j + 1 if single else j + 2)
+            if toks[j].text == ">" and single and [toks[k].text for k in against] == ["0"]:
+                continue
+            found[j] = expr[toks[j].start : toks[against.stop - 1].end]
+    return [found[j] for j in sorted(found)]
+
+
 def walk(node: Any, panel: Mapping[str, Any]) -> Iterator[tuple[dict, Mapping[str, Any]]]:
     """Every query with an `expr` under `node`, a board's JSON or part of it, and
     the panel it is on: the innermost to hold targets, or else `panel`."""
@@ -304,6 +331,16 @@ def main() -> int:
             "and the ratio then reads wrong. Divide by the rate filtered to positive, "
             "`(sum(rate(total[w])) > 0)`, so a window with no events reads no data."
         )
+    filtered = [(e.where, cut) for e in read for cut in filtered_divisors(e.expr)]
+    if filtered:
+        print(f"✗ {len(filtered)} ratio(s) divide by a rate filtered by more than `> 0`:")
+        for where, cut in filtered:
+            print(f"  - {where}: divides by the rate where it is {cut}")
+        print(
+            "\nA window with fewer events than that has no ratio, so a rule stays silent in "
+            "it whatever share of them fail. Filter the divisor with `> 0` alone, and put "
+            "the least traffic a rule is to wait for beside the ratio."
+        )
     stale = [e.where for e in read if e.ranged_tile and divides_by_events(e.expr)]
     if stale:
         print(f"✗ {len(stale)} tile(s) query a ratio of events over the board's time range:")
@@ -313,12 +350,12 @@ def main() -> int:
             "\nOnce its window holds no events the ratio has no value, and the tile goes on "
             'showing the last one it had. Set `"instant": true` on the query, and no `range`.'
         )
-    if floored or stale:
+    if floored or filtered or stale:
         return 1
     print(
-        f"✓ no ratio divides by a rate floored with clamp_min, and each tile showing a ratio "
-        f"of events queries for the instant: {len(read)} expression(s) read across the rules "
-        f"and the boards whose JSON is in this tree"
+        f"✓ no ratio divides by a rate floored with clamp_min or filtered above zero, and "
+        f"each tile showing a ratio of events queries for the instant: {len(read)} "
+        f"expression(s) read across the rules and the boards whose JSON is in this tree"
     )
     return 0
 

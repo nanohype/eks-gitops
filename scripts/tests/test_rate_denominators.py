@@ -1,11 +1,11 @@
 """Unit tests for scripts/check-rate-denominators.py.
 
-The gate refuses a ratio that divides by a rate floored with clamp_min, in the
-rules and on the boards in this tree, and a tile that asks for a ratio of events
-over a time range. These hold the floors it finds in a divisor, the divisors it
-leaves alone, the tiles it takes for ranged, the expressions it reads out of a
-root's render, and the run, whole, over renders written for the case and over the
-shipped tree.
+The gate refuses a ratio that divides by a rate floored with clamp_min or filtered
+above zero, in the rules and on the boards in this tree, and a tile that asks for a
+ratio of events over a time range. These hold the floors and the filters it finds in
+a divisor, the divisors it leaves alone, the tiles it takes for ranged, the
+expressions it reads out of a root's render, and the run, whole, over renders
+written for the case and over the shipped tree.
 """
 
 from __future__ import annotations
@@ -161,6 +161,72 @@ class FlooredDivisors(unittest.TestCase):
         self.assertEqual(len(gate.floored_divisors("x / clamp_min(rate(y[5m]))")), 1)
 
 
+class FilteredDivisors(unittest.TestCase):
+    """Which comparisons in a divisor leave a quiet window without a ratio."""
+
+    def test_the_filter_to_positive_is_not_a_finding(self):
+        for divisor in (
+            f"({RATE} > 0)",
+            f"({RATE}>0)",
+            f"(({RATE} > 0) * 60)",
+            "sum(rate(total[5m]) > 0)",
+            RATE,
+        ):
+            with self.subTest(divisor=divisor):
+                self.assertEqual(gate.filtered_divisors(f"sum(rate(bad[5m])) / {divisor}"), [])
+
+    def test_any_other_comparison_is_found_as_written(self):
+        for cut in (
+            "> 0.05",
+            "> 1",
+            "> 60",
+            ">= 0",
+            ">= 0.05",
+            "> bool 0",
+            "< 0",
+            "<= 1",
+            "> scalar(floor)",
+        ):
+            for divisor in (
+                f"({RATE} {cut})",
+                f"on(job) ({RATE} {cut})",
+                f"sum(rate(total[5m]) {cut})",
+            ):
+                with self.subTest(divisor=divisor):
+                    self.assertEqual(gate.filtered_divisors(f"x / {divisor}"), [cut])
+
+    def test_every_filter_of_a_divisor_is_found_once(self):
+        expr = f"x / (y / (({RATE} > 0.05) + (rate(z[5m]) > 0) + (rate(z[5m]) > 2)))"
+        self.assertEqual(gate.filtered_divisors(expr), ["> 0.05", "> 2"])
+
+    def test_a_comparison_outside_the_divisor_is_no_filter_of_it(self):
+        for expr in (
+            f"x / ({RATE} > 0) > 0.05",
+            f"(x / ({RATE} > 0)) * ({RATE} > bool 0.05)",
+            f"x / ({RATE} > 0) and {RATE} > 0.05",
+            f"{RATE} > 0.05",
+        ):
+            with self.subTest(expr=expr):
+                self.assertEqual(gate.filtered_divisors(expr), [])
+
+    def test_a_divisor_that_counts_no_events_may_be_filtered(self):
+        self.assertEqual(gate.filtered_divisors("spend / (budget > 100)"), [])
+
+    def test_quoted_text_and_a_comment_compare_nothing(self):
+        expr = 'x / (sum(rate(y{l="> 5"}[5m])) > # > 5\n 0)'
+        self.assertEqual(gate.filtered_divisors(expr), [])
+
+    def test_a_filter_cut_off_by_the_end_of_the_expression(self):
+        for expr, found in (
+            ("x / (rate(y[5m]) >", [">"]),
+            ("x / (rate(y[5m]) >=", [">="]),
+            ("x / (rate(y[5m]) > 0", []),
+            ("x / (rate(y[5m]) > 5", ["> 5"]),
+        ):
+            with self.subTest(expr=expr):
+                self.assertEqual(gate.filtered_divisors(expr), found)
+
+
 class Tiles(unittest.TestCase):
     """Which panels show one value, and which queries run over a time range."""
 
@@ -295,6 +361,12 @@ class Main(unittest.TestCase):
         self.assertIn("✗ 1 ratio(s) divide by a rate floored with clamp_min", out)
         self.assertIn(f"GrafanaAlertRuleGroup/slo Burn: divides by clamp_min({RATE}, 0.001)", out)
 
+    def test_a_filtered_divisor_fails_the_run_and_is_named(self):
+        code, out = self.run_over([group(f"bad / ({RATE} > 0.05)")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ 1 ratio(s) divide by a rate filtered by more than `> 0`", out)
+        self.assertIn("GrafanaAlertRuleGroup/slo Burn: divides by the rate where it is > 0.05", out)
+
     def test_a_ranged_tile_of_a_ratio_fails_the_run_and_is_named(self):
         ratio = f"bad / ({RATE} > 0)"
         code, out = self.run_over([board("up", ratio, kind="stat")])
@@ -319,7 +391,7 @@ class Main(unittest.TestCase):
 
 
 class TheShippedTree(unittest.TestCase):
-    def test_no_ratio_in_the_catalog_divides_by_a_floored_rate(self):
+    def test_no_ratio_in_the_catalog_divides_by_a_floored_or_filtered_rate(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = gate.main()
         self.assertEqual(code, 0, out.getvalue())

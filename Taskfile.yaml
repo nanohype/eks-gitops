@@ -190,7 +190,7 @@ tasks:
       - ./scripts/check-alert-rule-tests.py
 
   validate:rate-denominators:
-    desc: "Rate denominator gate — no ratio in a rule or on a board divides by a rate floored with clamp_min, which reads a quiet window wrong, and no tile keeps showing one after its window empties"
+    desc: "Rate denominator gate — no ratio divides by a rate floored or filtered above zero, which reads a quiet window wrong or not at all, and no tile keeps showing one after its window empties"
     cmds:
       - ./scripts/check-rate-denominators.py
 
