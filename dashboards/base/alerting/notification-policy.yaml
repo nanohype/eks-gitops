@@ -27,8 +27,9 @@ spec:
       dashboards: external
   route:
     receiver: platform-ticket
-    # Grouped by the system rather than by the rule, so a fleet-wide failure
-    # raising six rules against one service is one notification and not six.
+    # One notification for each rule, service and component. What one rule finds
+    # wrong in several places arrives together, and two rules arrive apart even
+    # when one failure raises both.
     group_by:
       - alertname
       - service
