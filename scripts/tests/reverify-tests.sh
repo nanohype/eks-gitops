@@ -1298,8 +1298,8 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
-              "if parity_ok and coverage_ok and boundary_ok and enforce_ok and audit_ok:", 1)
+m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
+              "if all((parity_ok, coverage_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -1310,13 +1310,36 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if parity_ok and coverage_ok and actions_ok and boundary_ok and enforce_ok and audit_ok:",
-              "if parity_ok and coverage_ok and actions_ok and enforce_ok and audit_ok:", 1)
+m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
+              "if all((parity_ok, coverage_ok, actions_ok, exceptions_ok, enforce_ok, audit_ok)):", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "main: pass with a boundary policy that only audits" test_policy_admission \
   test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
+              "if all((parity_ok, coverage_ok, actions_ok, boundary_ok, enforce_ok, audit_ok)):", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: pass with PolicyExceptions honoured everywhere" test_policy_admission \
+  test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('namespace in ("", "*"):', 'namespace == "":', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "exception namespace: accept the wildcard" test_policy_admission \
+  test_a_missing_empty_or_wildcard_namespace_is_refused
 res $F
 
 edit $F <<'PY'
