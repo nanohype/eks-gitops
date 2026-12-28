@@ -421,21 +421,26 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and no others (`addons/ai-platform/operator/values.yaml:"metricsScrapers: - namespace: otel-agent"`),
   so an agent whose labels drifted from that list would be refused, and the
   absence page would say so. The operator admits the same pods to every
-  Platform's namespace, on port 19001 and a port named metrics alone
-  (`addons/ai-platform/operator/values.yaml:"ports: [19001, metrics]"`), and
+  Platform's namespace, on port 19001 alone, where a gateway's Envoy proxy serves
+  its metrics (`addons/ai-platform/operator/values.yaml:"ports: [19001]"`), and
   nothing pages when one of those scrapes stops.
 - **Denial of service / information disclosure (a metrics page a tenant serves)** —
-  the node agent scrapes any pod annotated for it, a tenant's among them, in the
-  process that reads Falco's counter and tails the node's logs. A pod could answer
-  with a page that unpacks past the agent's memory, or with a redirect that has the
-  agent fetch an address the tenant's own egress fence refuses. Mitigated: that job
-  drops a page past 16 MB unpacked or 100,000 samples, and follows no redirect
+  the node agent scrapes any pod annotated for it, in the process that reads
+  Falco's counter and tails the node's logs, and a tenant's own ingress policy can
+  admit the agent to any of its pods. Such a pod could answer with a page that
+  unpacks past the agent's memory, or with a redirect that has the agent fetch an
+  address the tenant's own egress fence refuses. Mitigated: in a tenant's namespace
+  that job reads the gateways' Envoy proxies and no other pod
+  (`addons/observability/otel-agent/values.yaml:"regex: envoy;proxy;envoy-gateway;envoy"`),
+  told by the labels `restrict-gateway-proxy-labels` keeps to the pods Envoy
+  Gateway makes. It drops a page past 16 MB unpacked or 100,000 samples, since a
+  proxy's grows with the routes its tenant declares, and follows no redirect
   (`addons/observability/otel-agent/values.yaml:"body_size_limit: 16MB"`,
   `addons/observability/otel-agent/values.yaml:"follow_redirects: false"`).
-- **Residual** — those limits hold for one page. A tenant that runs ten or more
-  such pods on one node, each serving a page just inside them, still gets the
-  agent there killed, and until it is back that node's logs go uncollected and its
-  Falco counter unread.
+- **Residual** — those limits hold for one page. About ten pages just inside them
+  on one node get the agent there killed, so a tenant could still do it with that
+  many gateways' proxies on a node, each given enough routes. Until the agent is
+  back, that node's logs go uncollected and its Falco counter unread.
 - **Residual (elevation of privilege)** — the operator's ClusterRole may create a
   RoleBinding in any namespace and bind the two ClusterRoles its tenants' syncs
   use, `eks-agent-platform-tenant-sync` and `eks-agent-platform-vcluster-sync`.

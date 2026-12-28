@@ -112,14 +112,22 @@ config:
           # prometheus.io/scrape, prometheus.io/path and prometheus.io/port
           # annotations.
           #
-          # Any pod can ask for this, a tenant's among them, and the agent that
-          # answers also reads Falco's counter and tails the node's logs. So a page
-          # past either limit is dropped whole and its target reads as down: with
-          # no limit, one 1.4 MB gzip reply that unpacks to 700 MB gets the agent
-          # killed at its 512Mi. The limits are wide because of Karpenter's page,
-          # which holds two samples for every instance type, zone and capacity type,
-          # about 50,000 in the largest region. A redirect is not followed, since it
-          # would have the agent fetch whatever address the pod names.
+          # In a tenant's namespace, tenants-<platform>, it reads the Envoy proxies
+          # of the tenant's gateways and no other pod, each once, by its envoy
+          # container. The restrict-gateway-proxy-labels policy keeps the three
+          # labels to the pods Envoy Gateway makes. What any other pod there answers
+          # is the tenant's to choose, and the agent holds each page in memory
+          # beside the work that reads Falco's counter and tails the node's logs: ten
+          # pods on a node, each serving a page just inside the limits below, get it
+          # killed at its 512Mi. A tenant's own metrics go to the gateway collector
+          # over OTLP.
+          #
+          # A page past either limit is dropped whole and its target reads as down.
+          # They bound what a gateway's routes can grow its proxy's page to, and are
+          # wide because of Karpenter's page, which holds two samples for every
+          # instance type, zone and capacity type, about 50,000 in the largest
+          # region. A redirect is not followed, since it would have the agent fetch
+          # whatever address the pod names.
           - job_name: kubernetes-pods
             body_size_limit: 16MB
             sample_limit: 100000
@@ -133,6 +141,21 @@ config:
               - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
                 regex: "true"
                 action: keep
+              - source_labels: [__meta_kubernetes_namespace]
+                regex: tenants-.+
+                target_label: __tmp_pod_of
+                replacement: tenant
+              - source_labels:
+                  - __meta_kubernetes_pod_label_app_kubernetes_io_name
+                  - __meta_kubernetes_pod_label_app_kubernetes_io_component
+                  - __meta_kubernetes_pod_label_app_kubernetes_io_managed_by
+                  - __meta_kubernetes_pod_container_name
+                regex: envoy;proxy;envoy-gateway;envoy
+                target_label: __tmp_pod_of
+                replacement: gateway
+              - source_labels: [__tmp_pod_of]
+                regex: tenant
+                action: drop
               - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
                 regex: (.+)
                 target_label: __metrics_path__

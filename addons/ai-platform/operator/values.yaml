@@ -29,18 +29,16 @@ networkPolicy:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: otel-agent
         component: agent-collector
-  # The pods in every Platform's namespace, which the agent's kubernetes-pods job
-  # reads where a pod's annotations ask for it. The ports keep the agent off
-  # everything else a tenant runs: 19001 is where each ModelGateway's Envoy proxy
-  # serves its metrics, and a tenant's own pod is scraped on a port it names
-  # metrics.
+  # The pods in every Platform's namespace, on 19001, the port each ModelGateway's
+  # Envoy proxy serves its metrics on. The agent's kubernetes-pods job reads those
+  # proxies and no other pod there, whatever port a tenant opens to it itself.
   tenantMetricsScrapers:
     - namespace: otel-agent
       podLabels:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: otel-agent
         component: agent-collector
-      ports: [19001, metrics]
+      ports: [19001]
 
 # The operator's own runtime, folded into the chart (0.2.0+). Enabled on every
 # agent-platform cluster (matches the chart default; set explicitly so the
