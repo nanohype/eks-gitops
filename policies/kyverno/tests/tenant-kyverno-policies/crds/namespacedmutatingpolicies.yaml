@@ -1,0 +1,25 @@
+# What the Kyverno CLI needs to map NamespacedMutatingPolicy to its resource:
+# the group, names, scope and a served version of
+# charts/kyverno-api/templates/crds/policies.kyverno.io_namespacedmutatingpolicies.yaml
+# in the kyverno chart addons-security.yaml pins. The schema is left open
+# because the CLI validates nothing against it.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: namespacedmutatingpolicies.policies.kyverno.io
+spec:
+  group: policies.kyverno.io
+  names:
+    kind: NamespacedMutatingPolicy
+    listKind: NamespacedMutatingPolicyList
+    plural: namespacedmutatingpolicies
+    singular: namespacedmutatingpolicy
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

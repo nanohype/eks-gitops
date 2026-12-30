@@ -86,6 +86,31 @@ func TestAttributesRefuseARequestTheAPIServerWouldNotMake(t *testing.T) {
 	}
 }
 
+func TestAttributesNameTheResourceARequestIsSentTo(t *testing.T) {
+	binding := map[string]any{"apiVersion": "v1", "kind": "Binding", "metadata": map[string]any{"name": "p", "namespace": "n"}}
+	for _, tc := range []struct {
+		name string
+		c    testCase
+		want string
+	}{
+		{"read off the object's kind", testCase{Operation: "CREATE", Username: "u", Object: binding}, "bindings/"},
+		{"named by the case", testCase{Operation: "CREATE", Username: "u", Object: binding, Resource: "pods", Subresource: "binding"}, "pods/binding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attrs, err := attributes(tc.c)
+			if err != nil {
+				t.Fatalf("a well formed create: %v", err)
+			}
+			if got := attrs.GetResource().Resource + "/" + attrs.GetSubresource(); got != tc.want {
+				t.Fatalf("the request is sent to %q, want %q", got, tc.want)
+			}
+			if got := attrs.GetKind().Kind; got != "Binding" {
+				t.Fatalf("the request carries a %q, want a Binding", got)
+			}
+		})
+	}
+}
+
 func TestRoutesMatchAPolicysRulesAsTheAPIServerMatchesAWebhooks(t *testing.T) {
 	rules := []resourceRule{
 		{APIGroups: []string{""}, APIVersions: []string{"v1"}, Operations: []string{"CREATE", "UPDATE"}, Resources: []string{"pods"}},

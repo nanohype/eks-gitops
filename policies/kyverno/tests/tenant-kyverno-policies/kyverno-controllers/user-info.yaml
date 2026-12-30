@@ -1,0 +1,9 @@
+# Kyverno's admission controller, which records what it decided in an
+# EphemeralReport beside the object. The report is skipped before Kyverno is
+# called; a policy from it is refused with everyone's.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: kyverno-controllers
+userInfo:
+  username: system:serviceaccount:kyverno:kyverno-admission-controller

@@ -1,0 +1,8 @@
+# A tenant's own workload, writing through the API. A ConfigMap, outside
+# Kyverno's groups, is skipped before Kyverno is called.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-tenant
+userInfo:
+  username: system:serviceaccount:tenants-alpha:default
