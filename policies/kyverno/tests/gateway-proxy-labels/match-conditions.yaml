@@ -1,10 +1,12 @@
 # The proxy-label policy's match conditions, run on updates whose old and new
-# objects differ. The Kyverno CLI hands an update the same object as both, so a
-# suite row cannot show Envoy AI Gateway's controller adding a proxy label in
-# an update: not-ai-gateways-annotation compares the labels on the two. Here
-# scripts/matchconditions runs the policy's conditions through the API server's
-# own webhook matcher, and each case says whether the API server calls Kyverno
-# and, when it does not, which condition was the first to be false.
+# objects differ, and on writes to a subresource. The Kyverno CLI hands an update
+# the same object as both, and names no subresource, so a suite row cannot show
+# Envoy AI Gateway's controller, or a status write, adding a proxy label:
+# not-ai-gateways-annotation and not-a-status-write-that-keeps-them compare the
+# labels on the two. Here scripts/matchconditions runs the policy's conditions
+# through the API server's own webhook matcher, and each case says whether the
+# API server calls Kyverno and, when it does not, which condition was the first
+# to be false.
 policy: ../../networking/base/restrict-gateway-proxy-labels.yaml
 cases:
   - name: Envoy AI Gateway's controller annotates a proxy Pod, its labels kept
@@ -675,4 +677,439 @@ cases:
             containers:
               - name: envoy
                 image: envoy
+    calls: true
+  # A status write is decided on what it does to the three labels, whoever makes
+  # it: a proxy's status is written for as long as the proxy runs.
+  - name: the kubelet writes a proxy Pod's status, its labels kept
+    operation: UPDATE
+    subresource: status
+    username: system:node:ip-10-0-1-5.ec2.internal
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Pending
+    calls: false
+    skippedBy: not-a-status-write-that-keeps-them
+  - name: the ReplicaSet controller writes a proxy ReplicaSet's status, its labels kept
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:kube-system:replicaset-controller
+    object:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-7d9f
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+      status:
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-7d9f
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: envoy
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: alpha-gateway
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+      status:
+        replicas: 0
+    calls: false
+    skippedBy: not-a-status-write-that-keeps-them
+  - name: a status write on a Pod without the labels
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Pending
+    calls: false
+    skippedBy: carries-the-proxy-labels
+  - name: a status write adds the labels to a Pod
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    calls: true
+  - name: a status write adds the managed-by label to the other two on a Pod
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    calls: true
+  - name: a status write adds the component label to the other two on a Pod
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    calls: true
+  - name: a status write adds the name label to the other two on a Pod
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    oldObject:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: envoy-alpha-7d9f-x2k8q
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        containers:
+          - name: envoy
+            image: envoy
+      status:
+        phase: Running
+    calls: true
+  - name: a status write adds the labels to a ReplicaSet itself
+    operation: UPDATE
+    subresource: status
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-7d9f
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: chat
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: chat
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+      status:
+        replicas: 1
+    oldObject:
+      apiVersion: apps/v1
+      kind: ReplicaSet
+      metadata:
+        name: envoy-alpha-7d9f
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: chat
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: chat
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: chat
+          spec:
+            containers:
+              - name: envoy
+                image: envoy
+      status:
+        replicas: 1
+    calls: true
+  # A Binding's labels join the ones its Pod already has, so it is read for any
+  # one of the three, through either endpoint.
+  - name: the scheduler binds a Pod, its node's zone on the Binding
+    operation: CREATE
+    resource: pods
+    subresource: binding
+    username: system:kube-scheduler
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+        labels:
+          topology.kubernetes.io/zone: us-west-2a
+          topology.kubernetes.io/region: us-west-2
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
+    calls: false
+    skippedBy: carries-the-proxy-labels
+  - name: a Binding with no labels, through bindings
+    operation: CREATE
+    username: system:kube-scheduler
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
+    calls: false
+    skippedBy: carries-the-proxy-labels
+  - name: a Binding carries the name label
+    operation: CREATE
+    resource: pods
+    subresource: binding
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/name: envoy
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
+    calls: true
+  - name: a Binding carries the component label
+    operation: CREATE
+    resource: pods
+    subresource: binding
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/component: proxy
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
+    calls: true
+  - name: a Binding carries the managed-by label, through bindings
+    operation: CREATE
+    username: system:serviceaccount:tenants-alpha:tenant-runtime
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+        labels:
+          app.kubernetes.io/managed-by: envoy-gateway
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
+    calls: true
+  - name: the scheduler's Binding carries one of the three
+    operation: CREATE
+    resource: pods
+    subresource: binding
+    username: system:kube-scheduler
+    object:
+      apiVersion: v1
+      kind: Binding
+      metadata:
+        name: chat-0
+        namespace: tenants-alpha
+        labels:
+          topology.kubernetes.io/zone: us-west-2a
+          topology.kubernetes.io/region: us-west-2
+          app.kubernetes.io/name: envoy
+      target:
+        kind: Node
+        name: ip-10-0-1-5.ec2.internal
     calls: true

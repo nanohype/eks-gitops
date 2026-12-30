@@ -247,18 +247,39 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   fleet lands a workload in is on that list, that each overlay carries its tier's
   `validationActions`, validation expression, `failurePolicy: Fail` and admission
   evaluation, and — via a deliberately non-compliant canary every
-  validation must deny — that the run evaluated anything at all.
+  validation must deny — that the run evaluated anything at all. A ReplicaSet with
+  the canary's pod template rides along, which no validation may deny.
 - **Elevation of privilege — a workload exempted by a PolicyException.** An
   exception lifts the Kyverno policies it names for whatever it matches, in this
   boundary and in boundaries 3, 5 and 7. Kyverno honours one only in its own
   namespace (`addons/security/kyverno/values.yaml:"namespace: kyverno"`), so
   granting an exemption takes write access to PolicyExceptions there. One
-  written in any other namespace, a tenant's included, exempts nothing: the API
-  server stores it and Kyverno warns its author. The catalog ships none. The
+  written in any other namespace exempts nothing: the API server stores it and
+  Kyverno warns its author. In a tenant's it is refused (boundary 7). The catalog
+  ships none. The
   policy-admission gate fails a render, in any environment, whose controllers
   honour exceptions without naming one namespace
   (`scripts/check-policy-admission.py:"def exception_scope_problems("`). Pod
   Security Admission reads no PolicyException.
+- **Elevation of privilege — a write Kyverno admits unread.** Kyverno's ConfigMap
+  lists filters, and a request one matches is admitted before any policy is
+  read. A policy on such a kind registers and reads ready, and refuses nothing,
+  and neither `kyverno test` nor `kyverno apply` reads the list. The chart's
+  list names ReplicaSets and Bindings, which boundary 7's policies judge, so the
+  catalog takes those off it
+  (`addons/security/kyverno/values.yaml:"resourceFiltersExclude: - "[Binding,*,*]" - "[Pod/binding,*,*]" - "[ReplicaSet,*,*]" - "[ReplicaSet/?*,*,*]""`).
+  The policy-admission gate reads the list out of the render in every
+  environment and fails a filter on any kind but the few it records as judged by
+  no policy, and on one of those once a policy's rules name it, unless the filter
+  keeps to a namespace every exclusion list leaves out
+  (`scripts/check-policy-admission.py:"def filter_problems("`). The ConfigMap can
+  also name writers no policy is read for and narrow every webhook Kyverno
+  registers, and a flag can have the API server admit whatever Kyverno does not
+  answer. The gate fails any of those at a value other than the catalog's
+  (`scripts/check-policy-admission.py:"def bypass_problems("`), which passes over
+  the namespaces kube-system and kyverno, and one group of writers, the nodes.
+  What holds a kubelet is the API server's own node restriction, which EKS runs:
+  it reaches the pods bound to its node, and changes no label on them.
 - **Residual** — a `privileged` namespace enforces nothing. Any pod admitted to
   falco, otel-agent, trivy-system or velero may run privileged with host
   access, which is why each holds only its node agent and that agent's runtime
@@ -272,10 +293,14 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   `allowExistingViolations: true`, carried into each validation as an
   `oldObject` check that the policy-admission gate holds to its derived form),
   so pre-existing violators and every excluded namespace are unenforced.
-  The pod-level policies no longer match a ReplicationController object —
-  Kyverno 1.20's CEL autogen derives no RC variant — so a non-compliant RC is
-  admitted and its Pods are refused at creation instead. Development stays
-  `[Audit]`. A fork tightening posture should shrink the exclude list and
+  The pod-level policies match neither a ReplicationController, for which
+  Kyverno 1.20's CEL autogen derives no variant, nor a ReplicaSet, so a
+  non-compliant one is admitted and its Pods are refused at creation instead.
+  None of the six judges a ReplicaSet, because the allowance above covers an
+  update alone: a Deployment that already violated a policy rolls out through a
+  ReplicaSet created anew, and refusing it would stall the rollout
+  (`scripts/check-policy-admission.py:"def judge_replica_set("`). Development
+  stays `[Audit]`. A fork tightening posture should shrink the exclude list and
   promote `[Deny]` earlier.
 
 ## 5. Secrets  (`addons/bootstrap/secret-stores/`, `catalog/druid/chart/templates/externalsecret.yaml`)
@@ -430,7 +455,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`, `policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`, `policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml`, `policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -541,6 +566,12 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   Deployment from Envoy Gateway's ServiceAccount, a ReplicaSet from the
   deployment controller, and a Pod from the ReplicaSet controller
   (`policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml:"'system:serviceaccount:envoy-gateway-system:envoy-gateway'"`).
+  A Pod and a ReplicaSet keep a label written through their status, and a Pod
+  takes the labels of the Binding that places it. So a status write that
+  completes the three on either, and a Binding carrying any one of them, is
+  refused whoever makes it; a status write that leaves them as they were is
+  skipped in a match condition, Kubernetes' controllers' among them
+  (`policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml:"- name: not-a-status-write-that-keeps-them"`).
   Envoy AI Gateway's controller annotates the proxy's Pods and its Deployment's
   pod template as an extproc config or its sidecar changes; its updates of a
   Pod or a Deployment that keep the three labels as they were, on the object
@@ -551,36 +582,44 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   its template is not matched; a pod its controller makes is refused at the
   Pod link, where only the ReplicaSet controller is admitted. The Kyverno suite
   runs it as each link of that chain, writing its own kind and the others, as a
-  StatefulSet's controller, Envoy AI Gateway's controller, a tenant's workload
-  and Argo CD's application controller, with the labels on an object and on its
-  pods, a tenant relabelling a Pod and a ReplicaSet already there, and an object
-  in a namespace the policy does not select
+  StatefulSet's controller, Argo Rollouts' controller, the scheduler, Envoy AI
+  Gateway's controller, a tenant's workload and Argo CD's application controller,
+  with the labels on an object, on its pods and on a Binding, a tenant
+  relabelling a Pod and a ReplicaSet already there, and an object in a namespace
+  the policy does not select
   (`policies/kyverno/tests/gateway-proxy-labels/`).
 - **Residual** — the Kyverno CLI hands an update the same object as old and new,
-  so no suite row can show Envoy AI Gateway's controller adding a label in an
-  update. The match-condition tests run the policy's conditions through the API
-  server's own webhook matcher on distinct old and new objects instead, and hold
-  that such an update is sent to Kyverno while the controller's annotation is
-  not (`policies/kyverno/tests/gateway-proxy-labels/match-conditions.yaml`,
+  and names no subresource, so no suite row can show Envoy AI Gateway's
+  controller adding a label in an update, or a status write. The match-condition
+  tests run the policy's conditions through the API server's own webhook matcher
+  on distinct old and new objects instead, and hold that such an update, and a
+  status write that completes the labels, is sent to Kyverno while the controller's
+  annotation, and a status write that keeps the labels, is not
+  (`policies/kyverno/tests/gateway-proxy-labels/match-conditions.yaml`,
   `task validate:match-conditions`); what Kyverno then decides of a write sent
-  to it is the suite's to show. The chain is named by username, and the two controllers' are
+  to it is the suite's to show, except of a status write, whose refusal no
+  suite row can run. The chain is named by username, and the two controllers' are
   the ones the controller manager writes as when each controller runs with its
   own ServiceAccount; a controller manager running on one identity would have
   every proxy Pod refused. A pod carrying two of the three labels is admitted,
-  since `gateway-egress` does not select it. A Deployment written before the
-  policy landed is not read again, since background evaluation is off, and keeps
-  making labelled pods through the two controllers the policy admits. The label
+  since `gateway-egress` does not select it. A Deployment or ReplicaSet written
+  before the policy landed is not read again, since background evaluation is off,
+  and keeps making labelled pods through the controllers the policy admits until
+  it is deleted (`docs/runbooks/troubleshooting.md`, item 10, lists them). The label
   test is a match condition, so the API server calls Kyverno for a write
   carrying the labels alone, once Kyverno has registered the condition on the
   policy's own webhook, as above. Those fail closed: while Kyverno cannot answer, no
   proxy object is written in a tenant namespace, which stops the tenant's
-  gateway from scaling or recovering, while every other write goes on.
+  gateway from scaling or recovering, while every other write goes on, the
+  status writes of a proxy already running among them.
   Kubernetes' garbage collector is not in the chain. A foreground or orphaning
   delete of a proxy object, or of the Gateway that owns it, waits on the
   collector to remove a finalizer or an owner reference from each proxy object
   the delete reaches, and the policy refuses that update, so the delete waits
-  until the policy is lifted. Envoy Gateway, the operator and the namespace
-  controller all delete in the background, which waits on no such update.
+  until each object holding the finalizer is deleted again in the background,
+  when the API server takes it off itself (`docs/runbooks/troubleshooting.md`,
+  item 10). Envoy Gateway, the operator and the namespace controller all delete
+  in the background, which waits on no such update.
 
 - **Elevation of privilege — a tenant acting as an account the platform writes
   in its namespace.** Besides the tenant runtime account its workloads run as,
@@ -662,7 +701,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and the token Secret and no more. A token Secret written before the policies
   landed keeps working until it is deleted (`docs/runbooks/troubleshooting.md`,
   item 12), and a workload written before them keeps making pods through the
-  controllers the pod policy excepts. The writers are named by username, as the
+  controllers the pod policy excepts until it is deleted (item 13 lists them).
+  The writers are named by username, as the
   fence's are: a Kubernetes release that moved one would have its writes
   refused until the policies move with it, and so would a vcluster release that
   began writing token Secrets on the host; a controller manager running on one
@@ -710,6 +750,35 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   answer, no binding that reaches outside is written in a tenant namespace,
   once Kyverno has registered the condition on the policy's own webhook
   (`docs/runbooks/troubleshooting.md`, item 11).
+- **Elevation of privilege — a tenant setting policy in its own namespace.**
+  Kyverno has namespaced policies as well as the cluster-wide ones this catalog
+  writes. One applies to every write in its namespace, whoever makes it, and one
+  that generates or deletes acts through Kyverno's own controllers. The policies
+  above hold a tenant's namespace by who writes an object and what it says, so
+  what Kyverno does there is the platform's to say. Mitigated: a
+  ValidatingPolicy denies, on every environment, in a tenant namespace, a create
+  or update of any kind in `kyverno.io` or a group under it, whoever writes it,
+  a PolicyException among them
+  (`policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml:"request.kind.group.endsWith('.kyverno.io')"`).
+  It leaves out the reports Kyverno's own controllers write there, and an update
+  that changes neither spec, labels nor annotations, which is how a foreground
+  delete of one already there finishes
+  (`policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml:"- name: not-an-update-that-leaves-it-as-it-was"`).
+  The Kyverno suite runs the policy as a tenant's workload, Argo CD's application
+  controller, the eks-agent-platform operator and Kyverno's own controllers, over
+  kinds of both of today's groups, one in a group a later release adds, one whose
+  group only ends in the same letters, a report, a delete, and a namespace the
+  policy does not select, and the match-condition tests run its conditions on
+  updates that change each part and none
+  (`policies/kyverno/tests/tenant-kyverno-policies/`).
+- **Residual** — a policy or an exception written before this one landed stays
+  until it is deleted, and a policy keeps acting (`docs/runbooks/troubleshooting.md`,
+  item 15). Kyverno admits an UpdateRequest without reading any policy, so one can
+  still be written there: it is work Kyverno queues for itself, and Kyverno reads
+  the ones in its own namespace alone. While Kyverno cannot answer, none of these
+  kinds is written in a tenant namespace, once Kyverno has registered the
+  condition on the policy's own webhook (`docs/runbooks/troubleshooting.md`,
+  item 11).
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

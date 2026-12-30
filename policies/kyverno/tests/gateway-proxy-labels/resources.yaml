@@ -4,7 +4,10 @@
 # a tenant workload that carries none of the proxy labels, and a pod carrying
 # two of the three, which gateway-egress does not select. Then a Deployment and
 # a ReplicaSet wearing the three on themselves alone, over pods that carry none,
-# which ADR 0003 holds to the same chain.
+# which ADR 0003 holds to the same chain. Then two Bindings: the scheduler's, with
+# the zone Kubernetes puts on one, and one carrying a label of the three, which
+# its Pod would keep. Each has a name of its own, though a real one has its Pod's:
+# the CLI reads a row for every object of the name, whatever its kind.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -225,6 +228,28 @@ spec:
       containers:
         - name: envoy
           image: docker.io/envoyproxy/envoy:distroless-v1.36.2
+---
+apiVersion: v1
+kind: Binding
+metadata:
+  name: bound-in-a-zone
+  namespace: tenants-alpha
+  labels:
+    topology.kubernetes.io/zone: us-west-2a
+target:
+  kind: Node
+  name: ip-10-0-1-5.ec2.internal
+---
+apiVersion: v1
+kind: Binding
+metadata:
+  name: bound-with-a-proxy-label
+  namespace: tenants-alpha
+  labels:
+    app.kubernetes.io/managed-by: envoy-gateway
+target:
+  kind: Node
+  name: ip-10-0-1-5.ec2.internal
 ---
 apiVersion: v1
 kind: Pod

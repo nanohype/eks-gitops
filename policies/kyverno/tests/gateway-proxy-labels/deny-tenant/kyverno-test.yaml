@@ -76,3 +76,15 @@ results:
     kind: Deployment
     resources: [in-an-unlabelled-namespace]
     result: skip
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Binding
+    resources: [bound-with-a-proxy-label]
+    result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Binding
+    resources: [bound-in-a-zone]
+    result: skip

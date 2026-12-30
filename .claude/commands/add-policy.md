@@ -82,6 +82,19 @@ spec:
 A Pod policy gets autogen variants for every pod controller by default; write
 its paths from `object.spec` / `oldObject.spec` so autogen can rewrite them.
 
+Leave ReplicaSets out of a policy on how a workload is shaped, or a Deployment
+that predates Deny stalls on the ReplicaSet its next rollout creates. A policy on
+Pods sets `spec.autogen.podControllers.controllers` to
+`[cronjobs, daemonsets, deployments, jobs, statefulsets]`, and one on workloads
+omits `replicasets` from its `resources`. In the `best-practices` and
+`pod-security-standards` groups `task validate:policy-admission` fails a policy on
+Pods that names other controllers, one that refuses a ReplicaSet, and one
+`EXCLUSION_POLICIES` does not list.
+
+Kyverno's own filters admit some kinds before any policy is read. A policy on one
+of those needs the filter taken off in `addons/security/kyverno/values.yaml`
+(`config.resourceFiltersExclude`); the same gate fails until it is.
+
 ### Add to base kustomization.yaml
 Add `- <policy-name>.yaml` to `policies/kyverno/<group>/base/kustomization.yaml` resources list.
 

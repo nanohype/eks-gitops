@@ -322,7 +322,7 @@ tasks:
       - go test -count=1 ./...
 
   validate:policy-admission:
-    desc: "Policy-admission gate — render the fleet and prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity)"
+    desc: "Policy-admission gate — render the fleet and prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity, and no setting hiding a write from them)"
     cmds:
       - ./scripts/check-policy-admission.py
 
