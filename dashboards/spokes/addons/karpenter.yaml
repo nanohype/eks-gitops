@@ -1,17 +1,18 @@
-# KEDA (verify ID)
+# Karpenter
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: keda
+  name: karpenter
   annotations:
-    # What id 22111 must resolve to on grafana.com. Asserted by
+    # What id 16237 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "Keda Operator"
+    nanohype.dev/grafana-com-title: "Cluster Capacity (Karpenter)"
+    nanohype.dev/system: karpenter
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 22111
+    id: 16237
     revision: 1

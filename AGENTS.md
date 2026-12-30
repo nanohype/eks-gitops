@@ -4,15 +4,15 @@ You're an AI client (or the author of one) about to add a cluster-level addon, r
 
 ## What this repo gives you
 
-ArgoCD App-of-Apps catalog for EKS clusters. One directory per addon category under `addons/`, plus ApplicationSets that bind workloads to clusters via labels (categories listed in deploy order):
+ArgoCD App-of-Apps catalog for EKS clusters. One directory per addon category under `addons/`, each line naming every addon directory in it, plus ApplicationSets that bind workloads to clusters via labels:
 
-- **`addons/bootstrap/`** — cert-manager, external-secrets, secret-stores, metrics-server, prometheus-operator-crds, reloader, storage-classes, priority-classes, portal-reader
+- **`addons/bootstrap/`** — cert-manager, external-secrets, secret-stores, secret-stores-managed, metrics-server, prometheus-operator-crds, reloader, storage-classes, priority-classes, portal-reader
 - **`addons/networking/`** — cilium, aws-load-balancer-controller, external-dns
 - **`addons/security/`** — kyverno, falco, falco-resources, trivy-operator
-- **`addons/observability/`** — otel-agent, otel-gateway, grafana-operator, loki, tempo, kube-state-metrics, opencost
-- **`addons/operations/`** — karpenter, karpenter-resources, keda, descheduler, goldilocks, vpa, velero
-- **`addons/ai-platform/`** — Envoy AI Gateway, the eks-agent-platform operator (plus their CRDs)
-- **`addons/argo-platform/`** — Argo Workflows, Argo Rollouts, Argo Events
+- **`addons/observability/`** — otel-agent, otel-gateway, otel-gateway-floor, grafana-operator, loki, tempo, kube-state-metrics, opencost
+- **`addons/operations/`** — karpenter, karpenter-resources, keda, descheduler, goldilocks, goldilocks-resources, vpa, velero
+- **`addons/ai-platform/`** — operator, envoy-gateway-crds, envoy-gateway, envoy-ai-gateway-crds, envoy-ai-gateway, envoy-ai-gateway-seeds, gateway-classes, agent-platform (the eks-agent-platform operator, Envoy AI Gateway on Envoy Gateway, and the agent platform's CRs)
+- **`addons/argo-platform/`** — argo-workflows, argo-workflows-resources, argo-rollouts, argo-rollouts-resources, argo-events
 
 Plus:
 
@@ -40,21 +40,21 @@ Every tenant workload (an application chart, an AgentFleet, etc.):
 
 1. Create `addons/<category>/<name>/` with `values.yaml` + per-env deltas (`values-development.yaml` / `values-staging.yaml` / `values-production.yaml`). Add `values-hub.yaml` too if the addon deploys to the fleet hub — the hub runs the bootstrap and observability stacks only.
 2. Reference the upstream chart by name + version in the values structure (varies per category — see existing addons for the shape).
-3. Add an entry to `applicationsets/addons-<category>.yaml` with a sync wave that respects ordering (bootstrap < networking < security < observability < operations < ai-platform < argo-platform < apps).
-4. Name its Application in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, and its directory in the README's directory tree. `task validate:sync-waves` and `task docs` fail until both are there.
+3. Add an entry to `applicationsets/addons-<category>.yaml` with a sync wave inside its category's band: `CLAUDE.md`'s Sync Waves section lists the bands, and `task validate:sync-waves` fails a wave outside one.
+4. Name its Application in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, and its directory in the README's directory tree and in its category's line above. `task validate:sync-waves` and `task docs` fail until all three are there.
 5. If your addon lands in a **new namespace**, add it to the Kyverno exclusion lists in `policies/kyverno/best-practices/base/` and `policies/kyverno/pod-security-standards/base/` (all six policies share one identical set) — or make the addon's workloads satisfy the label/probe/limit/non-root policies. Otherwise a vended staging/production cluster runs those policies at `validationActions: [Deny]` and denies your Deployment at admission.
 6. Run `task validate` — helm-templates every addon against its appset-pinned chart, under the release Argo CD installs it as, with base + each env's values (a key the chart's schema rejects fails here, not fleet-wide at sync), holds every key those values set to one the chart declares or reads (a key the chart never reads renders clean, so this is what catches one written in the wrong place), renders the whole fleet through the Deny-tier Kyverno policies (so a missing namespace exclusion fails here, not at admission on a real cluster), schema-validates the ApplicationSets, and checks the documented sync-wave ordering, on top of YAML lint, kustomize build, and the dashboard/fork-safety gates.
 7. Open a PR. CI runs the same gates plus Kyverno policy tests, a gitleaks secret scan, and a per-environment render → schema → misconfiguration scan.
 
 ## Add a Grafana dashboard
 
-1. Add a `GrafanaDashboard` CR under `dashboards/base/{platform,addons}/` (reference a grafana.com dashboard id or inline JSON) with `instanceSelector` label `dashboards: external`, and register it in `dashboards/base/kustomization.yaml`.
+1. Add a `GrafanaDashboard` CR (reference a grafana.com dashboard id or inline JSON) with `instanceSelector` label `dashboards: external`, and name the Applications whose series it reads in its `nanohype.dev/system` annotation, comma-separated, as the sync-wave tables name them. One for a system every full-tier cluster runs goes under `dashboards/base/{platform,addons}/`. One for a system that runs on some clusters only goes in the root that lands where that system runs, beside its alert rules where it has any: `dashboards/hub/platform/` for the portal and the vend pipeline, `dashboards/agent-platform/platform/` for eks-agent-platform, `dashboards/falco/addons/` for Falco, `dashboards/spokes/{platform,addons}/` for the other systems every spoke runs and the hub does not, `dashboards/velero/addons/` for Velero, `dashboards/opencost/addons/` for OpenCost. Register it in that root's `kustomization.yaml`. `scripts/check-dashboard-placement.py` fails a board whose root lands where a system it names does not run, or misses a full-tier cluster running them all. Where something outside this catalog runs the system, record it in that script's `EXTERNAL`.
 2. grafana-operator reconciles the `GrafanaDashboard` CRs and pushes them to the external Amazon Managed Grafana workspace. The `dashboards.yaml` ApplicationSet ships them into the `grafana-operator` namespace.
 
 ## Add an alert rule group
 
-1. Put a `GrafanaAlertRuleGroup` for a system every full-tier cluster runs in `dashboards/base/alerting/`. One for a system that runs on some clusters only goes in that system's root: `dashboards/hub/alerting/` for the portal and the vend pipeline, `dashboards/agent-platform/alerting/` for eks-agent-platform, `dashboards/falco/alerting/` for Falco. List it in that root's `kustomization.yaml`.
-2. `dashboards.yaml` delivers each root only where its generator selects, so an `absent()` rule there cannot page on a cluster without the system. The alert gates read every root, and fail a root of rules that lands where the routing tree in `dashboards/base` does not.
+1. Put a `GrafanaAlertRuleGroup` for a system every full-tier cluster runs in `dashboards/base/alerting/`. One for a system that runs on some clusters only goes in that system's root: `dashboards/hub/alerting/` for the portal and the vend pipeline, `dashboards/agent-platform/alerting/` for eks-agent-platform, `dashboards/falco/alerting/` for Falco. Name the Applications whose series it reads in its `nanohype.dev/system` annotation, as a board does, and list it in that root's `kustomization.yaml`.
+2. `dashboards.yaml` delivers each root only where its generator selects, so an `absent()` rule there cannot page on a cluster without the system. `scripts/check-dashboard-placement.py` holds the root to the systems the group names. The alert gates read every root's `alerting/` directory, and fail a group rendered from anywhere else or landing where the routing tree in `dashboards/base` does not.
 
 ## Register a tenant workload
 

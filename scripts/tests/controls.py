@@ -90,6 +90,9 @@ IDENTIFIES = {
     "check-renovate-coverage.py": "customManager",
     "check-serviceaccount-bindings.py": "druid",
     "check-druid-runtime.py": "catalog/druid/chart",
+    # The placement gate reads each root's kustomize render, which carries no
+    # file names, so its rejection names the board by kind and name.
+    "check-dashboard-placement.py": "GrafanaDashboard/loki",
     # The mask script's control weakens the script and runs its own --self-test,
     # whose verdict names the cases that stopped holding, not a file.
     "mask-aws-ids.sh": "mask-aws-ids self-test FAILED",
@@ -597,6 +600,24 @@ def m_alert_severity_routes(root):
     )
 
 
+def m_dashboard_placement(root):
+    """Name a system the base root's board reads that runs on the spokes alone.
+
+    The exact defect: dashboards/base reaches every full-tier cluster, the hub
+    among them, and Falco runs on every spoke and not on the hub. A board there
+    reading Falco charts nothing on the hub, and a rule group there reading it
+    pages for nothing. Every file still renders and every annotation names an
+    Application the catalog installs; only where the two land differs.
+    """
+    return _sub(
+        root,
+        "dashboards/base/addons/loki.yaml",
+        "    nanohype.dev/system: loki\n",
+        "    nanohype.dev/system: falco\n",
+        marker="nanohype.dev/system: falco",
+    )
+
+
 def m_burn_rate_budgets(root):
     """Put back the figure this gate was written for.
 
@@ -827,6 +848,10 @@ CONTROLS = {
     "check-alert-severity-routes.py": (
         "a severity label that routes nowhere",
         m_alert_severity_routes,
+    ),
+    "check-dashboard-placement.py": (
+        "a board reading a system that does not run everywhere its root lands",
+        m_dashboard_placement,
     ),
     "check-burn-rate-budgets.py": (
         "a summary claiming a budget its expression does not spend",

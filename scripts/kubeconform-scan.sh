@@ -43,7 +43,7 @@ SKIP="${KUBECONFORM_SKIP-$DEFAULT_SKIP}"
 # renovate: datasource=git-refs depName=yannh/kubernetes-json-schema packageName=https://github.com/yannh/kubernetes-json-schema branch=master
 K8S_SCHEMA_REF="d1c4696e4196b30341bd6831f1eaead0585ce936"
 # renovate: datasource=git-refs depName=datreeio/CRDs-catalog packageName=https://github.com/datreeio/CRDs-catalog branch=main
-CRD_CATALOG_REF="949aa8790a8382b195262b7b0655f7c91989fb62"
+CRD_CATALOG_REF="30883252474b5f2f5eba6a187d7bdc40da0678da"
 
 # kubeconform's `default` schema location, with the branch replaced by the pin.
 K8S_SCHEMAS="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMA_REF}/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json"

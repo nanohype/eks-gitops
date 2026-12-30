@@ -1,17 +1,18 @@
-# OpenCost
+# Trivy Operator
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
-  name: opencost
+  name: trivy-operator
   annotations:
-    # What id 22208 must resolve to on grafana.com. Asserted by
+    # What id 17813 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
-    nanohype.dev/grafana-com-title: "OpenCost / Overview"
+    nanohype.dev/grafana-com-title: "Trivy Operator Dashboard"
+    nanohype.dev/system: trivy-operator
 spec:
   instanceSelector:
     matchLabels:
       dashboards: external
   resyncPeriod: 24h
   grafanaCom:
-    id: 22208
-    revision: 9
+    id: 17813
+    revision: 2

@@ -1,4 +1,6 @@
-# Hubble — "Cilium Flows (Hubble Observer)" (grafana.com 23862).
+# Hubble — "Cilium Flows (Hubble Observer)" (grafana.com 23862). It reads the
+# logs of Hubble Observer, which nothing here installs: UNINSTALLED in
+# scripts/check-dashboard-placement.py.
 #
 # NOT 16613 ("Cilium v1.12 Hubble Metrics"): that dashboard carries four
 # panels with legacy dashboard `alert` blocks (Missing TCPv4/TCPv6 SYN-ACKs,

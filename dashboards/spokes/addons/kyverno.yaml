@@ -13,8 +13,8 @@
 #   charts/kyverno/charts/grafana/dashboard/kyverno-dashboard.json
 #   sha256 3ce46dabcd32dbfd66f1091dc4d30898d0e65bff3b59843558161f41d86542d6
 # It is inlined rather than installed through the chart's own grafana subchart
-# because the chart runs on the spokes and the GrafanaDashboard has to reach the
-# hub's grafana-operator. Its datasource is the DS_PROMETHEUS_KYVERNO template
+# because the chart runs on every spoke, and only a full-tier one has the
+# grafana-operator that serves a GrafanaDashboard. Its datasource is the DS_PROMETHEUS_KYVERNO template
 # variable, which resolves to the default (ManagedPrometheus), and $cluster
 # reads the `cluster` external label otel-gateway stamps on every remote write.
 # Re-copy it when the kyverno chart moves to a release that changes the metrics.
@@ -22,6 +22,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
   name: kyverno
+  annotations:
+    nanohype.dev/system: kyverno
 spec:
   instanceSelector:
     matchLabels:

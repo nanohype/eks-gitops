@@ -5,7 +5,7 @@ Gather the following from the user (or from $ARGUMENTS if provided):
 2. **Addon name**: kebab-case (e.g., `metrics-server`)
 3. **Type**: Helm (default) or Kustomize
 4. **Namespace**: Kubernetes namespace for the addon
-5. **Sync wave**: the ArgoCD sync wave number (bootstrap: -1 to 2, networking: 1, karpenter: 5, security: 10-12, argo-workflows-crds: 13, policies: 20-23, observability: 29-34, gateway-crds: 30, operations: 40-44, ai-platform: 21-44, argo-platform: 50-52, apps: 50-60, tenants: 100). These bands are asserted by `scripts/check-sync-waves.py` (`BANDS`) — that table is the source of truth.
+5. **Sync wave**: the ArgoCD sync wave number (bootstrap: -1 to 2, networking: 1, karpenter: 5, security: 10-12, argo-workflows-crds: 13, policies: 20-23, observability: 29-34, gateway-crds: 30, operations: 40-44, ai-platform: 21-44, argo-platform: 50-52, apps: 50-60, tenants: 100). These bands are asserted by `scripts/check-sync-waves.py` (`BANDS`) — that table is the source of truth, and the script holds this list to it.
 
 **For Helm addons, also gather:**
 6. **Helm chart name**: the chart name in the repository
@@ -99,7 +99,7 @@ Add the addon to the appropriate Kustomize ApplicationSet (e.g., `addons-bootstr
 Both ApplicationSets named above hold only kube-system elements today, so neither writes Pod Security labels yet. The first element elsewhere also needs the `templatePatch` that `applicationsets/addons-bootstrap.yaml` carries.
 
 ### Docs
-Name the addon's Application (its `appName`) in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, with the wave in parentheses where the row spans several, and add its directory to the README's directory tree. `task validate:sync-waves` and `task docs` fail until both are there.
+Name the addon's Application (its `appName`) in the wave tables of `README.md` and `docs/architecture/overview.md`, at its wave, with the wave in parentheses where the row spans several, and add its directory to the README's directory tree and to its category's line in `AGENTS.md`. `task validate:sync-waves` and `task docs` fail until all three are there.
 
 ---
 
