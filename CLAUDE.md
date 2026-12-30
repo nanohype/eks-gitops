@@ -319,7 +319,11 @@ necessary but not sufficient:
   5xx is run again after a backoff, up to `SCAN_ATTEMPTS` invocations; an image
   that still does not scan exits 2, named with the end of trivy's stderr
 - **Render → render-assert → kubeconform → `trivy config`** (CI job `validate`);
-  locally this is `task render` then `task scan`, not part of `task validate`
+  locally this is `task render` then `task scan`, not part of `task validate`.
+  `scripts/kubeconform-scan.sh` runs the scan again after a backoff, up to
+  `ATTEMPTS` runs, while schemas that raw.githubusercontent.com did not hand over
+  are all that is wrong with it, and exits 2 rather than 1 when the last run is
+  not given them either
 
 Fork-safety runs in both places but differently — the same split the Taskfile
 documents: `task validate` runs it report-only, CI runs it `--blocking`.

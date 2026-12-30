@@ -4455,6 +4455,186 @@ rejects "scan: validate against the unpinned default catalog" test_kubeconform_s
   test_kubeconform_reads_only_the_pinned_catalogs
 res $F
 
+# A schema the host did not hand over says nothing about a manifest, so the scan
+# runs again while that is all that is wrong, and ends at 2 if it stays so. A
+# manifest kubeconform rejected is decided, whatever the host refused beside it.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if [ "$unjudged" -eq 0 ] || ! grep -qE', 'if true || ! grep -qE', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: fail on a schema refused once" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("|failed parsing schema from )'", ")'", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: take a schema cut off partway for a finding" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("(403|408|5[0-9]{2})", "(5[0-9]{2})", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: take a refusal with a status of its own for a finding" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" .* HTTP status (403|408|5[0-9]{2})$", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: blame the host for any status it answers with" test_kubeconform_scan \
+  test_a_schema_no_run_can_be_given_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('failed downloading schema at .*: Get "|', 'failed downloading schema at|', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: blame the host for a URL that does not parse" test_kubeconform_scan \
+  test_a_schema_no_run_can_be_given_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Errors: $unjudged,"', 'Errors: $unjudged"', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: read one refusal among ten errors as the only one" test_kubeconform_scan \
+  test_one_among_ten_errors_is_not_read_as_the_only_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('"^Summary: .* Invalid: 0, Errors: $unjudged,"', '"^Summary: .* Errors: $unjudged,"', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over a manifest it rejected" test_kubeconform_scan \
+  test_a_manifest_rejected_beside_one_fails_at_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('"^Summary: .* Invalid: 0, Errors: $unjudged,"', '"^Summary: .* Invalid: 0, "', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over a kind no catalog has" test_kubeconform_scan \
+  test_an_error_of_another_kind_beside_one_fails_at_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Run the scan again later."\n    exit 2\n', 'Run the scan again later."\n    exit "$rc"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: call a schema no run was given a finding" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Run the scan again later."\n    exit 2\n', 'Run the scan again later."\n    rc=0; break\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: pass once every run has been refused" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("pause=$((PAUSE * 2 ** (attempt - 1)))", "pause=$PAUSE", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: wait no longer before a later run" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("PAUSE=20\n", "PAUSE=0\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again without waiting" test_kubeconform_scan \
+  test_the_waits_leave_the_job_time_for_the_runs
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("ATTEMPTS=4\n", "ATTEMPTS=7\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: wait longer than its job allows" test_kubeconform_scan \
+  test_the_waits_leave_the_job_time_for_the_runs
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('''  printf '%s\\n' "$out"\n  unjudged=''', "  unjudged=", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: keep a refused run out of the log" test_kubeconform_scan \
+  test_the_log_carries_every_run_and_why_the_scan_waited
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('  attempt=$((attempt + 1))\ndone\n', '  attempt=$((attempt + 1)); unset "args[-1]" "args[-2]"\ndone\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again without the cache CI restores" test_kubeconform_scan \
+  test_every_run_scans_everything_with_the_callers_cache
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('  attempt=$((attempt + 1))\ndone\n', '  attempt=$((attempt + 1)); set -- "$1"\ndone\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over the first path alone" test_kubeconform_scan \
+  test_every_run_scans_everything_with_the_callers_cache
+res $F
+
 
 F=scripts/check-image-vulnerabilities.py
 
