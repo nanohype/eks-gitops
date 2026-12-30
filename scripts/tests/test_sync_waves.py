@@ -696,6 +696,24 @@ class OfflineAssertions(unittest.TestCase):
             spec["generators"] = [{"list": {"elements": elements}}]
         return {"kind": "ApplicationSet", "metadata": meta, "spec": spec}
 
+    def test_a_field_a_clusters_generator_ahead_of_the_list_sets_is_the_clusters(self):
+        # A matrix merges its second generator's parameters under its first's, so
+        # behind a clusters member a template reads the cluster's name, not the
+        # element's: one name per cluster, and the tables name the ApplicationSet.
+        # Ahead of the clusters member, the element's own name is the name.
+        def matrix(*members: dict) -> dict:
+            doc = self.doc(40)
+            doc["spec"]["generators"] = [{"matrix": {"generators": list(members)}}]
+            doc["spec"]["template"]["metadata"] = {"name": "{{ .name }}"}
+            return doc
+
+        listed = {"list": {"elements": [{"name": "velero", "syncWave": "40", "path": "a/x/v"}]}}
+        root = self.catalog(
+            ("behind.yaml", matrix({"clusters": {}}, listed)),
+            ("ahead.yaml", matrix(listed, {"clusters": {}})),
+        )
+        self.assertEqual(sw.read_catalog(root).applications, [("velero", 40), ("behind", 40)])
+
     def test_every_application_is_named_as_argo_cd_names_it(self):
         listed = self.doc(40, [{"appName": "velero", "syncWave": "40", "path": "addons/x/velero"}])
         listed["spec"]["template"]["metadata"] = {"name": "{{ .appName }}"}
@@ -739,11 +757,12 @@ class OfflineAssertions(unittest.TestCase):
             ("a.yaml", "operations", "velero", 0),
             ("a.yaml", "", "mystery", 7),
             ("a.yaml", "nowhere", "thing", 7),
-            ("a.yaml", "operations", "keda", 40),
+            ("a.yaml", "operations", "keda", sw.BANDS["operations"][0]),
         ]
         problems, out, _ = quiet(sw.band_problems, apps)
         self.assertEqual(len(problems), 3)
-        self.assertIn("velero wave 0 outside operations band [40, 44]", problems[0])
+        lo, hi = sw.BANDS["operations"]
+        self.assertIn(f"velero wave 0 outside operations band [{lo}, {hi}]", problems[0])
         self.assertIn("cannot classify addon 'mystery'", problems[1])
         self.assertIn("category 'nowhere' has no documented wave band", problems[2])
         self.assertIn("documented exception", out)
@@ -766,25 +785,6 @@ class OfflineAssertions(unittest.TestCase):
             code, _, err = quiet(sw.check_offline)
         self.assertEqual(code, 1)
         self.assertIn("c.yaml: single-source Application carries no", err)
-
-
-class ApplicationName(unittest.TestCase):
-    def test_a_list_element_fills_in_the_fields_the_name_reads(self):
-        fields = {"appName": "cert-manager", "env": "dev"}
-        self.assertEqual(sw.application_name("a.yaml", "{{ .appName }}", fields), "cert-manager")
-        self.assertEqual(
-            sw.application_name("a.yaml", "{{- .appName -}}-{{.env}}", fields), "cert-manager-dev"
-        )
-
-    def test_a_literal_name_is_the_name(self):
-        self.assertEqual(sw.application_name("addons-loki.yaml", "loki", {}), "loki")
-
-    def test_a_name_read_from_anything_else_is_the_appsets(self):
-        for template_name in ("portal-tenants-{{ .path.basename }}", "{{ .appName }}", None, ""):
-            with self.subTest(template_name=template_name):
-                self.assertEqual(
-                    sw.application_name("portal-tenants.yaml", template_name, {}), "portal-tenants"
-                )
 
 
 class WaveTables(unittest.TestCase):
@@ -867,6 +867,23 @@ class WaveTables(unittest.TestCase):
             ],
         )
 
+    def test_a_row_runs_from_its_first_wave_to_its_last(self):
+        for stated, held in (("1-3", "2 to 3"), ("2-5", "2 to 3"), ("0-9", "2 to 3")):
+            with self.subTest(stated=stated):
+                table = self.TABLE.replace("| 2-3 |", f"| {stated} |")
+                self.assertEqual(
+                    sw.wave_table_problems(self.doc(table), self.APPS),
+                    [f"README.md: the row for {stated} holds Applications at {held} alone"],
+                )
+        # One wave, written as a range, is what its Applications span too.
+        alone = self.TABLE.replace(
+            "| 2-3 | `b` (2), `c` (2) and `d` (3)", "| 2-3 | `b` (2), `c` (2)"
+        )
+        self.assertEqual(
+            sw.wave_table_problems(self.doc(alone), self.APPS[:3]),
+            ["README.md: the row for 2-3 holds Applications at 2 alone"],
+        )
+
     def test_the_table_and_the_catalog_both_ways(self):
         apps = [*self.APPS, ("d", 4), ("e", 5)]
         table = self.TABLE.replace("`c` (2)", "`c` (3)") + "| 9 | `gone` | x |\n"
@@ -891,6 +908,270 @@ class WaveTables(unittest.TestCase):
         for doc in sw.WAVE_TABLES:
             with self.subTest(doc=doc.name):
                 self.assertEqual(sw.wave_table_problems(doc, cat.applications), [])
+
+
+class BandStatements(unittest.TestCase):
+    """The documents that restate the bands, held to BANDS and EXCEPTIONS.
+
+    The cases write each document's syntax over bands of their own, so moving a
+    band takes an edit to BANDS and to the documents that restate it, and none
+    here."""
+
+    BANDS = {
+        "base": (-1, 2),
+        "net": (3, 3),
+        "gateway-crds": (6, 6),
+        "late": (5, 9),
+        "end": (20, 20),
+    }
+    EXCEPTIONS = {("late", "nodes", 3)}
+    # What each document in BAND_STATEMENTS says when it states those.
+    TEXTS = (
+        "Applications are created in order: base (-1 to 2) → net (3) / nodes (3) → late (5-9) "
+        "/ gateway-api CRDs (6) → end (20).\n\nProse.\n",
+        "### 7. Sync Wave Ordering\nThe ranges:\n- net: 3\n- base: -1 to 2 (first)\n"
+        "- nodes: 3 (catalogued\n  under late)\n- late: 5-9\n- gateway-crds: 6\n- end: 20\n\nFlag.\n",
+        "5. **Sync wave**: the wave number (base: -1 to 2, net: 3, nodes: 3, gateway-crds: 6, "
+        "late: 5-9, end: 20). Prose (more).\n",
+        "## Sync Wave Ordering\n\nProse.\n\n```mermaid\ngraph LR\n"
+        "    A[Wave -1 to 2: Base] --> B[Wave 3: Net / 3: Nodes]\n"
+        "    B --> C[Wave 5-9: Late / 6: Gateway API CRDs]\n    C --> D[Wave 20: End]\n```\n",
+    )
+
+    def setUp(self):
+        patched = mock.patch.multiple(sw, BANDS=self.BANDS, EXCEPTIONS=self.EXCEPTIONS)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def problems(self, at: int, *edits: tuple[str, str]) -> list[str]:
+        """What the gate says of the `at`th document's text, with `edits` made."""
+        text = self.TEXTS[at]
+        for old, new in edits:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        doc = pathlib.Path(tmp.name) / "DOC.md"
+        doc.write_text(text, encoding="utf-8")
+        return sw.band_statement_problems(sw.BAND_STATEMENTS[at]._replace(doc=doc))
+
+    def test_each_syntax_states_the_bands(self):
+        self.assertEqual(len(sw.BAND_STATEMENTS), len(self.TEXTS))
+        for at in range(len(self.TEXTS)):
+            with self.subTest(doc=sw.BAND_STATEMENTS[at].doc.name):
+                self.assertEqual(self.problems(at), [])
+
+    def test_each_statement_is_read_in_its_own_syntax(self):
+        cases = [
+            (0, "late (5-9)", "late (5-8)", "late 5 to 8, where BANDS gives 5 to 9"),
+            (1, "- base: -1 to 2", "- base: 0-2", "base 0 to 2, where BANDS gives -1 to 2"),
+            (2, "nodes: 3", "nodes: 4", "nodes 4, where EXCEPTIONS gives 3"),
+            (3, "/ 6: Gateway", "/ 7: Gateway", "gateway-crds 7, where BANDS gives 6"),
+        ]
+        for at, old, new, stated in cases:
+            with self.subTest(doc=sw.BAND_STATEMENTS[at].doc.name):
+                self.assertEqual(self.problems(at, (old, new)), [f"DOC.md gives {stated}"])
+
+    def test_a_statement_wrapped_onto_another_line(self):
+        for at, old, new in (
+            (0, "→ late", "→\nlate"),
+            (0, "gateway-api CRDs (6)", "gateway-api\nCRDs\n(6)"),
+            (0, "order: base", "order:\nbase"),
+            (1, "- end: 20\n", "- end: 20\n  (the\n  last)\n"),
+            (2, "nodes: 3, ", "nodes: 3,\n   "),
+        ):
+            with self.subTest(old=old):
+                self.assertEqual(self.problems(at, (old, new)), [])
+
+    def test_a_band_named_twice_or_named_for_no_category(self):
+        self.assertEqual(
+            self.problems(0, (" → end (20)", " → end (20) / net (3) / gpu (6)")),
+            [
+                "DOC.md states net twice",
+                "DOC.md states a band for 'gpu', which is neither a category in BANDS nor a "
+                "documented exception",
+            ],
+        )
+
+    def test_a_band_left_out(self):
+        self.assertEqual(self.problems(0, (" / nodes (3)", "")), ["DOC.md leaves out nodes (3)"])
+
+    def test_an_entry_that_is_not_a_band(self):
+        self.assertEqual(
+            self.problems(2, ("end: 20", "end: last")),
+            [
+                "DOC.md: 'end: last' in the list in its sync-wave step is not a band",
+                "DOC.md leaves out end (20)",
+            ],
+        )
+
+    def test_a_wave_written_where_nothing_reads_it(self):
+        # In a note beside a band, before the band's own, or in a node of
+        # another shape: each states a wave, so each is read or refused.
+        for at, old, new, problem in (
+            (0, "late (5-9)", "late (30) (5-9)", "'late (30) (5-9)'"),
+            (1, "(first)", "(first, wave 7)", "'- base: -1 to 2 (first, wave 7)'"),
+            (3, "D[Wave 20: End]", "D[Wave 20: End] --> E(Wave 30: Gpu)", "a band for 'Gpu'"),
+            (3, "D[Wave 20: End]", 'D[Wave 20: End] --> E{"Wave 30: Gpu"}', "a band for 'Gpu'"),
+        ):
+            with self.subTest(new=new):
+                self.assertIn(problem, "\n".join(self.problems(at, (old, new))))
+
+    def test_an_order_with_a_band_after_one_created_later(self):
+        self.assertEqual(
+            self.problems(0, ("base (-1 to 2) → net (3)", "net (3) → base (-1 to 2)")),
+            ["DOC.md puts base (-1 to 2) after net (3), which is created later"],
+        )
+        self.assertEqual(
+            self.problems(
+                3, ("Wave -1 to 2: Base", "Wave 20: End"), ("20: End]\n", "-1 to 2: Base]\n")
+            ),
+            [
+                "DOC.md puts net (3) after end (20), which is created later",
+                "DOC.md puts nodes (3) after end (20), which is created later",
+                "DOC.md puts late (5 to 9) after end (20), which is created later",
+                "DOC.md puts gateway-crds (6) after end (20), which is created later",
+                "DOC.md puts base (-1 to 2) after end (20), which is created later",
+            ],
+        )
+        # Two bands that share a wave stand in either order, and a checklist
+        # gives its bands in none.
+        shared = (("late (5-9)", "gateway-crds (6)"), ("gateway-api CRDs (6)", "late (5-9)"))
+        self.assertEqual(self.problems(0, *shared), [])
+        self.assertTrue(self.TEXTS[1].index("- net") < self.TEXTS[1].index("- base"))
+
+    def test_arrows_that_run_another_way_than_the_nodes_are_written(self):
+        for new, problems in (
+            (
+                "D[Wave 20: End] --> C",
+                [
+                    "DOC.md draws D --> C, and C is not the node written after D",
+                    "DOC.md draws no arrow from C to D, the node written after it",
+                ],
+            ),
+            (
+                "B --> D[Wave 20: End]",
+                [
+                    "DOC.md draws B --> D, and D is not the node written after B",
+                    "DOC.md draws no arrow from C to D, the node written after it",
+                ],
+            ),
+            (
+                "C --> D[Wave 20: End]\n    D --> A",
+                ["DOC.md draws D --> A, and A is not the node written after D"],
+            ),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, ("C --> D[Wave 20: End]", new)), problems)
+
+    def test_arrows_in_a_shape_nothing_reads(self):
+        for new in ("C -.-> D[Wave 20: End]", "B[Wave 3: Net] & C --> D[Wave 20: End]"):
+            with self.subTest(new=new):
+                self.assertEqual(
+                    self.problems(3, ("C --> D[Wave 20: End]", new))[0],
+                    f"DOC.md: '{new}' is not nodes joined by arrows",
+                )
+
+    def test_several_nodes_at_one_end_of_an_arrow(self):
+        # `&` draws both bands after net at once, whatever waves they give.
+        line = "B --> C[Wave 5-9: Late / 6: Gateway API CRDs] & D[Wave 20: End]"
+        text = ("CRDs]\n    C --> D[Wave 20: End]", "CRDs] & D[Wave 20: End]")
+        self.assertEqual(
+            self.problems(3, text), [f"DOC.md: '{line}' is not nodes joined by arrows"]
+        )
+
+    def test_a_node_that_gives_no_wave(self):
+        for node in ("E", "E[60: Boards]"):
+            with self.subTest(node=node):
+                self.assertEqual(
+                    self.problems(3, ("20: End]", f"20: End]\n    D --> {node}")),
+                    ["DOC.md draws E, which gives no wave"],
+                )
+
+    def test_a_node_quoted_or_given_its_text_after_its_id(self):
+        for old, new in (
+            ("D[Wave 20: End]", 'D["Wave 20: End (last & only)"]'),
+            ("D[Wave 20: End]", "D((Wave 20: End))"),
+            ("C --> D[Wave 20: End]", "C --> D\n    D[Wave 20: End]"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, (old, new)), [])
+
+    def test_arrows_chained_on_one_line_and_comments_beside_them(self):
+        for old, new in (
+            ("Gateway API CRDs]\n    C --> D", "Gateway API CRDs] --> D"),
+            ("graph LR\n", "flowchart LR\n\n    %% D --> A, Wave 7: Old\n"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(self.problems(3, (old, new)), [])
+
+    def test_a_statement_that_is_gone_asserts_nothing_and_fails(self):
+        self.assertEqual(
+            self.problems(0, ("Applications are created in order: ", "Created: ")),
+            [
+                "DOC.md no longer holds the creation order in its Sync Waves section, or writes "
+                "it in a shape this check does not read, so this check asserts nothing about it"
+            ],
+        )
+        missing = sw.BAND_STATEMENTS[0]._replace(doc=pathlib.Path("/nowhere/GONE.md"))
+        self.assertEqual(
+            sw.band_statement_problems(missing),
+            ["GONE.md does not exist, so its bands cannot be checked"],
+        )
+
+    def test_names_read_as_the_documents_write_them(self):
+        for name, key in (
+            ("Argo Workflows CRDs", "workflow-crds"),
+            ("argo-workflows-crds", "workflow-crds"),
+            ("gateway-api CRDs", "gateway-crds"),
+            ("apps (dashboards)", "apps"),
+            ("AI Platform", "ai-platform"),
+            (" Bootstrap ", "bootstrap"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(sw.band_key(name), key)
+
+
+class BandStatementsInTheTree(unittest.TestCase):
+    """The four documents that ship, and a run that finds one of them wrong."""
+
+    def test_every_statement_in_the_tree_holds_the_bands(self):
+        self.assertEqual(
+            [sw._shown(statement.doc) for statement in sw.BAND_STATEMENTS],
+            [
+                "CLAUDE.md",
+                ".claude/agents/validator.md",
+                ".claude/commands/add-addon.md",
+                "docs/architecture/overview.md",
+            ],
+        )
+        for statement in sw.BAND_STATEMENTS:
+            with self.subTest(doc=statement.doc.name):
+                self.assertEqual(sw.band_statement_problems(statement), [])
+
+    def test_any_drifted_statement_fails_the_run(self):
+        # Each in turn, with the other three as they ship, so a run that read
+        # fewer than all of them would pass one of the four.
+        for at, statement in enumerate(sw.BAND_STATEMENTS):
+            text = statement.doc.read_text(encoding="utf-8")
+            found = statement.region.search(text)
+            assert found is not None
+            *_, last = re.finditer(r"\d+", found.group(1))
+            lo, hi = (found.start(1) + end for end in last.span())
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            doc = pathlib.Path(tmp.name) / statement.doc.name
+            doc.write_text(f"{text[:lo]}{int(last[0]) + 1}{text[hi:]}", encoding="utf-8")
+            drifted = list(sw.BAND_STATEMENTS)
+            drifted[at] = statement._replace(doc=doc)
+            with (
+                self.subTest(doc=statement.doc.name),
+                mock.patch.object(sw, "BAND_STATEMENTS", tuple(drifted)),
+            ):
+                code, out, err = quiet(sw.check_offline)
+                self.assertEqual(code, 1)
+                self.assertIn(f"CONFLICT  {doc.name}: {statement.what}", out)
+                self.assertRegex(err, rf"{doc.name} gives \S+ .*, where BANDS gives ")
 
 
 class ManifestKinds(unittest.TestCase):

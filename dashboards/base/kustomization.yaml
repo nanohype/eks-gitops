@@ -28,12 +28,17 @@ resources:
   - alerting/alert-destinations.yaml
   - alerting/contact-points.yaml
   - alerting/notification-policy.yaml
-  # The rule groups of systems every full-tier cluster runs. A system that runs
-  # on some clusters only keeps its groups in a root of its own, which
+  # The rule groups and boards of systems every full-tier cluster runs. A system
+  # that runs on some clusters only keeps its own in another root, which
   # applicationsets/dashboards.yaml delivers where that system runs:
-  # dashboards/hub (the portal and the vend pipeline),
-  # dashboards/agent-platform (the eks-agent-platform operator and what it runs)
-  # and dashboards/falco (Falco, which runs on every spoke).
+  # dashboards/hub (the portal and the vend pipeline), dashboards/agent-platform
+  # (the eks-agent-platform operator and what it runs), dashboards/falco (Falco),
+  # dashboards/spokes (the other systems every spoke runs and the hub does not),
+  # dashboards/velero and dashboards/opencost. Each board and group names the
+  # Applications it reads in its nanohype.dev/system annotation, and
+  # scripts/check-dashboard-placement.py holds its root to where those run. Two
+  # boards here name none: node-exporter-full and hubble-overview each read a
+  # program nothing installs, and the gate's UNINSTALLED records them.
   - alerting/loki-retention.yaml
   - alerting/loki-disk.yaml
   - platform/kubernetes-cluster.yaml
@@ -43,37 +48,5 @@ resources:
   - platform/cilium-overview.yaml
   - platform/hubble-overview.yaml
   - platform/cert-manager.yaml
-  - platform/external-dns.yaml
   - platform/eso.yaml
-  # Agent-platform persona dashboards (operator CR-state + model gateway + spend).
-  # Their kube_customresource_* panels are fed by the kube-state-metrics addon's
-  # customResourceState config (addons/observability/kube-state-metrics).
-  - platform/agent-tenants.yaml
-  - platform/agent-eval-quality.yaml
-  - platform/agent-kill-switch.yaml
-  - platform/agent-model-gateway.yaml
-  - platform/agent-finance.yaml
-  - platform/agent-ops.yaml
-  - platform/agent-founder.yaml
-  # Operator reconcile RED + latency SLO/error-budget (controller-runtime metrics
-  # reach AMP via the otel-agent's authenticated eks-agent-platform-operator
-  # scrape job, not the annotation path — the operator's metrics endpoint is
-  # HTTPS + token-gated and carries no scrape annotations).
-  - platform/agent-operator.yaml
-  # Ops control-plane app (portal): API SLO/RED + tofu-run, River-job, watcher,
-  # and pgxpool surfaces — self-contained PromQL over the portal_* metrics in AMP.
-  - platform/portal.yaml
-  # eks-fleet vend pipeline: provider-opentofu reconcile RED + work-queue +
-  # reconcile-success SLO (controller-runtime metrics scraped on the hub).
-  - platform/fleet-vend.yaml
-  - addons/kyverno.yaml
-  - addons/trivy-operator.yaml
-  - addons/falco.yaml
   - addons/loki.yaml
-  - addons/opencost.yaml
-  - addons/velero.yaml
-  - addons/goldilocks.yaml
-  - addons/karpenter.yaml
-  - addons/keda.yaml
-  - addons/argo-rollouts.yaml
-  - addons/argo-workflows.yaml

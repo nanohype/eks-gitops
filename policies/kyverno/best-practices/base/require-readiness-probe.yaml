@@ -6,7 +6,7 @@ metadata:
     policies.kyverno.io/title: Require Readiness Probes
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/severity: medium
-    policies.kyverno.io/subject: Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController
+    policies.kyverno.io/subject: Deployment, StatefulSet, DaemonSet, ReplicationController
     policies.kyverno.io/description: >-
       Liveness and readiness probes are essential for Kubernetes to manage
       pod lifecycle correctly. This policy validates that every container in a
@@ -56,6 +56,11 @@ spec:
   # The cost of this shape is that a bare long-running Pod is not matched.
   # Nothing in the fleet or the tenant charts deploys one; every workload
   # arrives as a controller.
+  #
+  # Nor is a ReplicaSet. A Deployment's is its copy, and the Deployment is
+  # judged: refusing the copy would stall the rollout of a Deployment that
+  # predates Deny, whose own update `existingViolation` admits below. An Argo
+  # Rollouts Rollout makes its ReplicaSets itself, so its probes go unjudged.
   matchConstraints:
     # Platform-managed namespaces — identical set across all six policies; see
     # best-practices/base/require-labels.yaml for the full rationale and
@@ -102,7 +107,7 @@ spec:
       - apiGroups: ["apps"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]

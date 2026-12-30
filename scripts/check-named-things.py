@@ -7,7 +7,7 @@ at the first unrelated edit — a reader following a runbook under pressure land
 on a path that no longer exists, and the document that was supposed to help is
 the thing that misled them.
 
-Five claims are mechanically checkable, so they are checked here rather than
+Six claims are mechanically checkable, so they are checked here rather than
 described:
 
   * a repo-relative path in a markdown link or in backticks names a file or
@@ -21,6 +21,9 @@ described:
     wherever it lists what a directory holds it lists every subdirectory git
     tracks a file under. Its omissions are what went stale: a new addon's
     directory went unlisted while every name the drawing held still resolved
+  * AGENTS.md's list of what each addon category holds, a line per directory
+    under addons/, names every category and every addon directory git tracks a
+    file under, and nothing else. A line in a shape this does not read fails too
 
 A citation by line number fails: `path:12`, `path:12-30`, a link's `#L12`
 anchor, and `(:41)` continuing the citation before it. A line number names
@@ -84,6 +87,7 @@ import shutil
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import gatelib
 
@@ -111,6 +115,19 @@ TREE_HEADING = "## Directory Structure"
 TREE_ENTRY = re.compile(r"(?P<indent>(?:[│ ]   )*)[├└]── (?P<entry>[^\s#]+).*")
 # A directory listing its subdirectories: `addons/{cilium,external-dns}/`.
 TREE_BRACES = re.compile(r"(?P<dir>[^{}/]+)/\{(?P<children>[^{}]+)\}/")
+
+# AGENTS.md's list of what each addon category holds: under this heading, a
+# line per category, naming every addon directory in it, separated by commas,
+# with any note after them in parentheses.
+ADDON_LIST_DOC = "AGENTS.md"
+ADDON_LIST_HEADING = "## What this repo gives you"
+ADDON_LINE = re.compile(
+    r"- \*\*`addons/(?P<category>[^/`]+)/`\*\* — (?P<addons>[^()]+?)(?: \([^()]*\))?"
+)
+# An item that opens with a category in any shape, so one that is not an
+# ADDON_LINE is reported as it stands. Skipped, it would leave its category
+# reading as left out, or pass beside the line that is read.
+ADDON_ITEM = re.compile(r"[-*+] \W*addons/(?P<category>[\w.-]+)")
 
 # Placeholder syntax: prose that names a SHAPE rather than a path. Angle
 # brackets and template braces are the two spellings this repo uses.
@@ -507,6 +524,89 @@ def tree_failures(tree: Tree, relative: Iterable[str]) -> list[str]:
     return failures
 
 
+class AddonLine(NamedTuple):
+    """A category's line: the addons it names, or, where it is in a shape
+    ADDON_LINE does not read, none and the line as written."""
+
+    category: str
+    addons: tuple[str, ...]
+    unread: str | None = None
+
+
+def addon_list(text: str) -> list[AddonLine] | None:
+    """Each category line under ADDON_LIST_HEADING, outside fenced blocks, or
+    None when the section holds none."""
+    listed: list[AddonLine] = []
+    in_section = in_fence = False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            in_fence = not in_fence
+        elif in_fence:
+            continue
+        elif HEADING.match(line):
+            if listed:
+                break
+            in_section = line.strip() == ADDON_LIST_HEADING
+        elif not in_section:
+            continue
+        elif entry := ADDON_LINE.fullmatch(line.strip()):
+            addons = tuple(name.strip() for name in entry["addons"].split(","))
+            listed.append(AddonLine(entry["category"], addons))
+        elif item := ADDON_ITEM.match(line.strip()):
+            listed.append(AddonLine(item["category"], (), line.strip()))
+    return listed or None
+
+
+def addon_list_failures(listed: list[AddonLine], relative: Iterable[str]) -> list[str]:
+    """Where the list differs from the addon directories git tracks a file under,
+    given the tracked files relative to the root."""
+    tracked: dict[str, set[str]] = {}
+    for rel in relative:
+        parts = rel.split("/")
+        if len(parts) > 3 and parts[0] == "addons":
+            tracked.setdefault(parts[1], set()).add(parts[2])
+    failures: list[str] = []
+    seen: set[str] = set()
+    for category, addons, unread in listed:
+        where = f"`addons/{category}/`"
+        if unread is not None:
+            failures.append(
+                f"{ADDON_LIST_DOC}: its addon list has a line this check cannot read: "
+                f"{unread!r}. Write it on one line, as - **{where}** — one-addon, "
+                f"another-addon (a note)"
+            )
+            seen.add(category)
+            continue
+        if category in seen:
+            failures.append(f"{ADDON_LIST_DOC}: its addon list names {where} twice")
+            continue
+        seen.add(category)
+        if category not in tracked:
+            failures.append(
+                f"{ADDON_LIST_DOC}: its addon list names {where}, which git tracks no addon under"
+            )
+            continue
+        named: set[str] = set()
+        for addon in addons:
+            if addon in named:
+                failures.append(
+                    f"{ADDON_LIST_DOC}: its addon list names `{addon}` twice under {where}"
+                )
+            elif addon not in tracked[category]:
+                failures.append(
+                    f"{ADDON_LIST_DOC}: its addon list names `{addon}` under {where}, "
+                    f"which git tracks nothing under"
+                )
+            named.add(addon)
+        for addon in sorted(tracked[category] - named):
+            failures.append(
+                f"{ADDON_LIST_DOC}: its addon list leaves out `addons/{category}/{addon}/`"
+            )
+    for category in sorted(tracked.keys() - seen):
+        failures.append(f"{ADDON_LIST_DOC}: its addon list leaves out `addons/{category}/`")
+    return failures
+
+
 def normalize(text: str) -> str:
     """Every run of whitespace as one space: a quote may wrap where the file does not."""
     return " ".join(text.split())
@@ -682,7 +782,19 @@ def main(argv: list[str] | None = None) -> int:
             f"parser disagree, so an entry that went stale would pass."
         )
         return 2
-    drift = tree_failures(tree, (p.relative_to(root).as_posix() for p in tracked))
+    relative = [p.relative_to(root).as_posix() for p in tracked]
+    drift = tree_failures(tree, relative)
+
+    agents = root / ADDON_LIST_DOC
+    listed = addon_list(agents.read_text(encoding="utf-8")) if agents.is_file() else None
+    if listed is None:
+        print(
+            f"FAIL  {ADDON_LIST_DOC} has no addon list under '{ADDON_LIST_HEADING}', so "
+            f"the list of what each category holds would go unchecked."
+        )
+        return 2
+    addon_drift = addon_list_failures(listed, relative)
+    addons = sum(len(line.addons) for line in listed)
 
     if failures:
         print(f"Prose names {len(failures)} thing(s) that do not resolve:\n")
@@ -697,14 +809,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         for f in drift:
             print(f"  {f}")
-    if failures or drift:
+    if addon_drift:
+        print(
+            f"{ADDON_LIST_DOC}'s addon list differs from the tracked tree in "
+            f"{len(addon_drift)} place(s):\n"
+        )
+        for f in addon_drift:
+            print(f"  {f}")
+    if failures or drift or addon_drift:
         return 1
 
     print(
         f"✓ all {checked} reference(s) across {len(docs)} document(s) resolve, "
         f"{quotes} of them quoted citations, and {TREE_DOC}'s directory tree names "
         f"{tree.paths()} tracked path(s), with every subdirectory wherever it lists a "
-        f"directory's contents"
+        f"directory's contents, and {ADDON_LIST_DOC}'s addon list names all {addons} "
+        f"addon(s) in its {len(listed)} categories"
     )
     return 0
 

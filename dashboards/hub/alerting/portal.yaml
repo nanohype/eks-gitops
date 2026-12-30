@@ -26,6 +26,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: portal-slo
+  annotations:
+    nanohype.dev/system: portal
 spec:
   instanceSelector:
     matchLabels:

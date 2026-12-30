@@ -61,12 +61,23 @@ WHAT IT DOES
        from committed manifests, so a pod a CONTROLLER creates at runtime is
        invisible to all of it. One Argo-shaped workflow pod rides along and must
        be ADMITTED, and must be shown to have been evaluated. See "WHY THE
-       RUNTIME POD".
+       RUNTIME POD". So does a ReplicaSet with the canary's own pod template,
+       which no validation may refuse. See "WHY THE REPLICASET".
     6. EXCEPTIONS — a PolicyException lifts these policies for whatever it
        matches, so who may exempt a workload is part of what they enforce. In
        every environment, each Kyverno container that turns exceptions on must
        name the one namespace it honours them in: Kyverno reads a missing or
        empty `--exceptionNamespace`, or `*`, as every namespace.
+    7. UNREAD WRITES — Kyverno's ConfigMap lists `[kind,namespace,name]` filters,
+       and a request one matches is admitted before any policy is read. A policy
+       that matches a filtered kind registers, reads ready and passes its suite,
+       and refuses nothing: neither `kyverno test` nor `kyverno apply` reads the
+       list. In every environment, each filter must name a namespace no policy
+       here reaches, or a kind none judges (UNJUDGED), which no policy's rules
+       may name. The ConfigMap's other settings that let a write past, a writer
+       it excludes or a selector it puts on every webhook, must read as
+       LETS_PAST has them, and `--forceFailurePolicyIgnore`, which has the API
+       server admit what Kyverno does not answer, must be off.
 
 WHY THE CANARY
     Without it this gate passed while evaluating NOTHING. Every namespace the
@@ -106,6 +117,21 @@ WHY THE RUNTIME POD
     guarded against — so admission alone is not enough, the pod must also be
     observed passing at least one rule.
 
+WHY THE REPLICASET
+    An object that violated a policy before Deny reached its cluster stays
+    updatable (`existingViolation`), so a Deployment that predates Deny can still
+    be given a new image. Its rollout is a ReplicaSet the deployment controller
+    CREATES, which no update allowance covers: a validation that refuses one
+    leaves the Deployment admitted and its rollout stalled, with nothing in git
+    to change. The Deployment is what these policies judge, and its ReplicaSet is
+    its copy. Kyverno derives a rule for ReplicaSets from any policy that matches
+    pods and names no controllers, so the property is held on what the run
+    reports, and on the controllers a policy on pods names (JUDGED_CONTROLLERS).
+    Nothing has to pass here, unlike for the runtime pod: the canary carries the
+    same template, and its refusals show that the run evaluated it. Every policy
+    of the two groups is one the canary breaks, so none is missed: an overlay
+    that renders one EXCLUSION_POLICIES does not list fails.
+
 SCOPE
     Addons only — the fleet the exclusion lists govern. Tenant workloads (druid,
     the apps-tenants matrix) are the intended SUBJECT of these policies: they must
@@ -127,7 +153,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence, Set
+from collections.abc import Callable, Iterator, Sequence, Set
 
 import gatelib
 import yaml
@@ -200,6 +226,11 @@ EXPECTED_EXPRESSION = {
     "production": GRANDFATHERED,
 }
 
+# The pod controllers a policy on pods judges as well, each by its pod template:
+# the ones Kyverno derives a rule for by default, less ReplicaSets (see "WHY THE
+# REPLICASET").
+JUDGED_CONTROLLERS = ["cronjobs", "daemonsets", "deployments", "jobs", "statefulsets"]
+
 # Matches `object.` where it is not the tail of `oldObject.` or another name.
 OBJECT_REF = re.compile(r"(?<![\w.])object\.")
 
@@ -215,6 +246,55 @@ BOUNDARY_GROUPS = ["networking", "identity"]
 
 # Deny runs on staging + production; both set the base policies to [Deny].
 ENFORCE_ENVS = ["staging", "production"]
+
+# What a filter may admit in any namespace without a policy being read, as the
+# Kyverno chart spells each kind, with the resource a policy's rules would match it
+# by. They are cluster-scoped kinds, reviews the API server answers and never
+# stores, Events, and Kyverno's own reports. No policy here judges one: those
+# whose rules match every resource pick other kinds in their match conditions.
+UNJUDGED = {
+    "APIService": "apiservices",
+    "APIService/?*": "apiservices",
+    "ClusterEphemeralReport": "clusterephemeralreports",
+    "ClusterRole": "clusterroles",
+    "ClusterRoleBinding": "clusterrolebindings",
+    "EphemeralReport": "ephemeralreports",
+    "Event": "events",
+    "Node": "nodes",
+    "Node/?*": "nodes",
+    "SelfSubjectAccessReview": "selfsubjectaccessreviews",
+    "SubjectAccessReview": "subjectaccessreviews",
+    "TokenReview": "tokenreviews",
+}
+
+# One filter: what stands between a pair of brackets, as Kyverno reads the list.
+FILTER = re.compile(r"\[([^\[\]]*)\]")
+
+# The ConfigMap's other settings that let a write past every policy, each with the
+# value the catalog runs it at, None for one the render leaves out. A writer
+# Kyverno excludes is judged by nothing, and only nodes are: the API server's
+# node restriction holds a kubelet to the pods on its own node and lets it change
+# none of their labels. What `webhooks` selects goes on every webhook Kyverno
+# registers, and it leaves out the two namespaces every policy here does.
+LETS_PAST = {
+    "excludeGroups": "system:nodes",
+    "excludeUsernames": None,
+    "excludeRoles": None,
+    "excludeClusterRoles": None,
+    "matchConditions": None,
+    "webhooks": json.dumps(
+        {
+            "namespaceSelector": {
+                "matchExpressions": [
+                    {"key": NAMESPACE_NAME_LABEL, "operator": "NotIn", "values": [namespace]}
+                    for namespace in ("kube-system", "kyverno")
+                ],
+                "matchLabels": None,
+            }
+        },
+        separators=(",", ":"),
+    ),
+}
 
 # A floor on addon×env manifests rendered. Set well under what the catalog
 # produces; see the note at the comparison for why it is a number rather than a
@@ -263,20 +343,24 @@ KUSTOMIZE_WORKLOADS = [
 # more (see check_exclusion_parity).
 CANARY_NAMESPACE = "policy-gate-canary"
 CANARY_NAME = "policy-gate-canary"
-CANARY_MANIFEST = f"""apiVersion: apps/v1
-kind: Deployment
+
+
+def _noncompliant(kind: str, name: str) -> str:
+    """A pod controller in the canary's namespace whose pods satisfy no policy."""
+    return f"""apiVersion: apps/v1
+kind: {kind}
 metadata:
-  name: {CANARY_NAME}
+  name: {name}
   namespace: {CANARY_NAMESPACE}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: {CANARY_NAME}
+      app: {name}
   template:
     metadata:
       labels:
-        app: {CANARY_NAME}
+        app: {name}
     spec:
       containers:
         - name: canary
@@ -285,6 +369,17 @@ spec:
             runAsNonRoot: false
             runAsUser: 0
 """
+
+
+CANARY_MANIFEST = _noncompliant("Deployment", CANARY_NAME)
+
+# ── The ReplicaSet ──────────────────────────────────────────────────────
+# What the deployment controller creates to roll out a Deployment that predates
+# Deny: the canary's template under the one kind these policies leave alone, so
+# what tells the object every validation must refuse from the one none may is its
+# kind.
+REPLICASET_NAME = "policy-gate-rollout"
+REPLICASET_MANIFEST = _noncompliant("ReplicaSet", REPLICASET_NAME)
 
 # ── The runtime pod ─────────────────────────────────────────────────────
 # The fleet render is built from charts and kustomize roots, so every resource
@@ -532,6 +627,14 @@ def check_exclusion_parity() -> tuple[bool, set[str], set[str]]:
     return ok, set(baseline), keys
 
 
+def listed_policies() -> set[str]:
+    """The names of the policies EXCLUSION_POLICIES lists."""
+    return {
+        gatelib.read_yaml(POLICY_DIR / group / "base" / fname)["metadata"]["name"]
+        for group, fname in EXCLUSION_POLICIES
+    }
+
+
 def check_validation_actions(mode: str, policy_files: list[str]) -> bool:
     """Every ValidatingPolicy an overlay renders is set up for that tier.
 
@@ -543,10 +646,13 @@ def check_validation_actions(mode: str, policy_files: list[str]) -> bool:
     evaluation not switched off (which turns the Deny tier into nothing while
     every run still reports the canary), and the tier's validation expression.
     It also refuses an overlay that rendered fewer ValidatingPolicies than the
-    exclusion-bearing set, which would satisfy the comparison vacuously.
+    exclusion-bearing set, which would satisfy the comparison vacuously, one the
+    set does not list, which nothing else here reads, and one on pods that does
+    not judge the controllers it should.
     """
     want = EXPECTED_ACTIONS[mode]
     want_expression = EXPECTED_EXPRESSION[mode]
+    listed = listed_policies()
     seen = 0
     ok = True
     for path in policy_files:
@@ -556,6 +662,22 @@ def check_validation_actions(mode: str, policy_files: list[str]) -> bool:
             seen += 1
             name = doc["metadata"]["name"]
             spec = doc.get("spec") or {}
+            if name not in listed:
+                ok = False
+                print(
+                    f"  FAIL  {mode}: {name} is not in EXCLUSION_POLICIES, so nothing read its "
+                    f"exclusion list or held the canary to breaking it"
+                )
+            controllers = ((spec.get("autogen") or {}).get("podControllers") or {}).get(
+                "controllers"
+            )
+            if "pods" in matched_resources(doc) and sorted(controllers or []) != JUDGED_CONTROLLERS:
+                ok = False
+                print(
+                    f"  FAIL  {mode}: {name} matches pods and names the controllers {controllers}, "
+                    f"want {JUDGED_CONTROLLERS} (none named is Kyverno's default, ReplicaSets "
+                    f"among them)"
+                )
             got = spec.get("validationActions")
             if got != want:
                 ok = False
@@ -637,6 +759,15 @@ def prepare_docs(
     return docs
 
 
+def rendered_objects(text: str) -> list[dict]:
+    """The objects of a render.
+
+    Read with libyaml where PyYAML has it: Kyverno's render is megabytes of CRDs,
+    and more than one check reads it in every environment."""
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return [doc for doc in yaml.load_all(text, Loader=loader) if isinstance(doc, dict)]
+
+
 def workloads(prepared: str) -> list[dict]:
     """The objects of a prepared render that the admission policies evaluate.
 
@@ -646,11 +777,7 @@ def workloads(prepared: str) -> list[dict]:
     a cluster accepts, so handing it the rest of a chart risks the run for no
     information.
     """
-    return [
-        d
-        for d in yaml.safe_load_all(prepared)
-        if isinstance(d, dict) and d.get("kind") in WORKLOAD_KINDS
-    ]
+    return [d for d in rendered_objects(prepared) if d.get("kind") in WORKLOAD_KINDS]
 
 
 def distinct_identities(docs: list[dict]) -> list[dict]:
@@ -784,6 +911,7 @@ def render_fleet(dest: pathlib.Path) -> tuple[int, set[str]]:
     # Same reasoning, opposite verdict — the runtime pod must be ADMITTED. Also
     # not recorded in `landed`; see the comment on RUNTIME_POD_MANIFEST.
     (dest / "zz-policy-gate-runtime-pod.yaml").write_text(RUNTIME_POD_MANIFEST)
+    (dest / "zz-policy-gate-replicaset.yaml").write_text(REPLICASET_MANIFEST)
 
     return count, landed
 
@@ -795,8 +923,10 @@ def check_boundary_policies(mode: str, policy_files: list[str]) -> bool:
     only audit it, so what makes one a refusal is asserted on the rendered
     objects: validationActions [Deny], failurePolicy Fail (an Ignore lets a
     request through whenever Kyverno cannot answer) and admission evaluation not
-    switched off. An overlay that renders no ValidatingPolicy is refused rather
-    than passed vacuously.
+    switched off. A rule over every resource must be scoped to the namespaced
+    ones: a namespaceSelector never skips a cluster-scoped object, and the CLI
+    gives one a namespace, so no suite row shows it refused. An overlay that
+    renders no ValidatingPolicy is refused rather than passed vacuously.
     """
     refusing = 0
     problems = []
@@ -815,6 +945,11 @@ def check_boundary_policies(mode: str, policy_files: list[str]) -> bool:
                 problems.append(f"{name} has failurePolicy {spec.get('failurePolicy')}, want Fail")
             if ((spec.get("evaluation") or {}).get("admission") or {}).get("enabled") is False:
                 problems.append(f"{name} evaluates nothing at admission")
+            problems += [
+                f"{name} matches every resource with scope {rule.get('scope')}, want Namespaced"
+                for rule in resource_rules(doc)
+                if "*" in (rule.get("resources") or []) and rule.get("scope") != "Namespaced"
+            ]
     if not refusing:
         problems.append("renders no ValidatingPolicy to hold")
     for problem in problems:
@@ -827,38 +962,135 @@ def check_boundary_policies(mode: str, policy_files: list[str]) -> bool:
     return not problems
 
 
-def exception_scope_problems(rendered: str) -> list[str]:
-    """What is wrong with where a Kyverno render honours PolicyExceptions.
+def container_flags(rendered: str) -> Iterator[tuple[str, dict[str, str]]]:
+    """Each container's workload in a render, and the flags its args set.
 
-    The last of a repeated flag wins, as Go's flag package reads it. A render in
-    which no container carries the switch is a problem too: it is a chart that
-    spells the flag some other way, not one that turned exceptions off, which
-    renders the switch as false."""
-    problems: list[str] = []
-    switches = 0
+    The last of a repeated flag wins, as Go's flag package reads it."""
     for doc in workloads(rendered):
         pod = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
         for container in pod.get("containers") or []:
-            flags = dict(
-                str(arg).lstrip("-").partition("=")[::2] for arg in container.get("args") or []
+            args = [str(arg) for arg in container.get("args") or []]
+            flags = dict(arg.lstrip("-").partition("=")[::2] for arg in args)
+            yield f"{doc['kind']}/{doc['metadata']['name']}", flags
+
+
+def exception_scope_problems(rendered: str) -> list[str]:
+    """What is wrong with where a Kyverno render honours PolicyExceptions.
+
+    A render in which no container carries the switch is a problem too: it is a
+    chart that spells the flag some other way, not one that turned exceptions
+    off, which renders the switch as false."""
+    problems: list[str] = []
+    switches = 0
+    for workload, flags in container_flags(rendered):
+        if "enablePolicyException" not in flags:
+            continue
+        switches += 1
+        namespace = flags.get("exceptionNamespace", "")
+        if flags["enablePolicyException"] != "false" and namespace in ("", "*"):
+            problems.append(
+                f"{workload} honours a PolicyException in every namespace "
+                f"(--exceptionNamespace is {namespace or 'missing or empty'})"
             )
-            if "enablePolicyException" not in flags:
-                continue
-            switches += 1
-            namespace = flags.get("exceptionNamespace", "")
-            if flags["enablePolicyException"] != "false" and namespace in ("", "*"):
-                problems.append(
-                    f"{doc['kind']}/{doc['metadata']['name']} honours a PolicyException in every "
-                    f"namespace (--exceptionNamespace is {namespace or 'missing or empty'})"
-                )
     if not switches:
         problems.append("no container carries --enablePolicyException, so nothing was checked")
     return problems
 
 
-def check_exception_scope() -> bool:
-    """Kyverno honours PolicyExceptions in one named namespace, in every environment."""
-    print("── PolicyException namespace ──")
+def resource_rules(doc: dict) -> list[dict]:
+    return ((doc.get("spec") or {}).get("matchConstraints") or {}).get("resourceRules") or []
+
+
+def matched_resources(doc: dict) -> set[str]:
+    """The resources a policy's rules name, a subresource read as its resource."""
+    return {
+        str(resource).partition("/")[0]
+        for rule in resource_rules(doc)
+        for resource in rule.get("resources") or []
+    }
+
+
+def policy_reach() -> tuple[dict[str, set[str]], set[str]]:
+    """What the policies match, and the namespaces they leave alone.
+
+    Returns the resources each policy matches, and the namespaces every policy
+    with a namespace exclusion list excludes. A policy without one selects a
+    tenant's namespaces by their labels, or, as inject-adopt-lb-subnets does,
+    every namespace."""
+    matched: dict[str, set[str]] = {}
+    excluded: list[set[str]] = []
+    for path in sorted(POLICY_DIR.glob("*/base/*.yaml")):
+        doc = gatelib.read_yaml(path)
+        if not str(doc.get("kind")).endswith("Policy"):
+            continue
+        matched[doc["metadata"]["name"]] = matched_resources(doc)
+        names, _ = exclusion_of(doc)
+        if names is not None:
+            excluded.append(set(names))
+    return matched, set.intersection(*excluded) if excluded else set()
+
+
+def filter_problems(rendered: str) -> list[str]:
+    """What a Kyverno render's filters admit unread that a policy here judges.
+
+    A filter is `[kind,namespace,name]`, each a glob. One confined to a namespace
+    no policy reaches takes nothing from them. Any other is read by its kind
+    alone: a name confines it to nothing, since whoever writes an object names
+    it. A render with no filter to read is a problem too: it is a chart that
+    spells the list some other way, not one that filters nothing."""
+    entries = [
+        entry
+        for doc in rendered_objects(rendered)
+        if doc.get("kind") == "ConfigMap"
+        for entry in FILTER.findall(str((doc.get("data") or {}).get("resourceFilters")))
+    ]
+    if not entries:
+        return ["no ConfigMap carries a resourceFilters list, so nothing was checked"]
+    matched, unreached = policy_reach()
+    problems: list[str] = []
+    for entry in entries:
+        kind, *scope = entry.split(",")
+        if len(scope) != 2:
+            problems.append(f"[{entry}] is not a kind, a namespace and a name")
+        elif scope[0] in unreached:
+            continue
+        elif kind not in UNJUDGED:
+            problems.append(
+                f"[{entry}] admits {kind} with no policy read. Take it off the list "
+                f"(config.resourceFiltersExclude), or add it to UNJUDGED if no policy judges one"
+            )
+        else:
+            problems += [
+                f"{policy} matches {UNJUDGED[kind]}, which [{entry}] admits with no policy read"
+                for policy, resources in matched.items()
+                if UNJUDGED[kind] in resources
+            ]
+    return problems
+
+
+def bypass_problems(rendered: str) -> list[str]:
+    """What else in a Kyverno render lets a write past the policies here.
+
+    The ConfigMap read is the one that lists the filters: filter_problems reports
+    a render without one."""
+    problems = [
+        f"the ConfigMap has {setting} {data.get(setting)}, want {want}"
+        for doc in rendered_objects(rendered)
+        if doc.get("kind") == "ConfigMap" and "resourceFilters" in (data := doc.get("data") or {})
+        for setting, want in LETS_PAST.items()
+        if data.get(setting) != want
+    ]
+    problems += [
+        f"{workload} runs every policy at failurePolicy Ignore (--forceFailurePolicyIgnore)"
+        for workload, flags in container_flags(rendered)
+        if flags.get("forceFailurePolicyIgnore", "false") != "false"
+    ]
+    return problems
+
+
+def _held_in_every_environment(title: str, problems_of: Callable[[str], list[str]]) -> bool:
+    """Whether Kyverno's render is free of `problems_of` in every environment."""
+    print(f"── {title} ──")
     units = [u for u in discover() if u.chart == "kyverno"]
     if not units:
         print("  FAIL  no ApplicationSet deploys the kyverno chart, so nothing was checked\n")
@@ -867,7 +1099,7 @@ def check_exception_scope() -> bool:
     for unit in units:
         for env in EXPECTED_ACTIONS:
             rendered, message, manifest = render_addons.template(unit, env)
-            problems = exception_scope_problems(manifest) if rendered else [message]
+            problems = problems_of(manifest) if rendered else [message]
             for problem in problems:
                 print(f"  FAIL  {env}: {problem}")
             if problems:
@@ -876,6 +1108,19 @@ def check_exception_scope() -> bool:
                 print(f"  OK    {env}")
     print()
     return ok
+
+
+def check_exception_scope() -> bool:
+    """Kyverno honours PolicyExceptions in one named namespace, in every environment."""
+    return _held_in_every_environment("PolicyException namespace", exception_scope_problems)
+
+
+def check_unread_writes() -> bool:
+    """Kyverno admits nothing a policy here judges unread, in every environment."""
+    return _held_in_every_environment(
+        "Writes Kyverno admits unread",
+        lambda rendered: filter_problems(rendered) + bypass_problems(rendered),
+    )
 
 
 def build_policies(
@@ -1010,6 +1255,34 @@ def judge_runtime_pod(results: list[dict]) -> bool:
     return True
 
 
+def _is_replica_set(result: dict) -> bool:
+    return any(
+        r.get("namespace") == CANARY_NAMESPACE and r.get("name") == REPLICASET_NAME
+        for r in result.get("resources", [])
+    )
+
+
+def judge_replica_set(results: list[dict]) -> bool:
+    """No validation may refuse the ReplicaSet, however little its pods comply."""
+    denials = [
+        r for r in results if _is_replica_set(r) and r.get("result") in ("fail", "warn", "error")
+    ]
+    if denials:
+        print(
+            f"  FAIL  a ReplicaSet was refused by {len(denials)} validation(s) — the rollout of a "
+            f"Deployment that predates Deny would stall:"
+        )
+        for r in denials:
+            print(f"          [{r.get('result')}] {_rule_key(r)}")
+        print(
+            "        Leave ReplicaSets out of the policy's resourceRules, and out of "
+            "spec.autogen.podControllers.controllers where it matches pods."
+        )
+        return False
+    print("  ok    no validation refuses a Deployment's ReplicaSet")
+    return True
+
+
 def judge(
     label: str,
     report: dict | None,
@@ -1054,13 +1327,15 @@ def judge(
     canary_hits = {
         _rule_key(r) for r in results if _is_canary(r) and r.get("result") == canary_result
     }
-    # The runtime pod is judged separately and more precisely, so it is not also
-    # counted as a foreign addon — its verdict names what actually broke.
+    # The runtime pod and the ReplicaSet are judged separately and more precisely,
+    # so neither is also counted as a foreign addon — its verdict names what
+    # actually broke.
     foreign = [
         r
         for r in results
         if not _is_canary(r)
         and not _is_runtime_pod(r)
+        and not _is_replica_set(r)
         and r.get("result") in ("fail", "warn", "error")
     ]
 
@@ -1103,6 +1378,8 @@ def judge(
         print("  ok    no addon flagged")
 
     if not judge_runtime_pod(results):
+        ok = False
+    if not judge_replica_set(results):
         ok = False
     print()
     return ok
@@ -1191,6 +1468,7 @@ def main() -> int:
         print()
 
         exceptions_ok = check_exception_scope()
+        unread_ok = check_unread_writes()
 
         # Deny (staging/production): the canary must be refused by every
         # validation, and nothing else may be.
@@ -1211,7 +1489,8 @@ def main() -> int:
             expected_rules=expected_rules,
         )
 
-    if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):
+    held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, unread_ok)
+    if all((*held, enforce_ok, audit_ok)):
         print("Policy-admission gate PASSED.")
         return 0
     print("Policy-admission gate FAILED.")

@@ -1,0 +1,170 @@
+# The policy's match conditions, run on updates whose old and new objects differ.
+# The Kyverno CLI hands an update the same object as both, so a suite row shows an
+# update that changes nothing let through, and none can show one that changes a
+# policy sent: not-an-update-that-leaves-it-as-it-was compares the two. Here
+# scripts/matchconditions runs the conditions through the API server's own webhook
+# matcher, and each case says whether the API server calls Kyverno and, when it
+# does not, which condition was the first to be false.
+policy: ../../identity/base/restrict-tenant-kyverno-policies.yaml
+cases:
+  - name: the garbage collector takes its finalizer off a policy being deleted
+    operation: UPDATE
+    username: system:serviceaccount:kube-system:generic-garbage-collector
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: &finished
+        name: named-region
+        namespace: tenants-alpha
+        labels: {team: alpha}
+        annotations: {note: written before}
+        deletionTimestamp: "2026-01-01T00:00:00Z"
+      spec: &spec
+        failurePolicy: Fail
+        validations:
+          - expression: "has(object.data.region)"
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: &deleted
+        name: named-region
+        namespace: tenants-alpha
+        labels: {team: alpha}
+        annotations: {note: written before}
+        deletionTimestamp: "2026-01-01T00:00:00Z"
+        finalizers: [foregroundDeletion]
+      spec: *spec
+    calls: false
+    skippedBy: not-an-update-that-leaves-it-as-it-was
+  - name: a policy with no labels or annotations is written back as it is
+    operation: UPDATE
+    username: system:serviceaccount:kyverno:kyverno-migrate-resources
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: &bare
+        name: named-region
+        namespace: tenants-alpha
+      spec: *spec
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *bare
+      spec: *spec
+    calls: false
+    skippedBy: not-an-update-that-leaves-it-as-it-was
+  - name: a policy's spec changes
+    operation: UPDATE
+    username: system:serviceaccount:argocd:argocd-application-controller
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *bare
+      spec:
+        failurePolicy: Ignore
+        validations:
+          - expression: "has(object.data.region)"
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *bare
+      spec: *spec
+    calls: true
+  - name: the spec of a policy being deleted changes as its finalizer goes
+    operation: UPDATE
+    username: system:serviceaccount:kube-system:generic-garbage-collector
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *finished
+      spec:
+        failurePolicy: Ignore
+        validations:
+          - expression: "has(object.data.region)"
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *deleted
+      spec: *spec
+    calls: true
+  - name: a policy gains an annotation
+    operation: UPDATE
+    username: system:serviceaccount:argocd:argocd-application-controller
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata:
+        name: named-region
+        namespace: tenants-alpha
+        annotations: {note: added}
+      spec: *spec
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *bare
+      spec: *spec
+    calls: true
+  - name: an exception gains the label Kyverno orders exceptions by
+    operation: UPDATE
+    username: system:serviceaccount:argocd:argocd-application-controller
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: PolicyException
+      metadata:
+        name: exempted
+        namespace: tenants-alpha
+        labels: {polex.kyverno.io/priority: "1"}
+      spec: &exempt
+        policyRefs:
+          - name: require-cpu-limit
+            kind: ValidatingPolicy
+    oldObject:
+      apiVersion: policies.kyverno.io/v1
+      kind: PolicyException
+      metadata:
+        name: exempted
+        namespace: tenants-alpha
+      spec: *exempt
+    calls: true
+  - name: a kind with no spec is updated
+    operation: UPDATE
+    username: system:serviceaccount:argocd:argocd-application-controller
+    object:
+      apiVersion: foo.kyverno.io/v1
+      kind: Widget
+      metadata: &widget
+        name: invented
+        namespace: tenants-alpha
+    oldObject:
+      apiVersion: foo.kyverno.io/v1
+      kind: Widget
+      metadata: *widget
+    calls: true
+  - name: a policy is created
+    operation: CREATE
+    username: system:serviceaccount:argocd:argocd-application-controller
+    object:
+      apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      metadata: *bare
+      spec: *spec
+    calls: true
+  - name: a report is rewritten
+    operation: UPDATE
+    username: system:serviceaccount:kyverno:kyverno-reports-controller
+    object:
+      apiVersion: reports.kyverno.io/v1
+      kind: EphemeralReport
+      metadata: &report
+        name: recorded
+        namespace: tenants-alpha
+      spec:
+        results: [{result: pass}]
+    oldObject:
+      apiVersion: reports.kyverno.io/v1
+      kind: EphemeralReport
+      metadata: *report
+      spec:
+        results: []
+    calls: false
+    skippedBy: kyvernos-kinds-but-its-reports
