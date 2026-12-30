@@ -174,7 +174,7 @@ DIRECTORY_OWNERS = (
     ),
     DirectoryOwner(
         appset="argo-workflows-crds.yaml",
-        source=("https://github.com/argoproj/argo-workflows", "v4.1.7", "manifests/base/crds/full"),
+        source=("https://github.com/argoproj/argo-workflows", "v4.1.8", "manifests/base/crds/full"),
         objects=tuple(
             f"CustomResourceDefinition/{plural}.argoproj.io"
             for plural in (

@@ -265,8 +265,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         version_lock={
             "appset": "addons-argo-workflows.yaml",
             "chart": "argo-workflows",
-            "chart_version": "2.0.22",
-            "app_version": "v4.1.7",
+            "chart_version": "2.0.23",
+            "app_version": "v4.1.8",
         },
     ),
     # The other Gateway API users are controllers, not consumers: gateway-helm
