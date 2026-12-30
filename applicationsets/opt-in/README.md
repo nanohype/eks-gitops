@@ -14,7 +14,7 @@ that can never generate, sitting permanently `ErrorOccurred` and dragging
 | ApplicationSet | Requires |
 |---|---|
 | `clusters-appset.yaml` | The private clusters repo over SSH, **and the hub cluster** — it applies eks-fleet `Cluster` CRs, which only exist where the Cluster API + Crossplane run. On a workload/spoke cluster it can never be correct. |
-| `apps-tenants.yaml` | One `Platform` per tenant app, named for the app, plus read access to each app's source repo. The template sets `project: {{ .app }}`, the `AppProject` the operator writes for that `Platform`. |
+| `apps-tenants.yaml` | One `Platform` per tenant app, named for the app and on the `namespace` isolation tier, plus read access to each app's source repo. The template sets `project: {{ .app }}`, the `AppProject` the operator writes for that `Platform`, and sends the app to the host cluster, which the project of a `Platform` on the `vcluster` tier refuses. |
 
 The tenant boundary appset is not one of these — it ships in the default path at
 [`../portal-tenants.yaml`](../portal-tenants.yaml). It reads its repo URL from a

@@ -383,8 +383,8 @@ spec:
 #   legacy  operator@sha256:06a46523… (vi-signed, vi-signed-with-sidecar, the
 #           app container of vi-branch-signed-init) and fab@sha256:9e415943…
 #           (vi-branch-signed, the init container of vi-branch-signed-init)
-#   bundle  operator@sha256:be3bf90a… (vi-bundle-signed-operator), the same
-#           image by its tag operator:0.8.3 (vi-tag-only), and
+#   bundle  operator@sha256:899cdddf… (vi-bundle-signed-operator), the same
+#           image by its tag operator:0.8.4 (vi-tag-only), and
 #           eval-runner@sha256:572fd621… (vi-bundle-signed-eval-runner)
 #
 # The identity refusals, vi-branch-signed and vi-branch-signed-init, are
@@ -468,7 +468,7 @@ spec:
     runAsNonRoot: true
   containers:
     - name: app
-      image: ghcr.io/nanohype/eks-agent-platform/operator@sha256:be3bf90a0116d53056987090eeb4ba0c15e9dbdc47d7880c1e0c698fc9d9916a
+      image: ghcr.io/nanohype/eks-agent-platform/operator@sha256:899cdddfa4e0563e85876f7f5822d8cbcdfc3d995180c46501be8305d1ba9fe5
 ---
 # An eval-runner release in the same bundle format. The operator chart's
 # WorkflowTemplate runs eval-runner in step pods in the eval-runner namespace,
@@ -502,7 +502,7 @@ spec:
     runAsNonRoot: true
   containers:
     - name: app
-      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.3
+      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.4
 ---
 # Signed by the org, from ci.yml on a branch push. The subject regex admits only
 # release.ya?ml on refs/tags, so this fails the signature validation.

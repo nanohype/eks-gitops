@@ -20,7 +20,7 @@ metadata:
 spec:
   initContainers:
     - name: init
-      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.3
+      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.4
   containers:
     - name: manager
-      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.3
+      image: ghcr.io/nanohype/eks-agent-platform/operator:0.8.4
