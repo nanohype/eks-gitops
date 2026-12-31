@@ -509,7 +509,7 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   run can rewrite another Platform's score. The per-Platform role separates
   Platforms inside the bucket and nowhere on the Kubernetes side.
 
-## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`, `policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml`, `policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml`)
+## 7. Multi-tenancy  (`catalog/druid/chart/templates/role.yaml`, `policies/kyverno/networking/base/restrict-tenant-network-policies.yaml`, `policies/kyverno/networking/base/restrict-gateway-proxy-labels.yaml`, `policies/kyverno/identity/base/restrict-tenant-token-secrets.yaml`, `policies/kyverno/identity/base/restrict-tenant-pod-service-accounts.yaml`, `policies/kyverno/identity/base/restrict-tenant-role-bindings.yaml`, `policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml`, `policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml`)
 
 - **Elevation of privilege / cross-tenant reach** — one tenant reaching another's
   workloads. Mitigated: each tenant deploy is expected to land in its own
@@ -831,6 +831,45 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   kinds is written in a tenant namespace, once Kyverno has registered the
   condition on the policy's own webhook (`docs/runbooks/troubleshooting.md`,
   item 11).
+- **Tampering — the labels that say whose a namespace is.** The operator labels
+  every namespace it creates for a tenant: that it is a tenant's, which
+  Platform, tenant, team, persona and environment it is for, and the Pod Security
+  level its pods are held to. They are the operator's record of the tenant, so
+  the operator alone changes them. Mitigated: a ValidatingPolicy denies, on every
+  environment, an update that adds, changes or removes one of them on a namespace
+  carrying the operator's tenant labels, from anyone but the operator
+  (`policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml:"- name: changes-the-operators-labels"`).
+  The three Pod Security version labels, which the operator leaves unset, are
+  held with them: nobody else sets or changes one, and anyone may take one off.
+  A write to a namespace's status or finalize subresource carries its labels as
+  well, so the policy matches those writes too
+  (`policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml:"resources: [namespaces, namespaces/status, namespaces/finalize]"`).
+  It matches updates alone, so creating and deleting a namespace never reach it.
+  An update that leaves all of these labels as they were is skipped in a match
+  condition, whoever makes it: Argo CD's own label and tracking annotation, a
+  team's label, and what the namespace controller and the garbage collector write
+  while a namespace is deleted. The match-condition tests run the policy through
+  the API server's own webhook matcher on distinct old and new objects, over
+  every label the policy holds, as the operator, another ServiceAccount of its
+  namespace, Argo CD's application controller, Kubernetes' controllers, an
+  administrator and two ServiceAccounts of the tenant's namespace, and hold what
+  its refusal says
+  (`policies/kyverno/tests/tenant-namespace-labels/match-conditions.yaml`). The
+  Kyverno suite shows a create and a delete left out
+  (`policies/kyverno/tests/tenant-namespace-labels/created-and-deleted/`).
+- **Residual** — the policy rewrites nothing already there. The operator puts
+  its own labels back on its next pass. It neither sets a Pod Security version
+  label nor takes one off, so one that is there when it labels the namespace, or
+  when the policy lands, stays until somebody takes it off, as anyone may
+  (`docs/runbooks/troubleshooting.md`, item 16). The labels are named one by one,
+  so one that a later operator release adds goes into the policy with that
+  release. The operator is named by username, as the fence's writers are: a
+  release that renames its ServiceAccount moves the policy with it, or has its
+  own changes to the labels refused. The two tenant labels alone make a namespace
+  a tenant's here, whether or not a Platform has it. While Kyverno cannot answer,
+  only the operator changes the labels, and every other update of the namespace
+  goes on, once Kyverno has registered the conditions on the policy's own webhook
+  (`docs/runbooks/troubleshooting.md`, item 11).
 
 ## 8. Denial of service / availability  (`catalog/druid/`)
 

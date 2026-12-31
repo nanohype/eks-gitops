@@ -5,6 +5,7 @@ resources:
   - ../../base
 
 # No per-environment patch. These policies hold whose identity an agent-platform
-# tenant's namespace may act with, a boundary rather than a practice, so they
+# tenant's namespace may act with, who sets Kyverno policy there and who changes
+# the labels that say whose it is: a boundary rather than a practice, so they
 # deny on every environment where the best-practice and pod-security groups
 # audit in development, and are identical on every cluster.

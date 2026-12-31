@@ -1,0 +1,34 @@
+# Two namespaces labelled as the eks-agent-platform operator labels a tenant's.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenants-created
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+    app.kubernetes.io/component: tenant
+    app.kubernetes.io/part-of: eks-agent-platform
+    agents.nanohype.dev/platform: created
+    agents.nanohype.dev/tenant: acme
+    agents.nanohype.dev/persona: eng
+    platform.nanohype.dev/team: acme
+    platform.nanohype.dev/environment: production
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenants-deleted
+  labels:
+    app.kubernetes.io/managed-by: eks-agent-platform
+    app.kubernetes.io/component: tenant
+    app.kubernetes.io/part-of: eks-agent-platform
+    agents.nanohype.dev/platform: deleted
+    agents.nanohype.dev/tenant: acme
+    agents.nanohype.dev/persona: eng
+    platform.nanohype.dev/team: acme
+    platform.nanohype.dev/environment: production
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -41,8 +41,9 @@ spec:
                   path: policies/kyverno/networking
                   syncWave: "23"
                 # Whose identity an agent-platform tenant's namespace may act
-                # with. Validate-only, like the first three, so it shares the
-                # last wave.
+                # with, who sets Kyverno policy there and who changes the labels
+                # that say whose it is. Validate-only, like the first three, so it
+                # shares the last wave.
                 - appName: kyverno-identity
                   path: policies/kyverno/identity
                   syncWave: "23"

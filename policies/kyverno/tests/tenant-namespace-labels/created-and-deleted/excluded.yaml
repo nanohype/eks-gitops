@@ -1,0 +1,8 @@
+# The pairs this test asserts its policy does not evaluate. The CLI prints such
+# a row as a pass with the reason Excluded, whatever it expects, so
+# scripts/kyverno-test.sh holds each pair listed here to being excluded: one the
+# policy evaluated, or one no row printed, fails the run.
+- policy: restrict-tenant-namespace-labels
+  resource: v1/Namespace/tenants-created
+- policy: restrict-tenant-namespace-labels
+  resource: v1/Namespace/tenants-deleted
