@@ -389,6 +389,23 @@ run nonzero "alert-severity-routes: a route to a contact point nobody declares" 
   ./scripts/check-alert-severity-routes.py
 res $F
 
+# The other field the CRD takes. The tree renders and matches the same labels,
+# and Grafana refuses it whole, because the operator sends these as objects and
+# its API reads strings.
+F=dashboards/base/alerting/notification-policy.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('        object_matchers:\n          - [severity, "=", ticket]\n',
+            '        matchers:\n          - {name: severity, value: ticket, isEqual: true, isRegex: false}\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   wrote one route with matchers, which Grafana refuses")
+PY
+run nonzero "alert-severity-routes: a route written with matchers" \
+  ./scripts/check-alert-severity-routes.py
+res $F
+
 # The routing tree stops being delivered without moving, being edited, or
 # failing to render. Every earlier check here still passes on this tree: the
 # rules are labelled, the routes match, the contact points are declared. What a

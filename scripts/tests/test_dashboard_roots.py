@@ -485,5 +485,15 @@ class TheShippedRoots(unittest.TestCase):
         )
 
 
+class TheRenderIsReadAsKubernetesReadsIt(unittest.TestCase):
+    """Loading the module is what does it, for every gate that reads a render."""
+
+    def test_a_plain_equals_is_a_string(self):
+        """kustomize writes a matcher's operator unquoted, and PyYAML stops at it."""
+        self.assertEqual(
+            yaml.safe_load("- - severity\n  - =\n  - page\n"), [["severity", "=", "page"]]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -75,7 +75,7 @@ def policy(route, name="routes"):
 
 
 def exact(key, value):
-    return {"name": key, "value": value, "isEqual": True, "isRegex": False}
+    return [key, "=", value]
 
 
 def runs_kustomize_build(source: str) -> bool:
@@ -149,8 +149,8 @@ class PlantedAlerting:
         {
             "receiver": "low",
             "routes": [
-                {"receiver": "urgent", "matchers": [exact("severity", "page")]},
-                {"receiver": "low", "matchers": [exact("severity", "ticket")]},
+                {"receiver": "urgent", "object_matchers": [exact("severity", "page")]},
+                {"receiver": "low", "object_matchers": [exact("severity", "ticket")]},
             ],
         }
     )
@@ -230,6 +230,55 @@ class TheVerdict(PlantedAlerting, unittest.TestCase):
         )
         self.assertEqual(rc, 1)
         self.assertIn("matches on no label at all", out)
+
+    def through(self, route):
+        """main() over the healthy catalog with its ticket route replaced."""
+        _, *rest = self.healthy()
+        paging = {"receiver": "urgent", "object_matchers": [exact("severity", "page")]}
+        return self.verdict(policy({"receiver": "low", "routes": [paging, route]}), *rest)
+
+    def test_a_route_written_with_matchers_is_reported(self):
+        """The CRD takes it, it renders, and Grafana refuses the whole tree over
+        it, the routes it could read with the rest."""
+        written = [{"name": "severity", "value": "ticket", "isEqual": True, "isRegex": False}]
+        rc, out = self.through({"receiver": "low", "matchers": written})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("applies none of it", out)
+        self.assertIn("the route to 'low' is written with `matchers`", out)
+        self.assertNotIn("the route to 'urgent'", out)
+
+    def test_matchers_beside_object_matchers_is_reported(self):
+        """The readable half does not save it: the tree is refused whole."""
+        rc, out = self.through(
+            {"receiver": "low", "object_matchers": [exact("severity", "ticket")], "matchers": []}
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the route to 'low' is written with `matchers`", out)
+
+    def test_a_matcher_grafana_does_not_read_is_reported(self):
+        for entry in (
+            ["severity", "ticket"],
+            ["severity", "==", "ticket"],
+            ["severity", "=", 3],
+            'severity="ticket"',
+        ):
+            with self.subTest(entry=entry):
+                rc, out = self.through({"receiver": "low", "object_matchers": [entry]})
+                self.assertEqual(rc, 1, out)
+                self.assertIn("applies none of it", out)
+                self.assertIn(f"the route to 'low' matches on {entry!r}", out)
+
+    def test_a_matcher_refused_below_the_first_level_is_reported(self):
+        nested = {"receiver": "low", "matchers": []}
+        rc, out = self.through(
+            {
+                "receiver": "low",
+                "object_matchers": [exact("severity", "ticket")],
+                "routes": [nested],
+            }
+        )
+        self.assertEqual(rc, 1, out)
+        self.assertIn("over 1 matcher(s)", out)
 
     def test_a_route_to_an_undeclared_receiver_is_reported(self):
         rc, out = self.verdict(
@@ -480,7 +529,7 @@ class TheKeysComeFromThePolicy(unittest.TestCase):
         keys = gate.routing_keys(
             {
                 "receiver": "r",
-                "routes": [{"receiver": "r", "matchers": [exact("team", "platform")]}],
+                "routes": [{"receiver": "r", "object_matchers": [exact("team", "platform")]}],
             }
         )
         self.assertEqual(keys, {"team"})
@@ -490,11 +539,13 @@ class TheKeysComeFromThePolicy(unittest.TestCase):
             {
                 "receiver": "r",
                 "routes": [
-                    {"receiver": "a", "matchers": [exact("severity", "page")]},
+                    {"receiver": "a", "object_matchers": [exact("severity", "page")]},
                     {
                         "receiver": "b",
-                        "matchers": [exact("team", "platform")],
-                        "routes": [{"receiver": "c", "matchers": [exact("region", "us-west-2")]}],
+                        "object_matchers": [exact("team", "platform")],
+                        "routes": [
+                            {"receiver": "c", "object_matchers": [exact("region", "us-west-2")]}
+                        ],
                     },
                 ],
             }
@@ -510,8 +561,10 @@ class TheKeysComeFromThePolicy(unittest.TestCase):
             "routes": [
                 {
                     "receiver": "a",
-                    "matchers": [exact("severity", "page")],
-                    "routes": [{"receiver": "deep", "matchers": [exact("severity", "urgent")]}],
+                    "object_matchers": [exact("severity", "page")],
+                    "routes": [
+                        {"receiver": "deep", "object_matchers": [exact("severity", "urgent")]}
+                    ],
                 }
             ],
         }
@@ -522,12 +575,19 @@ class TheKeysComeFromThePolicy(unittest.TestCase):
         """Deciding which values a pattern admits means running the pattern, and
         a gate reporting a value as routed because it looked like it might match
         would be asserting the thing it exists to check."""
-        node = {
-            "receiver": "r",
-            "matchers": [{"name": "severity", "value": "page|ticket", "isRegex": True}],
-        }
+        node = {"receiver": "r", "object_matchers": [["severity", "=~", "page|ticket"]]}
         self.assertEqual(gate.routing_keys(node), {"severity"})
         self.assertEqual(gate.matcher_pairs(node), [])
+
+    def test_a_negated_matcher_decides_and_vouches_for_nothing(self):
+        """`service != falco` on the page's route takes Falco's pages off it, so
+        a tree that negates a label fails on every rule carrying it."""
+        for operator in ("!=", "!~"):
+            with self.subTest(operator=operator):
+                node = {"receiver": "r", "object_matchers": [["service", operator, "falco"]]}
+                self.assertEqual(gate.refused_matchers(node), [])
+                self.assertEqual(gate.routing_keys(node), {"service"})
+                self.assertEqual(gate.matcher_pairs(node), [])
 
 
 class TheShippedCatalogRoutes(unittest.TestCase):
