@@ -167,7 +167,19 @@ either.**
 **To add a model** you must touch **both**: add the `modelId` to
 `Platform.spec.identity.allowedModels`, then add a `ModelGateway` route for it.
 Adding only a route leaves the model IAM-denied; adding only the allowlist entry
-leaves callers with no route to select it.
+leaves callers with no route to select it. State `modelSource` and `task` on the
+route even at their defaults: Argo CD compares the route list whole, so a default
+the API server fills in reads as drift.
+
+**Each chat route also carries a Bedrock guardrail:** the route's `guardrailRef`,
+else the gateway's `defaultGuardrailRef`, else the one landing-zone publishes for
+the environment. A ref names the guardrail by id or ARN, and by a numbered
+`version`. A stored ref without a version is not passed over for the next one: its
+route is served with no guardrail. Bedrock applies no inline guardrail to an
+embedding or an imported model, so declare `task: embeddings` on a route to an
+embedding model, and on no other: it takes a chat model's guardrail off. The
+gateway's `GuardrailUnenforced` condition names every route served without a
+guardrail, and why.
 
 ## Quick status reference
 

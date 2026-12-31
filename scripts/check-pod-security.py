@@ -123,15 +123,7 @@ CREATE_NAMESPACE = "CreateNamespace=true"
 # with why this catalog cannot pin it. A missing -version label is read as the
 # API server reads one, as "latest". An entry for a namespace nothing ships, or
 # whose labels now pin their versions, fails the gate.
-FLOATING_VERSION = {
-    "eval-runner": (
-        "The eks-agent-platform operator chart ships this Namespace with its Pod "
-        "Security labels written into the template (templates/eval-runtime/"
-        "namespace.yaml, chart 0.7.6): enforce, warn and audit at restricted, no "
-        "-version labels, and no value that adds them. Pinning them is a change "
-        "to that chart."
-    ),
-}
+FLOATING_VERSION: dict[str, str] = {}
 LATEST = "latest"
 VERSION_LABELS = tuple(f"{LABEL_PREFIX}{mode}-version" for mode in MODES)
 

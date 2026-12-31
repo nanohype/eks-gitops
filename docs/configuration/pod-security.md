@@ -34,7 +34,7 @@ kube-system is EKS's own namespace, not one this catalog creates, so it stays as
 - **A namespace whose Namespace object the catalog ships** has its labels set on that object, and by nothing else:
   - grafana-operator, in `dashboards/base/namespace.yaml`;
   - cilium-secrets, through Cilium's `secretsNamespaceLabels`;
-  - eval-runner, by the operator chart.
+  - eval-runner, by the operator chart, whose `evalRuntime.podSecurity.version` pins its version.
 
   ArgoCD applies every Application's objects with one field manager, `argocd-controller`, and tracks a shipped Namespace by an annotation. An Application writing the same namespace's metadata through `managedNamespaceMetadata` applies it without that annotation, under the same manager, so each such sync would strip it.
 
@@ -45,9 +45,9 @@ When several Applications write one namespace, they write identical labels. Unde
 The `-version` labels pin `v1.36`, the Kubernetes minor landing-zone's clusters run. A cluster upgrade therefore does not change what is enforced until this repository moves the pin. To move it:
 
 1. Move `k8s.io/pod-security-admission` in `scripts/podsecurity/go.mod` to at least the new minor. The gate refuses a pin newer than the checks it runs.
-2. Change every `-version` label in one commit.
+2. Change every `-version` label in one commit, and with them `evalRuntime.podSecurity.version` in `addons/ai-platform/operator/values.yaml`, which the operator chart writes onto eval-runner's.
 
-The operator chart's eval-runner labels carry no version, so they follow the cluster. The gate lists that namespace in `FLOATING_VERSION`, with the reason. Pinning it is a change to the operator chart.
+A namespace whose labels this catalog cannot pin goes in the gate's `FLOATING_VERSION`, with the reason. None is there.
 
 ## The gate
 

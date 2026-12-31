@@ -389,12 +389,10 @@ customResourceState:
         # the same PromQL against the same data. That is the design's whole
         # premise: one evaluator, two consumers.
         #
-        # Load-bearing rather than a nicety: the operator's own /metrics endpoint
-        # is not scraped on this stack (the chart gates its pod-scrape
-        # annotations on metrics.secure being false, and it defaults true), so
-        # agents_slo_* never reaches the metric store. Without this projection an
-        # alert on the burn-rate loop has nothing to read and — with
-        # noDataState: OK — sits silently green forever.
+        # Load-bearing rather than a nicety: every alert on the burn-rate loop
+        # reads this projection, not the agents_slo_* gauges the operator exports.
+        # Without it those alerts have nothing to read and — with
+        # noDataState: OK — sit silently green forever.
         - groupVersionKind:
             group: governance.nanohype.dev
             version: v1alpha1
