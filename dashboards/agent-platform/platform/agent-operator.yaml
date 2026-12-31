@@ -1,4 +1,4 @@
-# eks-agent-platform — operator (reconcile RED + latency SLO)
+# eks-agent-platform — operator (reconcile RED, and the latency and error SLOs)
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
 metadata:
@@ -31,7 +31,7 @@ spec:
           "datasource": "managed-prometheus",
           "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 4, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.99 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30d])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30d])), 0.001)" }
+            { "expr": "sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30d])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30d])) > 0)", "instant": true }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 0, "y": 1 }
         },
@@ -41,7 +41,7 @@ spec:
           "datasource": "managed-prometheus",
           "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "green", "value": 0.5 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "clamp_min(1 - ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30d])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30d])), 0.001))) / 0.01), 0)" }
+            { "expr": "clamp_min(1 - ((1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[30d])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[30d])) > 0))) / 0.01), 0)", "instant": true }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 6, "y": 1 }
         },
@@ -52,7 +52,7 @@ spec:
           "description": "Latency-budget burn over 1h. Pages at 14.4x (2% of budget in 1h).",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 14.4 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "(1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1h])), 0.001))) / 0.01" }
+            { "expr": "(1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[1h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[1h])) > 0))) / 0.01", "instant": true }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 12, "y": 1 }
         },
@@ -63,14 +63,61 @@ spec:
           "description": "Latency-budget burn over 6h. Pages at 6x (5% of budget in 6h).",
           "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 6 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "(1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / clamp_min(sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])), 0.001))) / 0.01" }
+            { "expr": "(1 - (sum(rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\",le=\"1\"}[6h])) / (sum(rate(controller_runtime_reconcile_time_seconds_count{namespace=\"eks-agent-platform\"}[6h])) > 0))) / 0.01", "instant": true }
           ],
           "gridPos": { "h": 5, "w": 6, "x": 18, "y": 1 }
         },
         {
           "type": "row",
-          "title": "Reconcile RED (per controller)",
+          "title": "Reconcile error SLO & error budget (99% of each controller's reconciles succeed / 30d)",
           "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 }
+        },
+        {
+          "type": "stat",
+          "title": "Reconciles without error, worst controller (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 4, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.99 } ] } }, "overrides": [] },
+          "targets": [
+            { "expr": "1 - max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[30d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[30d])) > 0))", "instant": true }
+          ],
+          "gridPos": { "h": 5, "w": 6, "x": 0, "y": 7 }
+        },
+        {
+          "type": "gauge",
+          "title": "Reconcile-error budget remaining, worst controller (30d)",
+          "datasource": "managed-prometheus",
+          "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "green", "value": 0.5 } ] } }, "overrides": [] },
+          "targets": [
+            { "expr": "clamp_min(1 - (max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[30d])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[30d])) > 0)) / 0.01), 0)", "instant": true }
+          ],
+          "gridPos": { "h": 5, "w": 6, "x": 6, "y": 7 }
+        },
+        {
+          "type": "stat",
+          "title": "Reconcile-error fast burn, worst controller (1h)",
+          "datasource": "managed-prometheus",
+          "description": "Error-budget burn over 1h, the worst of all controllers. OperatorReconcilesFailing pages for the operator failing now: for 26 minutes, Platforms at 14.4x over five minutes, or Platforms or ModelGateways with errors and at most one pass in seven. The other controllers open tickets.",
+          "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 14.4 } ] } }, "overrides": [] },
+          "targets": [
+            { "expr": "max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[1h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[1h])) > 0)) / 0.01", "instant": true }
+          ],
+          "gridPos": { "h": 5, "w": 6, "x": 12, "y": 7 }
+        },
+        {
+          "type": "stat",
+          "title": "Reconcile-error slow burn, worst controller (6h)",
+          "datasource": "managed-prometheus",
+          "description": "Error-budget burn over 6h, the worst of all controllers. Platforms page at 6x (5% of budget in 6h) while some still pass; the other controllers open tickets.",
+          "fieldConfig": { "defaults": { "unit": "none", "decimals": 1, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 6 } ] } }, "overrides": [] },
+          "targets": [
+            { "expr": "max(sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[6h])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[6h])) > 0)) / 0.01", "instant": true }
+          ],
+          "gridPos": { "h": 5, "w": 6, "x": 18, "y": 7 }
+        },
+        {
+          "type": "row",
+          "title": "Reconcile RED (per controller)",
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 12 }
         },
         {
           "type": "timeseries",
@@ -80,17 +127,17 @@ spec:
           "targets": [
             { "expr": "sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m]))", "legendFormat": "{{controller}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 7 }
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 13 }
         },
         {
           "type": "timeseries",
           "title": "Reconcile error rate by controller",
           "datasource": "managed-prometheus",
-          "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.05 } ] } }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "custom": { "thresholdsStyle": { "mode": "line" } }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.01 } ] } }, "overrides": [] },
           "targets": [
-            { "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / clamp_min(sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])), 0.001)", "legendFormat": "{{controller}}" }
+            { "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{namespace=\"eks-agent-platform\"}[5m])) / (sum by (controller) (rate(controller_runtime_reconcile_total{namespace=\"eks-agent-platform\"}[5m])) > 0)", "legendFormat": "{{controller}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 }
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 13 }
         },
         {
           "type": "timeseries",
@@ -102,7 +149,7 @@ spec:
             { "expr": "histogram_quantile(0.95, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\"}[5m])))", "legendFormat": "p95" },
             { "expr": "histogram_quantile(0.99, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\"}[5m])))", "legendFormat": "p99" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 }
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 20 }
         },
         {
           "type": "timeseries",
@@ -112,12 +159,12 @@ spec:
           "targets": [
             { "expr": "histogram_quantile(0.99, sum by (le, controller) (rate(controller_runtime_reconcile_time_seconds_bucket{namespace=\"eks-agent-platform\"}[5m])))", "legendFormat": "{{controller}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 }
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 20 }
         },
         {
           "type": "row",
           "title": "Work queue & workers (saturation)",
-          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 }
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 }
         },
         {
           "type": "timeseries",
@@ -127,7 +174,7 @@ spec:
           "targets": [
             { "expr": "sum by (name) (workqueue_depth{namespace=\"eks-agent-platform\"})", "legendFormat": "{{name}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 22 }
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 28 }
         },
         {
           "type": "timeseries",
@@ -137,7 +184,7 @@ spec:
           "targets": [
             { "expr": "sum by (name) (rate(workqueue_adds_total{namespace=\"eks-agent-platform\"}[5m]))", "legendFormat": "{{name}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 22 }
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 28 }
         },
         {
           "type": "timeseries",
@@ -147,7 +194,7 @@ spec:
           "targets": [
             { "expr": "histogram_quantile(0.95, sum by (le, name) (rate(workqueue_queue_duration_seconds_bucket{namespace=\"eks-agent-platform\"}[5m])))", "legendFormat": "{{name}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 29 }
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 35 }
         },
         {
           "type": "timeseries",
@@ -157,12 +204,12 @@ spec:
           "targets": [
             { "expr": "sum by (controller) (controller_runtime_active_workers{namespace=\"eks-agent-platform\"})", "legendFormat": "{{controller}}" }
           ],
-          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 29 }
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 35 }
         },
         {
           "type": "row",
           "title": "Reconciled fleet (CR state)",
-          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 36 }
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 42 }
         },
         {
           "type": "stat",
@@ -173,7 +220,7 @@ spec:
           "targets": [
             { "expr": "count(kube_customresource_status_phase{customresource_kind=\"Platform\",customresource_phase=\"Ready\"} == 1) / clamp_min(count(kube_customresource_status_phase{customresource_kind=\"Platform\"}), 1)" }
           ],
-          "gridPos": { "h": 7, "w": 8, "x": 0, "y": 37 }
+          "gridPos": { "h": 7, "w": 8, "x": 0, "y": 43 }
         },
         {
           "type": "timeseries",
@@ -183,7 +230,7 @@ spec:
           "targets": [
             { "expr": "sum by (customresource_kind, customresource_phase) (kube_customresource_status_phase == 1)", "legendFormat": "{{customresource_kind}} / {{customresource_phase}}" }
           ],
-          "gridPos": { "h": 7, "w": 16, "x": 8, "y": 37 }
+          "gridPos": { "h": 7, "w": 16, "x": 8, "y": 43 }
         }
       ]
     }
