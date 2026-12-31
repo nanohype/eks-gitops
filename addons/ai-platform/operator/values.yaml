@@ -13,6 +13,34 @@
 # egress to the kube-apiserver uses a Cilium reserved identity that a vanilla
 # Kubernetes NetworkPolicy cannot match, so leave it on cilium.
 
+# Who may scrape metrics here: the OpenTelemetry Collector's node agent
+# (addons/observability/otel-agent), the one scraper this catalog runs. Both
+# lists name its pods by every label its DaemonSet selects them by, and replace
+# the chart's default, the monitoring namespace, where nothing scrapes. No gate
+# reads these lists. Falco's CiliumNetworkPolicy (addons/security/falco-resources)
+# names the agent by the same labels, and scripts/check-cilium-policies.py fails
+# there when the DaemonSet stops carrying one: change them here too.
+networkPolicy:
+  # The operator's own metrics port, which the agent's eks-agent-platform-operator
+  # job reads.
+  metricsScrapers:
+    - namespace: otel-agent
+      podLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        app.kubernetes.io/instance: otel-agent
+        component: agent-collector
+  # The pods in every Platform's namespace, on 19001, the port each ModelGateway's
+  # Envoy proxy serves its metrics on. Whatever port a tenant opens to the agent
+  # itself, its kubernetes-pods job reads only the pods there that carry Envoy
+  # Gateway's proxy labels.
+  tenantMetricsScrapers:
+    - namespace: otel-agent
+      podLabels:
+        app.kubernetes.io/name: opentelemetry-collector
+        app.kubernetes.io/instance: otel-agent
+        component: agent-collector
+      ports: [19001]
+
 # The operator's own runtime, folded into the chart (0.2.0+). Enabled on every
 # agent-platform cluster (matches the chart default; set explicitly so the
 # deployment intent is visible at the gitops layer).
@@ -35,3 +63,7 @@
 # and work; the PrometheusRule duplicated them against a ruler that does not.
 evalRuntime:
   enabled: true
+  # The Pod Security version the eval-runner namespace's labels pin, the one every
+  # namespace this catalog creates pins: docs/configuration/pod-security.md.
+  podSecurity:
+    version: v1.36

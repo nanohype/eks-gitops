@@ -62,14 +62,21 @@ metadata:
 spec:
   platformRef:
     name: ops
+  # Each route states modelSource and task at the CRD's own defaults. Argo CD
+  # compares the list whole, so a default the API server fills in reads as drift
+  # that no sync settles.
   routes:
     - name: reason
+      modelSource: foundation
       modelFamily: anthropic
       modelId: us.anthropic.claude-sonnet-5
+      task: chat
       rateLimit: 60
     - name: cheap
+      modelSource: foundation
       modelFamily: anthropic
       modelId: us.anthropic.claude-haiku-4-5-20251001-v1:0
+      task: chat
       rateLimit: 120
 ---
 # NO AgentFleet, and no EvalSuite over one.

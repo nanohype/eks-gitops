@@ -746,8 +746,8 @@ def m_ai_config(root):
     return _sub(
         root,
         "addons/ai-platform/agent-platform/base/platform.yaml",
-        "    - name: reason\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-sonnet-5",
-        f"    - name: {MARKER}\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-opus-5",
+        "    - name: reason\n      modelSource: foundation\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-sonnet-5",
+        f"    - name: {MARKER}\n      modelSource: foundation\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-opus-5",
         marker=f"name: {MARKER}",
     )
 

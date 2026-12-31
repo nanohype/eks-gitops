@@ -61,8 +61,8 @@ spec:
     #    If the operator scrape stops, this rule reads no data and stays OK;
     #    agent-operator.yaml's OperatorMetricsAbsent pages for that instead.
     #
-    #    derived_from: eks-agent-platform at operator-v0.7.2, the operator the
-    #      pinned chart 0.7.6 runs: operators/internal/controller/metrics.go
+    #    derived_from: eks-agent-platform at operator-v0.8.4, the operator the
+    #      pinned chart 0.8.19 runs: operators/internal/controller/metrics.go
     #      (the counter and its namespace, budgetpolicy and platform labels), and
     #      its increments in budget_controller.go and budget_reconcile.go.
     - uid: agent-platform-budget-spend-unreadable
