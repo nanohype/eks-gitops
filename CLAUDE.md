@@ -88,7 +88,7 @@ See `docs/configuration/adding-addons.md` for full guide.
 
 ### Adding a new policy
 1. Create policy YAML in `policies/kyverno/<group>/base/`
-2. Add to base kustomization.yaml resources list
+2. Add to base kustomization.yaml resources list: `task validate:policy-validity` fails a policy file that an environment it is for does not render
 3. Overlay patches set `validationActions` per environment (`[Audit]` development, `[Deny]` staging/production)
 
 A policy that holds a boundary rather than a practice, who may write something rather than how a
@@ -127,6 +127,7 @@ task validate:cilium-policies      # Every CiliumNetworkPolicy the catalog write
 task validate:node-images          # Every EC2NodeClass the fleet renders boots a pinned Bottlerocket release, one per environment, none newer than the environment before it
 task validate:label-values         # Every k8s label value satisfies the API server's grammar
 task validate:policy-admission     # Prove no addon is denied by the Deny-tier Kyverno policies (+ exclusion-list parity, the networking and identity groups' boundary policies denying on every tier, and no Kyverno setting admitting unread a write a policy judges)
+task validate:policy-validity      # Every rendered policy overlay is one Kyverno will accept, and every policy file is rendered for each environment it is for
 task validate:pod-security         # Every namespace the catalog creates enforces a Pod Security level, and every rendered pod is admitted at it
 task validate:match-conditions     # Each tested policy's match conditions, run as the API server runs a webhook's, decide the distinct old and new objects its match-conditions.yaml names as it says
 task validate:druid-runtime        # The catalog's Druid chart renders what Druid needs to run: whole properties lines, numbers where Druid binds one, the peon log container, the root log level, TLS hosts
