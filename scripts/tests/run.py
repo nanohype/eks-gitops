@@ -78,8 +78,8 @@ EXPECTED = (
     # still satisfy, and hold the trusted subject expression to a corpus.
     "test_image_verification",
     # What the policy-validity gate reads out of `kyverno apply`, which exits 0
-    # over a policy it discarded, and the digest pin it holds every rendered
-    # ImageValidatingPolicy to.
+    # over a policy it discarded, the digest pin it holds every rendered
+    # ImageValidatingPolicy to, and the overlays it holds every policy file to.
     "test_policy_validity",
     "test_platform_crs",
     "test_dashboards",

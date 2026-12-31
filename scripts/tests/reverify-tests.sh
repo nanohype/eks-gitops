@@ -5515,6 +5515,151 @@ rejects "rejections: read a CEL compile failure as a clean load" test_policy_val
   test_a_cel_expression_that_does_not_compile
 res $F
 
+# The policy files, held to what each environment's overlays render from them.
+# Neither kustomize nor Kyverno says a word about a file left out.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if without:", "if False:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: pass one no overlay renders" test_policy_validity \
+  test_a_file_no_kustomization_lists
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("in (CEL_GROUP, LEGACY_GROUP) else", "in (CEL_GROUP,) else", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: pass one that holds a retired kind" test_policy_validity \
+  test_a_file_no_kustomization_lists
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if "items" in node:', "if False:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: count a List as one policy at most" test_policy_validity \
+  test_the_policies_in_a_list_count_one_by_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if rendered[env][path] < held]", "if not rendered[env][path]]", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: pass one that renders some of its policies" test_policy_validity \
+  test_a_policy_an_overlay_deletes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if rendered[env][path] < held]", "if rendered[ENVS[-1]][path] < held]", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: hold every environment to what production renders" test_policy_validity \
+  test_a_copy_that_only_some_overlays_take_in
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("for env in own or ENVS if", "for env in ENVS if", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: want one overlay's own policy in every environment" test_policy_validity \
+  test_a_policy_for_one_environment_is_a_file_of_its_overlay
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if o.name in ENVS and path.is_relative_to(o)]", "if path.is_relative_to(o)]", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: read any overlay directory as an environment" test_policy_validity \
+  test_an_overlay_directory_that_names_no_environment_is_for_them_all
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if not any(docs):", "if False:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: pass one that holds nothing" test_policy_validity \
+  test_a_file_that_holds_nothing
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if not policy_files:", "if False:", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: pass a tree that holds none" test_policy_validity \
+  test_a_tree_with_no_policy_file_is_not_a_clean_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if build.returncode != 0:\n        print(", "    if False:\n        print(", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: read a build that names no file as one that renders none" test_policy_validity \
+  test_a_kustomize_that_cannot_name_the_files_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("pathlib.Path(td).resolve())", "pathlib.Path(td))", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "policy files: count the way up from a linked temporary directory" test_policy_validity \
+  test_a_temporary_directory_behind_a_link
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("if group / env not in overlays]", "if env not in {o.name for o in overlays}]", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "overlays: pass a group without an environment another group has" test_policy_validity \
+  test_an_environment_with_no_overlay_fails
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if not failures:\n", "        if True:\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "overlays: report what one that does not build leaves out" test_policy_validity \
+  test_an_overlay_that_does_not_build_is_the_only_finding
+res $F
+
 # Every verdict on the image-verification path is decided in scripts/verdicts.py
 # and acted on by the shell gate that asked. A reverted verdict is named by the
 # unit test holding it and by the gate test whose run it changes; a reverted
