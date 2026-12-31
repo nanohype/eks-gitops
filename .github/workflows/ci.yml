@@ -396,6 +396,13 @@ jobs:
       - name: Every alert severity routes to a declared contact point
         run: ./scripts/check-alert-severity-routes.py
 
+      # A floor under a rate replaces it in a window quieter than the floor, and
+      # the ratio then reads wrong while its rule still parses and evaluates. A
+      # filter above zero drops that window instead, even one whose every event
+      # failed. This fails either one, and a tile that goes on showing an old ratio.
+      - name: No ratio divides by a rate floored or filtered above zero
+        run: ./scripts/check-rate-denominators.py
+
       # A burn-rate summary is the alert TITLE — the sentence that reaches a
       # human first and often the only one they read. The figure in it is prose
       # that nothing parses, so a rule can name a budget its own expression does
@@ -1428,9 +1435,9 @@ jobs:
           path: |
             ~/.local/bin/kubeconform
             ~/.cache/kubeconform
-          key: kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ github.run_id }}
+          key: kubeconform-appsets-${{ env.KUBECONFORM_VERSION }}-${{ github.run_id }}
           restore-keys: |
-            kubeconform-${{ env.KUBECONFORM_VERSION }}-
+            kubeconform-appsets-${{ env.KUBECONFORM_VERSION }}-
 
       - name: Install kubeconform
         run: |
@@ -1598,7 +1605,9 @@ jobs:
           # Env-agnostic kustomize roots — identical on every cluster (their
           # per-environment values resolve through External Secrets and the
           # cluster generator), so they carry no per-env overlays.
-          for dir in dashboards/base dashboards/hub dashboards/agent-platform dashboards/falco addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
+          for dir in dashboards/base dashboards/hub dashboards/agent-platform dashboards/falco \
+            dashboards/spokes dashboards/velero dashboards/opencost \
+            addons/bootstrap/secret-stores addons/bootstrap/secret-stores-managed; do
             echo "Rendering $dir ..."
             kustomize build --enable-helm "$dir" > "rendered/$(echo "$dir" | tr '/' '_').yaml" || exit 1
           done
@@ -1643,15 +1652,18 @@ jobs:
       #
       # The binary and downloaded schemas are cached; restore-keys lets each run
       # reuse the newest cache while still persisting newly fetched schemas.
+      # A run saves a key once, so each environment, and the appsets job, keeps a
+      # cache under a key of its own: under one they shared, the first to finish
+      # would keep its schemas and the rest none of theirs.
       - name: Cache kubeconform + schemas
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.local/bin/kubeconform
             ~/.cache/kubeconform
-          key: kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ github.run_id }}
+          key: kubeconform-${{ matrix.environment }}-${{ env.KUBECONFORM_VERSION }}-${{ github.run_id }}
           restore-keys: |
-            kubeconform-${{ env.KUBECONFORM_VERSION }}-
+            kubeconform-${{ matrix.environment }}-${{ env.KUBECONFORM_VERSION }}-
 
       - name: Install kubeconform
         run: |

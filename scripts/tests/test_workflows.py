@@ -16,6 +16,9 @@ The ECR Public login is the fourth, and LoggingInToEcrPublic runs the step that
 masks the pull role's ARN and decides whether to log in, evaluates the other
 steps' conditions the same way, runs the login against stand-ins for the CLIs
 it calls, and holds the OIDC grant it needs to the jobs that log in.
+
+The schema caches are the fifth. A run saves a cache key once, and
+KeepingTheSchemaCaches holds every job that keeps schemas to a key of its own.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 CHART_CACHE = "~/.cache/eks-gitops/charts"
+SCHEMA_CACHE = "~/.cache/kubeconform"
 
 
 def workflows() -> dict[str, dict]:
@@ -349,6 +353,57 @@ class KeepingTheChartCache(unittest.TestCase):
                         self.assertEqual(render(step["with"]["key"], {}), self.primary())
                         self.assertNotIn("restore-keys", step["with"])
         self.assertTrue(readers, "no job restores what the charts job keeps")
+
+
+class KeepingTheSchemaCaches(unittest.TestCase):
+    """Every job that scans schemas keeps a cache no other job saves or restores.
+
+    Under a key two jobs share, the first to finish saves its schemas and the
+    second saves none, so it downloads its own on every run. So does a job that
+    restores a cache and saves none, or saves one and never restores it.
+    """
+
+    def caches(self) -> dict[str, tuple[str, list[str]]]:
+        """{job, one per environment of its matrix: (key, restore-keys), rendered}."""
+        found: dict[str, tuple[str, list[str]]] = {}
+        for name, job in jobs().items():
+            matrix = (job.get("strategy") or {}).get("matrix") or {}
+            for step in job.get("steps") or []:
+                given = step.get("with") or {}
+                if SCHEMA_CACHE not in str(given.get("path", "")).split():
+                    continue
+                self.assertRegex(step["uses"], "^actions/cache@", f"{name} saves no schemas")
+                for environment in matrix.get("environment") or [""]:
+                    context = {
+                        "matrix.environment": environment,
+                        "env.KUBECONFORM_VERSION": "v0.0.0",
+                        "github.run_id": "1",
+                    }
+                    found[f"{name} {environment}".strip()] = (
+                        render(given["key"], context),
+                        render(given["restore-keys"], context).split(),
+                    )
+        return found
+
+    def test_no_two_jobs_save_one_key(self):
+        caches = self.caches()
+        scanning = {
+            name
+            for name, job in jobs().items()
+            if any("kubeconform-scan.sh" in str(step.get("run")) for step in job.get("steps") or [])
+        }
+        self.assertEqual({job.split()[0] for job in caches}, scanning)
+        keys = [key for key, _ in caches.values()]
+        self.assertEqual(sorted(set(keys)), sorted(keys))
+
+    def test_each_restores_what_it_saved_and_nothing_another_did(self):
+        caches = self.caches()
+        for job, (_, prefixes) in caches.items():
+            with self.subTest(job=job, prefixes=prefixes):
+                reached = [
+                    other for other, (key, _) in caches.items() if key.startswith(tuple(prefixes))
+                ]
+                self.assertEqual(reached, [job])
 
 
 CREDENTIALS_ACTION = "aws-actions/configure-aws-credentials@"
