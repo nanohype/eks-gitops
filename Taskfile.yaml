@@ -218,7 +218,7 @@ tasks:
       - ./scripts/tests/reverify-gates.sh
 
   validate:policy-validity:
-    desc: "Policy-validity gate — every rendered policy overlay is one Kyverno will accept"
+    desc: "Policy-validity gate — every rendered policy overlay is one Kyverno will accept, and every policy file is rendered for each environment it is for"
     cmds:
       - ./scripts/check-policy-validity.py
 

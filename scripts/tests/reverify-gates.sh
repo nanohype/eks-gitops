@@ -2976,6 +2976,33 @@ PY
 run nonzero "policy-validity: kyverno discards the policy" ./scripts/check-policy-validity.py
 res $F
 
+F=policies/kyverno/identity/base/kustomization.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("  - restrict-tenant-role-bindings.yaml\n","",1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   took a policy off the list its group's overlays are built from, and left its file")
+PY
+run nonzero "policy-validity: a policy no kustomization lists" ./scripts/check-policy-validity.py
+res $F
+
+F=policies/kyverno/networking/overlays/staging/kustomization.yaml; mut $F
+plant "$F" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("  - ../../base\n","  - ../../base\npatches:\n  - patch: |-\n      $patch: delete\n"
+  "      apiVersion: policies.kyverno.io/v1\n      kind: ValidatingPolicy\n"
+  "      metadata:\n        name: restrict-gateway-proxy-labels\n",1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   had staging's overlay delete a policy its base lists")
+PY
+run nonzero "policy-validity: an overlay that drops a policy of its base" \
+  ./scripts/check-policy-validity.py
+res $F
+
 F=docs/runbooks/troubleshooting.md; mut $F
 printf "\nRun \`task nonexistent-target-probe\`.\n" >> "$F"
 run nonzero "named-things: fabricated task target" ./scripts/check-named-things.py

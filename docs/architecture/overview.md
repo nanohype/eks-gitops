@@ -142,3 +142,5 @@ addons/<category>/<addon>/
   overlays/{development,staging,production}/
     kustomization.yaml     → references ../../base, may add patches
 ```
+
+A cluster gets what these lists name and nothing else in the directory. `scripts/check-policy-validity.py` holds every Kyverno policy file to them: a file in a group's base has to be rendered for every environment, and one in an overlay's directory for that environment.

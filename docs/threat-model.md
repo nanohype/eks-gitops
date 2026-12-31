@@ -579,6 +579,8 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`scripts/kyverno-test.sh:"each test names an object under one operation"`),
   and the policy-admission gate fails an overlay that renders it at anything but
   Deny (`scripts/check-policy-admission.py:"BOUNDARY_GROUPS = ["networking", "identity"]"`).
+  The policy-validity gate fails one that does not render it, as it does for every
+  policy file here (`scripts/check-policy-validity.py:"def _check_delivered("`).
 - **Residual** — the policy reads the namespace's labels, the writer's username,
   the label the operator puts on its own objects and the policy's declared
   directions. A CiliumClusterwideNetworkPolicy, which belongs to no namespace, is

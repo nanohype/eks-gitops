@@ -41,10 +41,20 @@ ImageValidatingPolicy, in every environment, pins the digest it verified
 catches it, and it reopens the window between admission resolving a tag and the
 kubelet resolving it again. An overlay can patch either field, so this reads the
 rendered overlays rather than the base.
+
+And it holds every policy file to those overlays. A cluster runs what a
+kustomization lists, so a policy file left off the list is one no cluster runs,
+and nothing above says so: the overlay builds, Kyverno accepts the policies that
+are left, and the suites read the file itself. kustomize can name the file that
+each object it renders came from, so this asks it, overlay by overlay, and fails
+a file whose policy is not rendered for an environment it is for: every one, or
+the environment whose overlay directory the file is in.
 """
 
 from __future__ import annotations
 
+import collections
+import os
 import pathlib
 import re
 import sys
@@ -62,6 +72,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOCAL_TIMEOUT = 120
 POLICIES = ROOT / "policies" / "kyverno"
 ENVS = ("development", "staging", "production")
+
+# The files a policy group keeps its policies in, by suffix.
+MANIFESTS = {".yaml", ".yml", ".json"}
 
 # A syntactically trivial Pod. The point is to make Kyverno load and validate the
 # policy, not to test behaviour — behaviour is kyverno test's job. Any resource
@@ -90,6 +103,8 @@ LEGACY_KINDS = {
     "ClusterCleanupPolicy",
     "PolicyException",
 }
+# The API of the kinds that replaced them.
+CEL_GROUP = "policies.kyverno.io"
 
 # The strings Kyverno prints when it refuses a policy. kyverno apply exits 0
 # over each. "failed to compile policy" is a CEL expression that does not
@@ -174,6 +189,94 @@ def legacy_policies(rendered: str) -> list[str]:
     return found
 
 
+def policies_in(node: object) -> list[dict]:
+    """Every object of Kyverno's two policy APIs in a file's documents, a List's items included."""
+    if isinstance(node, list):
+        return [policy for item in node for policy in policies_in(item)]
+    if not isinstance(node, dict):
+        return []
+    if "items" in node:
+        return policies_in(node["items"])
+    group = str(node.get("apiVersion")).partition("/")[0]
+    return [node] if group in (CEL_GROUP, LEGACY_GROUP) else []
+
+
+def policies_by_file(
+    overlay: pathlib.Path, scratch: pathlib.Path
+) -> collections.Counter[pathlib.Path]:
+    """How many policies `overlay` renders from each file, by a build that names the files."""
+    wrapper = {
+        "resources": [os.path.relpath(overlay, scratch)],
+        "buildMetadata": ["originAnnotations"],
+    }
+    (scratch / "kustomization.yaml").write_text(yaml.safe_dump(wrapper))
+    rel = overlay.relative_to(ROOT)
+    build = gatelib.run(
+        ["kustomize", "build", str(scratch)],
+        timeout=LOCAL_TIMEOUT,
+        what=f"kustomize build of {rel}, naming the file of each object",
+    )
+    if build.returncode != 0:
+        print(
+            f"Cannot run: kustomize builds {rel} but does not name the file of each object "
+            f"in it:\n      {build.stderr.strip()[-300:]}"
+        )
+        sys.exit(gatelib.CANNOT_RUN)
+    files: collections.Counter[pathlib.Path] = collections.Counter()
+    for policy in policies_in(list(yaml.safe_load_all(build.stdout))):
+        annotations = policy["metadata"].get("annotations") or {}
+        origin = yaml.safe_load(annotations.get("config.kubernetes.io/origin", "{}"))
+        files[pathlib.Path(os.path.normpath(scratch / origin.get("path", "")))] += 1
+    return files
+
+
+def _check_delivered(overlays: list[pathlib.Path], scratch: pathlib.Path) -> int:
+    """Every file's policies are rendered from it, for every environment it is for.
+
+    Returns the number of policy files, the suite's fixtures not among them.
+    """
+    rendered: dict[str, collections.Counter[pathlib.Path]]
+    rendered = {env: collections.Counter() for env in ENVS}
+    for overlay in overlays:
+        if overlay.name in ENVS:
+            rendered[overlay.name] += policies_by_file(overlay, scratch)
+    policy_files = 0
+    for path in sorted(p for p in POLICIES.rglob("*") if p.suffix in MANIFESTS):
+        rel = path.relative_to(ROOT)
+        if gatelib.is_kyverno_fixture(rel):
+            continue
+        docs = gatelib.read_yaml_all(path)
+        if not any(docs):
+            failures.append(
+                f"{rel}: this file holds nothing, so no cluster gets a policy from it, and "
+                f"kustomize builds all the same. Restore the policy, or delete the file "
+                f"and its entry in the kustomization."
+            )
+        held = len(policies_in(docs))
+        if not held:
+            continue
+        policy_files += 1
+        # A file kept in one environment's overlay is for that environment alone.
+        own = [o.name for o in overlays if o.name in ENVS and path.is_relative_to(o)]
+        without = [env for env in own or ENVS if rendered[env][path] < held]
+        if without:
+            what = "the policy" if held == 1 else f"all {held} policies"
+            failures.append(
+                f"{rel}: the overlays for {', '.join(without)} do not render {what} in this "
+                f"file, so no cluster there runs what is left out. An overlay renders what its "
+                f"kustomizations list under `resources`, unless a patch takes it out. List a "
+                f"policy for every environment in its group's base, which each overlay takes "
+                f"in whole, and one for some environments alone in their overlay directories. "
+                f"Write a patch inline in the kustomization."
+            )
+    if not policy_files:
+        failures.append(
+            "found no policy file under policies/kyverno/ — refusing to report that every "
+            "one is rendered over an empty set."
+        )
+    return policy_files
+
+
 def main() -> int:
     gatelib.require("kustomize", "kyverno")
     import tempfile
@@ -190,11 +293,12 @@ def main() -> int:
         )
         return 1
 
-    seen_envs = {p.name for p in overlays}
-    missing = set(ENVS) - seen_envs
+    groups = sorted(POLICIES.glob("*/overlays"))
+    missing = [group / env for group in groups for env in ENVS if group / env not in overlays]
     if missing:
         print(
-            f"FAIL  no overlay found for environment(s) {sorted(missing)} — "
+            f"FAIL  no kustomization.yaml in "
+            f"{', '.join(str(p.relative_to(ROOT)) for p in missing)} — "
             f"a policy group that renders in only some environments would go unchecked."
         )
         return 1
@@ -297,6 +401,10 @@ def main() -> int:
 
             _check_pins_digest(rel, build.stdout)
 
+        # Only once every overlay passes, so that a broken one is the only finding.
+        if not failures:
+            policy_files = _check_delivered(overlays, pathlib.Path(td).resolve())
+
     if failures:
         for f in failures:
             print(f"FAIL  {f}")
@@ -304,8 +412,9 @@ def main() -> int:
 
     print(
         f"policy validity OK: {len(overlays)} rendered overlays "
-        f"({len({p.parent.parent.name for p in overlays})} groups x {len(seen_envs)} environments), "
-        f"every one accepted by Kyverno"
+        f"({len(groups)} groups x {len(ENVS)} environments), "
+        f"every one accepted by Kyverno, and {policy_files} policy files, every one "
+        f"rendered for each environment it is for"
     )
     return 0
 

@@ -28,6 +28,7 @@ refactor: normalize ApplicationSet generators
 - [ ] Sync wave number follows category ordering
 - [ ] New Helm addons have all four values files (base + 3 environments)
 - [ ] New Kustomize addons have base + 3 overlay directories
+- [ ] New Kyverno policies are listed in their group's `base/kustomization.yaml`: `task validate:policy-validity`
 - [ ] ApplicationSet updated if addon list changed
 
 ## YAML Standards
