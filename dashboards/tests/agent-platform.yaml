@@ -1,8 +1,10 @@
 # Tests for dashboards/agent-platform/alerting/agent-platform.yaml, run by
 # scripts/check-alert-rule-tests.py. The series are the kube-state-metrics
-# projections the rules read, with the labels the expressions match on. The
-# group evaluates every minute, and the engine's time() is seconds since the
-# series' 0s, so a timestamp field of 1 means "at the start".
+# projections the rules read, with the labels the expressions match on. A
+# condition is one series per status it has held, and a scrape that finds it at
+# another status ends the last one: `stale` below. The group evaluates every
+# minute, and the engine's time() is seconds since the series' 0s, so a timestamp
+# field of 1 means "at the start".
 tests:
   - rule: agent-platform-killswitch-fired
     name: the kill switch's stamp pages the moment it is set
@@ -18,6 +20,89 @@ tests:
             field: killSwitchFiredAt
             namespace: tenants-ops
             name: ops-budget
+
+  - rule: agent-platform-killswitch-unrouted
+    name: a switch that has suspended nothing pages when its condition turns True
+    step: 1m
+    series:
+      # Fired at 1m. False for three of production's 1h ticks, then True.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 0 1765000000x239'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} _ 0x179 stale'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} _x181 1x59'
+    alerts:
+      - at: 3h
+        firing: []
+      - at: 3h1m
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+      - at: 4h
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+
+  - rule: agent-platform-killswitch-unrouted
+    name: a suspension that lands late clears the page on the tick that sees it
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x90'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x59 stale'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} _x60 0x30'
+    alerts:
+      - at: 59m
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+      - at: 1h
+        firing: []
+      - at: 1h30m
+        firing: []
+
+  - rule: agent-platform-killswitch-unrouted
+    name: re-arming clears the page, though the condition keeps its last status
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x9 0x50'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x60'
+    alerts:
+      - at: 9m
+        firing:
+          - cluster: alpha
+            namespace: ops
+            name: budget
+      - at: 10m
+        firing: []
+      - at: 1h
+        firing: []
+
+  - rule: agent-platform-killswitch-unrouted
+    name: a fired switch whose other conditions are True is quiet
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="False"} 0x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="BudgetReconciled",condition_status="True"} 1x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-platform-killswitch-unrouted
+    name: one policy's stamp does not page for another's condition
+    step: 1m
+    series:
+      # The three that fired differ from the policy whose condition is True in
+      # its name, its namespace and its cluster.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",field="killSwitchFiredAt"} 0x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="other",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="alpha",namespace="other",name="budget",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",cluster="beta",namespace="ops",name="budget",field="killSwitchFiredAt"} 1765000000x30'
+      - 'kube_customresource_condition{customresource_kind="BudgetPolicy",cluster="alpha",namespace="ops",name="budget",condition_type="KillSwitchUnrouted",condition_status="True"} 1x30'
+    alerts:
+      - at: 30m
+        firing: []
 
   - rule: agent-platform-budget-threshold-crossed
     name: spend at 110% of the monthly budget files a ticket after 15m
@@ -196,4 +281,108 @@ tests:
       - 'kube_customresource_status_field{customresource_kind="SLOPolicy",field="lastEvaluated",namespace="tenants-ops",name="ops-slo"} 0+60x60'
     alerts:
       - at: 60m
+        firing: []
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a VClusterReady condition False for 15 minutes files a ticket, though its series reads 0
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x20'
+      # The phase is a state set: one series per phase, 1 on the one it is in.
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Provisioning",namespace="tenants-acme",name="acme"} 1x20'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 0x20'
+    alerts:
+      - at: 14m
+        firing: []
+      - at: 15m
+        firing:
+          - namespace: tenants-acme
+            name: acme
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a vcluster that comes up inside 15 minutes stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x8'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="True",namespace="tenants-acme",name="acme"} _x9 1x20'
+    alerts:
+      - at: 15m
+        firing: []
+      - at: 25m
+        firing: []
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy last evaluated at the start files a ticket once two hours have passed and 15m more
+    step: 1m
+    series:
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 1x150'
+    alerts:
+      - at: 2h15m
+        firing: []
+      - at: 2h16m
+        firing:
+          - namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-vcluster-not-ready
+    name: another of a Platform's conditions False stays quiet
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="EvalIdentityReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x30'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="True",namespace="tenants-acme",name="acme"} 1x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a suspended Platform's condition stays False over a healthy vcluster, and files no ticket until the suspension lifts
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x60'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 1x29 0x31'
+    alerts:
+      - at: 29m
+        firing: []
+      # Suspended no longer, and still down.
+      - at: 45m
+        firing:
+          - namespace: tenants-acme
+            name: acme
+
+  - rule: agent-platform-vcluster-not-ready
+    name: a suspended Platform hides neither another in its namespace nor its namesake in another
+    step: 1m
+    series:
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="acme"} 0x20'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-acme",name="other"} 0x20'
+      - 'kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False",namespace="tenants-other",name="acme"} 0x20'
+      - 'kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended",namespace="tenants-acme",name="acme"} 1x20'
+    alerts:
+      - at: 20m
+        firing:
+          - namespace: tenants-acme
+            name: other
+          - namespace: tenants-other
+            name: acme
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy never evaluated files the same ticket
+    step: 1m
+    series:
+      # kube-state-metrics writes an unset lastReconciled as 0.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 0x150'
+    alerts:
+      - at: 2h16m
+        firing:
+          - namespace: tenants-ops
+            name: ops-budget
+
+  - rule: agent-platform-budget-evaluation-stale
+    name: a BudgetPolicy evaluated every hour stays quiet
+    step: 1m
+    series:
+      # Production's 1h tick: stamped at 0, 1h and 2h.
+      - 'kube_customresource_status_field{customresource_kind="BudgetPolicy",field="lastReconciled",namespace="tenants-ops",name="ops-budget"} 0x59 3600x59 7200x59'
+    alerts:
+      - at: 2h59m
         firing: []

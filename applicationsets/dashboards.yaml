@@ -212,6 +212,50 @@ spec:
                 - op: replace
                   path: /spec/dataFrom/0/extract/key
                   value: '{{ index .metadata.labels "cluster_name" }}-alert-destinations'
+            # Every page and ticket names the cluster it comes from. An alert's
+            # labels cannot be relied on for that. The gateway writes a `cluster`
+            # external label on every series, but a rule that aggregates across its
+            # series drops it, as every burn-rate rule does, and one built on
+            # absent() returns only the labels its selector fixes. So the contact
+            # points name it, with the cluster Secret's cluster_name at the head of
+            # the PagerDuty summary and of the Slack title, which every alert this
+            # cluster's Grafana sends carries whatever its labels. Grafana's own
+            # template actions are written {{ "{{" }} ... {{ "}}" }}, so this
+            # template passes them through to Grafana unevaluated.
+            # applicationsets/rendertest renders both and holds each to the
+            # receiver it targets.
+            - target:
+                kind: GrafanaContactPoint
+                name: platform-page
+              patch: |-
+                - op: add
+                  path: /spec/receivers/0/settings/summary
+                  value: '{{ index .metadata.labels "cluster_name" }}: {{ "{{" }} template "default.title" . {{ "}}" }}'
+            - target:
+                kind: GrafanaContactPoint
+                name: platform-ticket
+              patch: |-
+                - op: replace
+                  path: /spec/receivers/0/settings/title
+                  value: '{{ index .metadata.labels "cluster_name" }}: {{ "{{" }} .CommonLabels.alertname {{ "}}" }} — {{ "{{" }} .CommonLabels.service {{ "}}" }}'
+            # Each cluster's pages open incidents of their own. PagerDuty folds
+            # events with one deduplication key into one incident, and Grafana
+            # makes that key from the route's matchers and the group's labels,
+            # which every cluster shares. Two clusters whose alert-destinations
+            # hold the same integration key would then share an incident: the
+            # second one's page would open none, and either one's recovery would
+            # close it for both. No rule sets an incident_key label, so this
+            # matcher holds for every page, and it puts the cluster in the key.
+            # An alert without the label reads as empty, so the value must not be:
+            # where a cluster's Secret has no name, `unnamed` keeps its pages on
+            # this route. rendertest holds both, and route 0 to being the page's.
+            - target:
+                kind: GrafanaNotificationPolicy
+                name: platform-severity-routes
+              patch: |-
+                - op: add
+                  path: /spec/route/routes/0/object_matchers/-
+                  value: [incident_key, "!=", '{{ index .metadata.labels "cluster_name" | default "unnamed" }}']
             - target:
                 kind: CronJob
                 name: grafana-token-rotator

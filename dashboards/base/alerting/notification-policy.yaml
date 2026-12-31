@@ -11,6 +11,12 @@
 # about, and the two answers to that are "deliver it somewhere a person reads"
 # and "drop it silently". scripts/check-alert-severity-routes.py makes the case
 # impossible to arrive at unnoticed; this makes it survivable if it does.
+#
+# Each route matches through object_matchers, [label, operator, value], and never
+# through `matchers`. The CRD takes both. The operator sends an entry of
+# `matchers` as an object, Grafana's API reads a string there, and it refuses the
+# whole tree over one it cannot read: no route is applied, and every alert goes
+# to the workspace default. The same gate refuses `matchers`.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaNotificationPolicy
 metadata:
@@ -21,21 +27,21 @@ spec:
       dashboards: external
   route:
     receiver: platform-ticket
-    # Grouped by the system rather than by the rule, so a fleet-wide failure
-    # raising six rules against one service is one notification and not six.
+    # One notification for each rule, service and component. What one rule finds
+    # wrong in several places arrives together, and two rules arrive apart even
+    # when one failure raises both.
     group_by:
       - alertname
       - service
       - component
     routes:
       # Wakes a human. Repeated hourly while firing, because an unanswered page
-      # is the failure this whole tree exists to prevent.
+      # is the failure this whole tree exists to prevent. On each cluster
+      # applicationsets/dashboards.yaml adds a matcher here that puts the
+      # cluster's name in the key PagerDuty opens an incident by.
       - receiver: platform-page
-        matchers:
-          - name: severity
-            value: page
-            isEqual: true
-            isRegex: false
+        object_matchers:
+          - [severity, "=", page]
         group_wait: 30s
         group_interval: 5m
         repeat_interval: 1h
@@ -43,11 +49,8 @@ spec:
       # that re-notifies like a page teaches people to mute the channel both
       # arrive in.
       - receiver: platform-ticket
-        matchers:
-          - name: severity
-            value: ticket
-            isEqual: true
-            isRegex: false
+        object_matchers:
+          - [severity, "=", ticket]
         group_wait: 5m
         group_interval: 30m
         repeat_interval: 12h
