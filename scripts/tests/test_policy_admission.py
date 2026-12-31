@@ -80,6 +80,16 @@ def runtime_pod(verdict="pass", policy="require-run-as-non-root"):
     )
 
 
+def replica_set(verdict="fail", policy="require-cpu-limit"):
+    return result(
+        policy=policy,
+        verdict=verdict,
+        kind="ReplicaSet",
+        namespace=gate.CANARY_NAMESPACE,
+        name=gate.REPLICASET_NAME,
+    )
+
+
 # A check and its existing-violation term in the form the gate derives.
 COMPLIANT = (
     "object.spec.template.spec.containers.all(c,\n  c.?livenessProbe.?periodSeconds.orValue(0) > 0)"
@@ -310,6 +320,32 @@ class TheRuntimePodVerdictIsTwoSided(unittest.TestCase):
         self.assertIn("evaluated by NO rule", out)
 
 
+class TheReplicaSetIsRefusedByNothing(unittest.TestCase):
+    """A Deployment that predates Deny rolls out through a ReplicaSet created anew,
+    which no allowance for an update covers."""
+
+    def test_each_refusal_fails_and_names_its_validation(self):
+        for verdict in ("fail", "warn", "error"):
+            with self.subTest(verdict=verdict):
+                ok, out = quietly(gate.judge_replica_set, [replica_set(verdict)])
+                self.assertFalse(ok)
+                self.assertIn("refused by 1 validation(s)", out)
+                self.assertIn(f"[{verdict}] require-cpu-limit/0", out)
+
+    def test_a_replica_set_no_validation_matched_passes(self):
+        """Nothing has to pass here: the canary, in the same run and with the same
+        template, is what shows the validations were evaluated."""
+        for results in ([], [canary()], [replica_set("skip")], [replica_set("pass")]):
+            with self.subTest(results=results):
+                self.assertTrue(quietly(gate.judge_replica_set, results)[0])
+
+    def test_it_differs_from_the_canary_in_kind_and_name_alone(self):
+        canary, copy = (yaml.safe_load(m) for m in (gate.CANARY_MANIFEST, gate.REPLICASET_MANIFEST))
+        self.assertEqual((canary["kind"], copy["kind"]), ("Deployment", "ReplicaSet"))
+        renamed = gate.REPLICASET_MANIFEST.replace(gate.REPLICASET_NAME, gate.CANARY_NAME)
+        self.assertEqual({**yaml.safe_load(renamed), "kind": "Deployment"}, canary)
+
+
 class TheRunVerdict(unittest.TestCase):
     """`judge` fails on both sides: what was denied, and what was never evaluated."""
 
@@ -378,6 +414,14 @@ class TheRunVerdict(unittest.TestCase):
         self.assertFalse(verdict)
         self.assertIn("no addon flagged", out)
         self.assertIn("runtime pod was denied", out)
+
+    def test_a_refused_replica_set_fails_the_run_and_is_no_addon(self):
+        report = self.clean_report()
+        report["results"].append(replica_set())
+        verdict, out = self.judge(report)
+        self.assertFalse(verdict)
+        self.assertIn("no addon flagged", out)
+        self.assertIn("a ReplicaSet was refused", out)
 
     def test_a_long_list_of_flagged_addons_is_cut_at_twenty_and_counted(self):
         report = self.clean_report()
@@ -722,10 +766,10 @@ class TheTierSplitIsReadOffTheRender(unittest.TestCase):
         self.addCleanup(pathlib.Path(tmp.name).unlink)
         return [tmp.name]
 
-    def overlay(self, actions, count=None, expression=gate.GRANDFATHERED, **spec):
+    def overlay(self, actions, count=None, expression=gate.GRANDFATHERED, added=(), **spec):
         docs = []
-        for _, f in gate.EXCLUSION_POLICIES[:count]:
-            doc = validating_policy(f.removesuffix(".yaml"))
+        for name in [*sorted(gate.listed_policies())[:count], *added]:
+            doc = validating_policy(name)
             doc["spec"]["validationActions"] = actions
             doc["spec"]["validations"][0]["expression"] = expression
             doc["spec"].update(spec)
@@ -814,6 +858,44 @@ class TheTierSplitIsReadOffTheRender(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("rendered 2 ValidatingPolicies", out)
 
+    def test_a_policy_nothing_else_reads_is_refused(self):
+        """The canary breaks the policies EXCLUSION_POLICIES lists, so one it leaves
+        out could refuse a ReplicaSet, or an addon, with no run showing it."""
+        ok, out = quietly(
+            gate.check_validation_actions,
+            "staging",
+            self.right("staging", added=["disallow-latest"]),
+        )
+        self.assertFalse(ok)
+        self.assertIn("disallow-latest is not in EXCLUSION_POLICIES", out)
+        self.assertEqual(out.count("not in EXCLUSION_POLICIES"), 1)
+
+    def test_a_policy_on_pods_judges_every_controller_but_replica_sets(self):
+        pods = {"resourceRules": [{"resources": ["pods", "pods/ephemeralcontainers"]}]}
+        wrong = [None, [], gate.JUDGED_CONTROLLERS[1:], [*gate.JUDGED_CONTROLLERS, "replicasets"]]
+        for controllers in [*wrong, gate.JUDGED_CONTROLLERS, gate.JUDGED_CONTROLLERS[::-1]]:
+            with self.subTest(controllers=controllers):
+                ok, out = quietly(
+                    gate.check_validation_actions,
+                    "production",
+                    self.right(
+                        "production",
+                        matchConstraints=pods,
+                        autogen={"podControllers": {"controllers": controllers}},
+                    ),
+                )
+                self.assertEqual(ok, controllers not in wrong, out)
+                self.assertEqual(
+                    f"names the controllers {controllers}" in out, controllers in wrong
+                )
+        ok, out = quietly(
+            gate.check_validation_actions,
+            "production",
+            self.right("production", matchConstraints=pods),
+        )
+        self.assertFalse(ok)
+        self.assertIn("names the controllers None", out)
+
 
 class BoundaryPoliciesDenyOnEveryTier(unittest.TestCase):
     """A boundary group's ValidatingPolicy refuses in development as it does in
@@ -894,6 +976,22 @@ class BoundaryPoliciesDenyOnEveryTier(unittest.TestCase):
             gate.check_boundary_policies, "production", self.write(self.denying(evaluation={}))
         )
         self.assertTrue(ok, out)
+
+    def test_a_rule_over_every_resource_reaches_the_namespaced_ones_alone(self):
+        """A namespaceSelector never skips a cluster-scoped object, and the CLI gives
+        one a namespace, so no suite row shows it refused."""
+        for resources, scope, held in (
+            (["*"], "Namespaced", True),
+            (["*"], "*", False),
+            (["*"], None, False),
+            (["pods"], None, True),
+        ):
+            with self.subTest(resources=resources, scope=scope):
+                rule = {"resources": resources} | ({"scope": scope} if scope else {})
+                spec = self.denying(matchConstraints={"resourceRules": [rule]})
+                ok, out = quietly(gate.check_boundary_policies, "staging", self.write(spec))
+                self.assertEqual(ok, held, out)
+                self.assertEqual(f"with scope {scope}, want Namespaced" in out, not held)
 
     def test_each_wrong_policy_is_named(self):
         ok, out = quietly(
@@ -1109,7 +1207,7 @@ class RenderingTheFleet(unittest.TestCase):
         self.assertTrue(helm[-1].endswith("values-staging.yaml"))
         self.assertTrue(helm[-3].endswith("values.yaml"))
 
-    def test_the_fleet_is_written_once_per_identity_beside_both_probes(self):
+    def test_the_fleet_is_written_once_per_identity_beside_the_probes(self):
         self.addon()
         self.render([unit()], Tools(helm=completed(stdout=DEPLOYMENT)))
         fleet = [d for d in yaml.safe_load_all((self.out / "fleet.yaml").read_text()) if d]
@@ -1119,6 +1217,9 @@ class RenderingTheFleet(unittest.TestCase):
         )
         self.assertEqual(
             (self.out / "zz-policy-gate-runtime-pod.yaml").read_text(), gate.RUNTIME_POD_MANIFEST
+        )
+        self.assertEqual(
+            (self.out / "zz-policy-gate-replicaset.yaml").read_text(), gate.REPLICASET_MANIFEST
         )
 
     def test_an_oci_chart_is_fetched_by_its_reference(self):
@@ -1319,9 +1420,169 @@ class ExceptionsAreHonouredInOneNamespace(unittest.TestCase):
         self.assertFalse(self.scope([unit()], {})[0])
 
 
+def filters(*entries, **settings):
+    """Kyverno's ConfigMap as its chart renders it, listing `entries`."""
+    data = {"resourceFilters": " ".join(entries), **gate.LETS_PAST, **settings}
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "kyverno", "namespace": "kyverno"},
+        "data": {key: value for key, value in data.items() if value is not None},
+    }
+
+
+class NothingAPolicyJudgesIsAdmittedUnread(unittest.TestCase):
+    """A request one of Kyverno's filters matches is admitted before any policy is
+    read, so a policy on a filtered kind reads ready and refuses nothing."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = pathlib.Path(tmp.name)
+        self.policy("a-practice", ["kube-system", "kyverno", "monitoring"], "deployments")
+        self.policy("a-signature", ["kube-system", "kyverno"], "pods", "pods/ephemeralcontainers")
+        self.policy("a-boundary", None, "*")
+        self.write("a-group", "kustomization", {"kind": "Kustomization", "resources": []})
+
+    def write(self, group, name, doc):
+        base = self.dir / group / "base"
+        base.mkdir(parents=True, exist_ok=True)
+        (base / f"{name}.yaml").write_text(yaml.safe_dump(doc))
+
+    def policy(self, name, excluded, *resources):
+        doc = validating_policy(name, excluded or ())
+        constraints = doc["spec"]["matchConstraints"]
+        constraints["resourceRules"][0]["resources"] = list(resources)
+        if excluded is None:
+            constraints["namespaceSelector"] = {"matchLabels": {"component": "tenant"}}
+        self.write(name, name, doc)
+
+    def problems(self, *docs):
+        with mock.patch.object(gate, "POLICY_DIR", self.dir):
+            return gate.filter_problems(yaml.safe_dump_all(docs))
+
+    def test_the_policies_and_the_namespaces_all_of_them_leave_alone_are_read(self):
+        with mock.patch.object(gate, "POLICY_DIR", self.dir):
+            matched, unreached = gate.policy_reach()
+        self.assertEqual(
+            matched, {"a-practice": {"deployments"}, "a-signature": {"pods"}, "a-boundary": {"*"}}
+        )
+        self.assertEqual(unreached, {"kube-system", "kyverno"})
+
+    def test_policies_with_no_exclusion_list_leave_no_namespace_alone(self):
+        for name in ("a-practice", "a-signature"):
+            (self.dir / name / "base" / f"{name}.yaml").unlink()
+        (problem,) = self.problems(filters("[*/*,kyverno,*]"))
+        self.assertIn("[*/*,kyverno,*] admits */*", problem)
+
+    def test_a_kind_no_policy_judges_and_a_namespace_none_reaches_pass(self):
+        self.assertEqual(
+            self.problems(
+                {"kind": "ConfigMap", "metadata": {"name": "another"}},
+                filters("[Event,*,*]", "[Node/?*,*,*]", "[*/*,kyverno,*]", "[Pod,kube-system,*]"),
+            ),
+            [],
+        )
+
+    def test_any_other_kind_is_refused_whatever_name_it_carries(self):
+        for entry in (
+            "[ReplicaSet,*,*]",
+            "[Pod/binding,*,*]",
+            "[*/*,*,*]",
+            "[*,tenants-*,*]",
+            "[Deployment,*,chat]",
+            "[Pod,monitoring,*]",
+        ):
+            with self.subTest(entry=entry):
+                (problem,) = self.problems(filters("[Event,*,*]", entry))
+                self.assertIn(f"{entry} admits {entry[1:].split(',')[0]} with no policy", problem)
+
+    def test_a_listed_kind_a_policy_names_is_refused(self):
+        self.policy("a-node-rule", ["kube-system", "kyverno"], "nodes/status")
+        problems = self.problems(filters("[Event,*,*]", "[Node,*,*]", "[Node/?*,*,*]"))
+        self.assertEqual(len(problems), 2)
+        for problem in problems:
+            self.assertIn("a-node-rule matches nodes", problem)
+
+    def test_an_entry_of_another_shape_is_refused(self):
+        for entry in ("[Event]", "[Event,*]", "[Event,*,*,*]"):
+            with self.subTest(entry=entry):
+                (problem,) = self.problems(filters(entry))
+                self.assertIn("is not a kind, a namespace and a name", problem)
+
+    def test_only_a_config_map_carries_the_list(self):
+        other = {**filters("[Pod,*,*]"), "kind": "Secret"}
+        self.assertEqual(self.problems(other, filters("[Event,*,*]")), [])
+        self.assertIn("nothing was checked", self.problems(other)[0])
+
+    def test_a_render_with_no_filters_is_not_vacuously_right(self):
+        for doc in (filters(), {"kind": "ConfigMap"}, controller("--v=2")):
+            with self.subTest(doc=doc):
+                (problem,) = self.problems(doc)
+                self.assertIn("nothing was checked", problem)
+
+    def test_every_environment_is_held(self):
+        answers = dict.fromkeys(
+            gate.EXPECTED_ACTIONS, (True, "rendered", yaml.safe_dump(filters("[Event,*,*]")))
+        )
+        staging = filters("[Pod,*,*]", excludeRoles="tenants-alpha:deployer")
+        answers["staging"] = (True, "rendered", yaml.safe_dump(staging))
+        with (
+            mock.patch.object(gate, "POLICY_DIR", self.dir),
+            mock.patch.object(gate, "discover", return_value=[unit(chart="kyverno")]),
+            mock.patch.object(
+                gate.render_addons, "template", side_effect=lambda _, env: answers[env]
+            ),
+        ):
+            ok, out = quietly(gate.check_unread_writes)
+        self.assertFalse(ok)
+        self.assertIn("FAIL  staging: [Pod,*,*]", out)
+        self.assertIn("FAIL  staging: the ConfigMap has excludeRoles", out)
+        self.assertIn("OK    production", out)
+
+    def bypasses(self, *docs):
+        return gate.bypass_problems(yaml.safe_dump_all(docs))
+
+    def test_the_settings_the_catalog_runs_pass(self):
+        other = {"kind": "ConfigMap", "metadata": {"name": "kyverno-metrics"}, "data": {"a": "b"}}
+        on = controller("--forceFailurePolicyIgnore=false")
+        self.assertEqual(
+            self.bypasses(other, {"kind": "ConfigMap"}, filters("[Event,*,*]"), on, controller()),
+            [],
+        )
+
+    def test_any_other_value_of_a_setting_that_lets_a_write_past_is_refused(self):
+        for setting, value in (
+            ("excludeGroups", None),
+            ("excludeGroups", "system:nodes,system:serviceaccounts:argocd"),
+            ("excludeUsernames", "system:serviceaccount:argocd:argocd-application-controller"),
+            ("excludeRoles", "tenants-alpha:deployer"),
+            ("excludeClusterRoles", "edit"),
+            ("matchConditions", '[{"name":"n","expression":"false"}]'),
+            ("webhooks", None),
+            ("webhooks", '{"objectSelector":{"matchLabels":{"checked":"yes"}}}'),
+        ):
+            with self.subTest(setting=setting, value=value):
+                (problem,) = self.bypasses(filters("[Event,*,*]", **{setting: value}))
+                self.assertIn(f"has {setting} {value}, want {gate.LETS_PAST[setting]}", problem)
+
+    def test_a_policy_admitting_what_kyverno_does_not_answer_is_refused(self):
+        on, off = "--forceFailurePolicyIgnore=true", "--forceFailurePolicyIgnore=false"
+        (problem,) = self.bypasses(filters("[Event,*,*]"), controller(off, on))
+        self.assertIn("Deployment/kyverno-admission-controller runs every policy at", problem)
+        self.assertEqual(self.bypasses(filters("[Event,*,*]"), controller(on, off)), [])
+
+    def test_the_shipped_policies_leave_the_system_namespaces_alone(self):
+        matched, unreached = gate.policy_reach()
+        self.assertEqual(unreached, {"kube-node-lease", "kube-public", "kube-system", "kyverno"})
+        self.assertIn("replicasets", matched["restrict-gateway-proxy-labels"])
+        self.assertIn("bindings", matched["restrict-gateway-proxy-labels"])
+
+
 class TheWholeRun(unittest.TestCase):
     """`main` passes only when parity, coverage, the tier split, the boundary
-    policies, the exception namespace and both kyverno runs all hold."""
+    policies, the exception namespace, what Kyverno admits unread and both
+    kyverno runs all hold."""
 
     RULES = {"require-readiness-probe/0"}
 
@@ -1334,6 +1595,7 @@ class TheWholeRun(unittest.TestCase):
         actions=True,
         boundary=True,
         exceptions=True,
+        unread=True,
     ):
         judged = iter(verdicts)
         with (
@@ -1353,6 +1615,7 @@ class TheWholeRun(unittest.TestCase):
             mock.patch.object(gate, "check_validation_actions", return_value=actions),
             mock.patch.object(gate, "check_boundary_policies", return_value=boundary) as bounded,
             mock.patch.object(gate, "check_exception_scope", return_value=exceptions),
+            mock.patch.object(gate, "check_unread_writes", return_value=unread),
             mock.patch.object(
                 gate, "kyverno_apply", return_value=({"results": []}, completed())
             ) as apply,
@@ -1384,6 +1647,7 @@ class TheWholeRun(unittest.TestCase):
             {"actions": False},
             {"boundary": False},
             {"exceptions": False},
+            {"unread": False},
             {"verdicts": (False, True)},
             {"verdicts": (True, False)},
         ):

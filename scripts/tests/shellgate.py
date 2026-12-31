@@ -1,10 +1,11 @@
-"""What the tests of the two shell gates on the image-verification path share.
+"""What the tests of the shell gates share.
 
-scripts/kyverno-test.sh reads the verifier's errors out of the Kyverno CLI, and
-scripts/check-digest-rewrite.sh out of the admission controller. Both are the
-same verifier, logging the same line, refusing under the same policy message,
-so their tests build those from one place and a fixture cannot drift between
-them.
+A gate's bounds are read out of the script that sets them. The rest is for the two
+on the image-verification path: scripts/kyverno-test.sh reads the verifier's errors
+out of the Kyverno CLI, and scripts/check-digest-rewrite.sh out of the admission
+controller. Both are the same verifier, logging the same line, refusing under the
+same policy message, so their tests build those from one place and a fixture
+cannot drift between them.
 """
 
 from __future__ import annotations

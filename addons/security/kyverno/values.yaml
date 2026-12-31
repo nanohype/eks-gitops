@@ -67,6 +67,18 @@ cleanupController:
     - key: CriticalAddonsOnly
       operator: Exists
 
+# The chart ships a list of filters (config.resourceFilters), and Kyverno admits
+# whatever one names without reading a policy. These four name ReplicaSets and
+# Bindings, which policies under policies/kyverno match, so they come off it. Each
+# is written as the chart writes it: one that differs takes nothing off.
+# policy-admission fails a render whose filters skip a kind a policy matches.
+config:
+  resourceFiltersExclude:
+    - "[Binding,*,*]"
+    - "[Pod/binding,*,*]"
+    - "[ReplicaSet,*,*]"
+    - "[ReplicaSet/?*,*,*]"
+
 # Enable policy reports for visibility
 features:
   # Kyverno honours a PolicyException only in this namespace, its own. One

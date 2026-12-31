@@ -51,6 +51,7 @@ const testsDir = "../../policies/kyverno/tests"
 // every remaining file still passes.
 var required = []string{
 	"gateway-proxy-labels",
+	"tenant-kyverno-policies",
 	"tenant-pod-service-accounts",
 }
 
@@ -63,6 +64,9 @@ type caseFile struct {
 type testCase struct {
 	Name      string `json:"name"`
 	Operation string `json:"operation"`
+	// Resource is the resource the request names, where the object's kind does
+	// not say it: pods for a Binding written through pods/binding.
+	Resource string `json:"resource,omitempty"`
 	// Subresource is the subresource the request writes, ephemeralcontainers
 	// for one adding an ephemeral container to a Pod.
 	Subresource string         `json:"subresource,omitempty"`
@@ -298,6 +302,9 @@ func attributes(c testCase) (*admission.VersionedAttributes, error) {
 		return nil, fmt.Errorf("the object carries no apiVersion and kind")
 	}
 	gvr, _ := meta.UnsafeGuessKindToResource(gvk)
+	if c.Resource != "" {
+		gvr.Resource = c.Resource
+	}
 	record := admission.NewAttributesRecord(object, oldObject, gvk, object.GetNamespace(), object.GetName(),
 		gvr, c.Subresource, operation, nil, false, &user.DefaultInfo{Name: c.Username})
 	// The objects already carry the kind the request names, so the API server's

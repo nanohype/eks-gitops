@@ -1,0 +1,8 @@
+# Argo Rollouts' controller, which writes ReplicaSets of its own. No proxy is
+# made by a Rollout, so one carrying the proxy labels is refused as anyone's.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: deny-rollouts-controller
+userInfo:
+  username: system:serviceaccount:argo-rollouts:argo-rollouts

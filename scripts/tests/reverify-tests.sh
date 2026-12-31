@@ -563,17 +563,7 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace(
-    (
-        '        r\n'
-        '        for r in results\n'
-        '        if not _is_canary(r)\n'
-        '        and not _is_runtime_pod(r)\n'
-        '        and r.get("result") in ("fail", "warn", "error")\n'
-    ),
-    '        r for r in results if not _is_canary(r) and r.get("result") in ("fail", "warn", "error")\n',
-    1,
-)
+m = s.replace("        and not _is_runtime_pod(r)\n", "", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -1298,8 +1288,30 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
-              "if all((parity_ok, coverage_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):", 1)
+m = s.replace('            if name not in listed:\n', '            if False:\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "tier split: pass a policy EXCLUSION_POLICIES does not list" test_policy_admission \
+  test_a_policy_nothing_else_reads_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('sorted(controllers or []) != JUDGED_CONTROLLERS', 'controllers == []', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "tier split: judge whatever controllers a policy on pods names" test_policy_admission \
+  test_a_policy_on_pods_judges_every_controller_but_replica_sets
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, unread_ok)",
+              "held = (parity_ok, coverage_ok, boundary_ok, exceptions_ok, unread_ok)", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -1310,8 +1322,8 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
-              "if all((parity_ok, coverage_ok, actions_ok, exceptions_ok, enforce_ok, audit_ok)):", 1)
+m = s.replace("held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, unread_ok)",
+              "held = (parity_ok, coverage_ok, actions_ok, exceptions_ok, unread_ok)", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
@@ -1322,13 +1334,232 @@ res $F
 edit $F <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-m = s.replace("if all((parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, enforce_ok, audit_ok)):",
-              "if all((parity_ok, coverage_ok, actions_ok, boundary_ok, enforce_ok, audit_ok)):", 1)
+m = s.replace("held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, unread_ok)",
+              "held = (parity_ok, coverage_ok, actions_ok, boundary_ok, unread_ok)", 1)
 assert m != s, "mutation did not land"
 p.write_text(m)
 PY
 rejects "main: pass with PolicyExceptions honoured everywhere" test_policy_admission \
   test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok, unread_ok)",
+              "held = (parity_ok, coverage_ok, actions_ok, boundary_ok, exceptions_ok)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "main: pass with a filter that admits what a policy judges" test_policy_admission \
+  test_any_one_failing_fails_the_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("set.intersection(*excluded)", "set.union(*excluded)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: a namespace one policy leaves alone is one none reaches" test_policy_admission \
+  test_the_policies_and_the_namespaces_all_of_them_leave_alone_are_read \
+  test_any_other_kind_is_refused_whatever_name_it_carries \
+  test_the_shipped_policies_leave_the_system_namespaces_alone
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('str(resource).partition("/")[0]', "str(resource)", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: read a subresource as a resource of its own" test_policy_admission \
+  test_the_policies_and_the_namespaces_all_of_them_leave_alone_are_read \
+  test_a_listed_kind_a_policy_names_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if not str(doc.get("kind")).endswith("Policy"):\n            continue\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: read every document in a policy group as a policy" test_policy_admission \
+  test_the_policies_and_the_namespaces_all_of_them_leave_alone_are_read \
+  test_the_shipped_policies_leave_the_system_namespaces_alone
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if doc.get("kind") == "ConfigMap"\n        for entry', "        for entry", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: read the list out of any object that carries one" test_policy_admission \
+  test_only_a_config_map_carries_the_list
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not entries:\n        return [", "    if False:\n        return [", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: pass a render that lists none" test_policy_admission \
+  test_a_render_with_no_filters_is_not_vacuously_right
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        if len(scope) != 2:\n            problems.append(", "        if len(scope) != 2:\n            str(", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: pass an entry that is not three fields" test_policy_admission \
+  test_an_entry_of_another_shape_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif scope[0] in unreached:\n", '        elif scope[0] in unreached or scope[1] != "*":\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: a name confines a filter" test_policy_admission \
+  test_any_other_kind_is_refused_whatever_name_it_carries
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        elif kind not in UNJUDGED:\n", "        elif False:\n", 1).replace(
+    "if UNJUDGED[kind] in resources", "if UNJUDGED.get(kind) in resources", 1
+)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: a kind nobody recorded is one no policy judges" test_policy_admission \
+  test_any_other_kind_is_refused_whatever_name_it_carries \
+  test_policies_with_no_exclusion_list_leave_no_namespace_alone
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("                if UNJUDGED[kind] in resources\n", "                if False\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: a recorded kind stays recorded whatever a policy names" test_policy_admission \
+  test_a_listed_kind_a_policy_names_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            problems = problems_of(manifest) if rendered else [message]\n",
+              '            problems = problems_of(manifest) if env == "development" else []\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "filters: judge development alone" test_policy_admission \
+  test_every_environment_is_held
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        lambda rendered: filter_problems(rendered) + bypass_problems(rendered),\n', '        filter_problems,\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "unread writes: judge the filters alone" test_policy_admission \
+  test_every_environment_is_held
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if data.get(setting) != want\n', '        if data.get(setting) and not want\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "unread writes: any value of a setting is the catalog's" test_policy_admission \
+  test_any_other_value_of_a_setting_that_lets_a_write_past_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('        if flags.get("forceFailurePolicyIgnore", "false") != "false"\n', '        if False\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "unread writes: every policy may run at Ignore" test_policy_admission \
+  test_a_policy_admitting_what_kyverno_does_not_answer_is_refused
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("    if not judge_replica_set(results):\n        ok = False\n", "    judge_replica_set(results)\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "ReplicaSet: a refusal is reported and the run passes" test_policy_admission \
+  test_a_refused_replica_set_fails_the_run_and_is_no_addon
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+line = [ln for ln in s.splitlines() if "r for r in results if _is_replica_set(r)" in ln][0]
+m = s.replace(line, line.replace('in ("fail", "warn", "error")', '== "fail"'), 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "ReplicaSet: count an error or a warning as admitted" test_policy_admission \
+  test_each_refusal_fails_and_names_its_validation
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        and not _is_replica_set(r)\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "ReplicaSet: name it an addon" test_policy_admission \
+  test_a_refused_replica_set_fails_the_run_and_is_no_addon
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('    (dest / "zz-policy-gate-replicaset.yaml").write_text(REPLICASET_MANIFEST)\n', "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "ReplicaSet: leave it out of the render" test_policy_admission \
+  test_the_fleet_is_written_once_per_identity_beside_the_probes
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('_noncompliant("ReplicaSet", REPLICASET_NAME)', '_noncompliant("Deployment", REPLICASET_NAME)', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "ReplicaSet: write it as a Deployment" test_policy_admission \
+  test_it_differs_from_the_canary_in_kind_and_name_alone
 res $F
 
 edit $F <<'PY'
@@ -1418,6 +1649,17 @@ p.write_text(m)
 PY
 rejects "boundary: judge an overlay that rendered no policy" test_policy_admission \
   test_an_overlay_rendering_none_is_not_vacuously_right
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(' and rule.get("scope") != "Namespaced"\n', ' and rule.get("scope") == "Cluster"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "boundary: a rule over every resource may reach the cluster-scoped ones" \
+  test_policy_admission test_a_rule_over_every_resource_reaches_the_namespaced_ones_alone
 res $F
 
 F=scripts/check-pod-security.py
@@ -4453,6 +4695,186 @@ p.write_text(m)
 PY
 rejects "scan: validate against the unpinned default catalog" test_kubeconform_scan \
   test_kubeconform_reads_only_the_pinned_catalogs
+res $F
+
+# A schema the host did not hand over says nothing about a manifest, so the scan
+# runs again while that is all that is wrong, and ends at 2 if it stays so. A
+# manifest kubeconform rejected is decided, whatever the host refused beside it.
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('if [ "$unjudged" -eq 0 ] || ! grep -qE', 'if true || ! grep -qE', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: fail on a schema refused once" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("|failed parsing schema from )'", ")'", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: take a schema cut off partway for a finding" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("(403|408|5[0-9]{2})", "(5[0-9]{2})", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: take a refusal with a status of its own for a finding" test_kubeconform_scan \
+  test_each_way_kubeconform_reports_one_is_run_again
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" .* HTTP status (403|408|5[0-9]{2})$", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: blame the host for any status it answers with" test_kubeconform_scan \
+  test_a_schema_no_run_can_be_given_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('failed downloading schema at .*: Get "|', 'failed downloading schema at|', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: blame the host for a URL that does not parse" test_kubeconform_scan \
+  test_a_schema_no_run_can_be_given_is_a_finding
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Errors: $unjudged,"', 'Errors: $unjudged"', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: read one refusal among ten errors as the only one" test_kubeconform_scan \
+  test_one_among_ten_errors_is_not_read_as_the_only_one
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('"^Summary: .* Invalid: 0, Errors: $unjudged,"', '"^Summary: .* Errors: $unjudged,"', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over a manifest it rejected" test_kubeconform_scan \
+  test_a_manifest_rejected_beside_one_fails_at_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('"^Summary: .* Invalid: 0, Errors: $unjudged,"', '"^Summary: .* Invalid: 0, "', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over a kind no catalog has" test_kubeconform_scan \
+  test_an_error_of_another_kind_beside_one_fails_at_once
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Run the scan again later."\n    exit 2\n', 'Run the scan again later."\n    exit "$rc"\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: call a schema no run was given a finding" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('Run the scan again later."\n    exit 2\n', 'Run the scan again later."\n    rc=0; break\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: pass once every run has been refused" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("pause=$((PAUSE * 2 ** (attempt - 1)))", "pause=$PAUSE", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: wait no longer before a later run" test_kubeconform_scan \
+  test_one_no_run_was_given_cannot_run
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("PAUSE=20\n", "PAUSE=0\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again without waiting" test_kubeconform_scan \
+  test_the_waits_leave_the_job_time_for_the_runs
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("ATTEMPTS=4\n", "ATTEMPTS=7\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: wait longer than its job allows" test_kubeconform_scan \
+  test_the_waits_leave_the_job_time_for_the_runs
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('''  printf '%s\\n' "$out"\n  unjudged=''', "  unjudged=", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: keep a refused run out of the log" test_kubeconform_scan \
+  test_the_log_carries_every_run_and_why_the_scan_waited
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('  attempt=$((attempt + 1))\ndone\n', '  attempt=$((attempt + 1)); unset "args[-1]" "args[-2]"\ndone\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again without the cache CI restores" test_kubeconform_scan \
+  test_every_run_scans_everything_with_the_callers_cache
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace('  attempt=$((attempt + 1))\ndone\n', '  attempt=$((attempt + 1)); set -- "$1"\ndone\n', 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "scan: run again over the first path alone" test_kubeconform_scan \
+  test_every_run_scans_everything_with_the_callers_cache
 res $F
 
 
