@@ -56,10 +56,10 @@
 #
 # A node can have no Falco target at all: its Falco pod not running, or its
 # node agent down, since each agent discovers the pods on its own node.
-# FalcoNodesUnscraped tickets that, once the nodes Falco's DaemonSet should
-# run on have outnumbered the Falco targets the agents write `up` for, for
-# fifteen minutes. It counts targets, not reporting nodes, so a target whose
-# scrape fails is FalcoScrapeFailing's alone, and one cause opens one ticket.
+# FalcoNodesUnscraped tickets each node kube-state-metrics has listed for fifteen
+# minutes with no Falco `up` series from it. A failing target writes one as a
+# read one does, so a target whose scrape fails is FalcoScrapeFailing's alone,
+# and one cause opens one ticket.
 #
 # Grafana-managed rules evaluate in the cluster's own Amazon Managed Grafana
 # against its own AMP, so this pages on full-tier clusters, and this root reaches
@@ -68,8 +68,9 @@
 # external label, and FalcoCriticalDetection keeps it, so its page names the
 # cluster as well as the node: one workspace per cluster makes it constant within
 # a rule, and a pager that receives every cluster's pages needs it. absent()
-# returns only the labels its selector fixes, so FalcoMetricsAbsent's page carries
-# no `cluster`, as no absent() page here does.
+# returns only the labels its selector fixes, so FalcoMetricsAbsent carries no
+# `cluster` label; the contact points put the cluster's name at the head of every
+# page's summary instead (applicationsets/dashboards.yaml).
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
@@ -237,29 +238,37 @@ spec:
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}
-    # Nodes Falco should run on with no Falco target — TICKET.
-    #    kube-state-metrics' kube_daemonset_status_desired_number_scheduled is the
-    #    number of nodes the DaemonSet controller places a Falco pod on: every
-    #    node Falco's tolerations and selectors admit, and none it does not, so
-    #    a node Falco is not meant to run on never reads as missing. Against it,
-    #    the count of the `falco` job's `up` series: one per Falco pod an agent
-    #    has found, scraped or failing. Fewer targets than nodes for fifteen
-    #    minutes, past the time a new node's Falco takes to load its driver and
-    #    start, tickets the cluster. The ticket cannot name the node: neither
-    #    count carries one. The runbook's query lists the nodes.
+    # A node with no Falco target — TICKET.
+    #    kube-state-metrics lists every node in kube_node_info, and the `falco`
+    #    job writes an `up` series, scraped or failing, for each Falco pod a node
+    #    agent finds, with the node it is on. A node listed for fifteen minutes
+    #    with no such series, past the time a new node's Falco takes to load its
+    #    driver and start, opens a ticket that names it. Falco tolerates every
+    #    taint and selects no nodes (addons/security/falco/values.yaml), so every
+    #    node should run it. A node selector or an affinity on Falco would open a
+    #    ticket here for each node it leaves out, until this rule left those out
+    #    too.
     #
-    #    The desired count is taken as its maximum per cluster: two
-    #    kube-state-metrics pods, as two replicas or a rollout run, each write
-    #    the DaemonSet's series under their own instance, and matched one to
-    #    one the subtraction would fail on the second, putting the rule in
-    #    Error.
+    #    It matches nodes by name because counts cannot tell them apart. An agent
+    #    that goes with its node marks nothing stale, so the node's `up` can be
+    #    read for the five-minute lookback after the node is gone, and a node
+    #    whose Falco pod is being replaced has two until the old pod's goes
+    #    stale. In a count, each stands in for a node with no target, and nodes
+    #    joining one after another, each waiting on its own Falco, add up to a
+    #    shortfall no one node has.
     #
-    #    It fires only while some target exists: with none, the subtraction has
-    #    no right-hand side and returns nothing, and FalcoMetricsAbsent pages
-    #    for the cluster. With kube-state-metrics down there is no left-hand
-    #    side either. kube-state-metrics runs on every full-tier cluster
+    #    It fires only while some target exists on the cluster: with none, it
+    #    returns nothing, and FalcoMetricsAbsent pages for the cluster. Nor is
+    #    there a node to list while kube-state-metrics is not scraped, which is
+    #    down to one node agent, the one on its own node. Each open ticket clears
+    #    then, and each is back fifteen minutes after the scrape is.
+    #    kube-state-metrics runs on every full-tier cluster
     #    (applicationsets/addons-observability.yaml), every cluster this root
     #    reaches, and the node agent's kube-state-metrics job scrapes it.
+    #    kube_node_info is its default node collector's, and two
+    #    kube-state-metrics pods, as two replicas or a rollout run, each write it
+    #    under their own instance, so the nodes are counted by name. The `node`
+    #    label on `up` is the one the agent's falco job sets.
     - uid: falco-nodes-unscraped
       title: FalcoNodesUnscraped
       condition: B
@@ -273,14 +282,13 @@ spec:
         component: runtime-detection
       annotations:
         summary: >-
-          Falco should run on more nodes in {{ $labels.cluster }} than the node
-          agent has a Falco target on, for fifteen minutes
+          No Falco target on {{ $labels.node }} in {{ $labels.cluster }} for
+          fifteen minutes
         description: >
-          Falco's DaemonSet places a pod on more nodes than the node agents have
-          found a Falco pod to scrape on, and has for fifteen minutes. On each
-          such node Falco is not running, or the node agent there is down, so a
-          Critical match on it pages nobody. The runbook lists the nodes with no
-          target; check the Falco DaemonSet's pods, then the node agent's.
+          The node has been in the cluster for fifteen minutes with no Falco pod
+          a node agent has found to scrape. Falco is not running there, or the
+          node agent there is down, so a Critical match on it pages nobody.
+          Check the Falco pod on the node, then the otel-agent pod.
         runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/falco-detection.md
       data:
         - refId: A
@@ -294,7 +302,10 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "max by (cluster) (kube_daemonset_status_desired_number_scheduled{namespace=\"falco\",daemonset=\"falco\"}) - on(cluster) count by (cluster) (up{job=\"falco\",namespace=\"falco\"})"
+            expr: >-
+              (count by (cluster, node) (kube_node_info)
+              unless on (cluster, node) up{job="falco",namespace="falco"})
+              and on (cluster) up{job="falco",namespace="falco"}
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}

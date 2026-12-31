@@ -24,8 +24,12 @@
 # Ground-truth series (metricNamePrefix kube_customresource; the per-field label
 # is `field`, the per-phase label is `customresource_phase`, kind is
 # `customresource_kind`; see addons/observability/kube-state-metrics/values.yaml):
-#   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget
+#   BudgetPolicy: field=killSwitchFiredAt | currentSpendUsd | monthlyUsd | percentOfBudget | lastReconciled
 #   EvalSuite:    field=lastScore | passThreshold | lastRunAt
+#   SLOPolicy:    field=holdEngagedAt | holdObservedAt | lastEvaluated
+#   Platform, BudgetPolicy:
+#                 kube_customresource_condition{condition_type, condition_status},
+#                 whose value is the status itself: 1 for True, 0 for False
 #
 # Severity vocabulary matches every other rule group's (page | ticket);
 # the "warn" tier is expressed as `ticket` (the non-paging severity this repo routes).
@@ -73,8 +77,8 @@ spec:
           the EventBridge/SFN bus wired this suspends the Platform (phase Suspended,
           IRSA revoked, AgentFleets scaled to zero); in log-only mode only the
           KillSwitchFired condition is recorded. This does not self-clear — follow
-          the recovery runbook (deal with spend, un-suspend, then re-arm by
-          clearing status.killSwitchFiredAt).
+          the recovery runbook (deal with spend, re-arm by clearing
+          status.killSwitchFiredAt, then un-suspend).
         runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md
       data:
         - refId: A
@@ -89,6 +93,102 @@ spec:
             intervalMs: 1000
             maxDataPoints: 43200
             expr: "kube_customresource_status_field{customresource_kind=\"BudgetPolicy\",field=\"killSwitchFiredAt\"} != 0"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 1b. Kill switch fired, Platform never suspended — PAGE.
+    #     Firing publishes one BudgetBreach event, and the event exists to
+    #     suspend the Platform: EventBridge routes it to the governance state
+    #     machine, which detaches the tenant's Bedrock baseline policy and tags
+    #     its role suspended, and the Platform reconciler then sets phase
+    #     Suspended. AgentKillSwitchFired pages on the stamp alone, so it reads
+    #     the same whether the suspension landed or the tenant is still spending
+    #     past 120%. This pages on the second.
+    #
+    #     The budget reconciler says which on the BudgetPolicy's
+    #     KillSwitchUnrouted condition, on every budget tick while the stamp is
+    #     set: False for the first three budget ticks after the switch fires,
+    #     True after them if the Platform is still not Suspended, and False once
+    #     it is. The operator re-publishes the event with backoff, five times at
+    #     most, and keeps the condition True after the last, so the page stays
+    #     until the Platform is suspended or the kill switch is re-armed.
+    #
+    #     A tick that cannot publish the event fails before it writes the
+    #     condition, so with every publish refused this never fires.
+    #     AgentBudgetSpendUnreadable (agent-budget-read.yaml) counts those ticks.
+    #
+    #     The condition is as old as the last budget tick to finish, an hour at
+    #     most in production while they do, so the page can outlast a suspension
+    #     by that much. Once killSwitchFiredAt is cleared nothing writes it again
+    #     and it keeps its last status, so the rule reads the stamp beside it. A
+    #     policy whose Platform is deleted keeps both, so the page stays until the
+    #     policy is deleted too.
+    #
+    #     Where landing-zone publishes no kill-switch bus, the operator runs in
+    #     log-only mode: it records the breach and suspends nothing, so this
+    #     fires three ticks after AgentKillSwitchFired and clears with the same
+    #     re-arm.
+    #
+    #     derived_from: addons/observability/kube-state-metrics/values.yaml — the
+    #       BudgetPolicy condition projection (condition_type and
+    #       condition_status labels) and its killSwitchFiredAt field;
+    #       eks-agent-platform at operator-v0.8.3, budget_reconcile.go
+    #       (killSwitchEffect, whose status the condition takes).
+    - uid: agent-platform-killswitch-unrouted
+      title: AgentKillSwitchUnrouted
+      condition: B
+      for: 0m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: page
+        service: eks-agent-platform
+        component: kill-switch
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.namespace }}/{{ $labels.name }} fired its kill
+          switch, and its Platform is still not suspended
+        description: >
+          The kill switch fired at least three budget ticks ago, and on the last
+          tick the operator found the policy's Platform still not Suspended. The
+          spend ceiling is not enforced: the tenant can still spend past 120% of
+          its budget. The BudgetBreach event did not reach the suspension state
+          machine, the state machine failed, or the Platform reconciler has not
+          acted on the suspended tag. Where no kill-switch bus is configured,
+          nothing suspends by design. Read the Platform's status.phase first: a
+          suspension that landed since the last tick clears this on the next
+          one. If it is not Suspended, suspend the tenant by hand, then find
+          where the chain broke.
+        runbook_url: https://github.com/nanohype/eks-gitops/blob/main/docs/runbooks/ai-platform-budget-killswitch.md#a-kill-switch-that-fired-and-never-suspended
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: >-
+              max by (cluster, namespace, name)
+              (kube_customresource_condition{customresource_kind="BudgetPolicy",condition_type="KillSwitchUnrouted",condition_status="True"})
+              and on (cluster, namespace, name)
+              kube_customresource_status_field{customresource_kind="BudgetPolicy",field="killSwitchFiredAt"} > 0
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange: {from: 600, to: 0}
@@ -557,6 +657,165 @@ spec:
             conditions:
               - type: query
                 evaluator: {type: gt, params: [1800]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 7. A vcluster that stays down — TICKET.
+    #    A Platform with spec.isolation: vcluster runs its tenant in a virtual
+    #    cluster, and the operator reports the vcluster's health on the
+    #    Platform's VClusterReady condition: False while it provisions, while
+    #    Argo CD is missing, and on a vcluster error. The first two requeue with
+    #    no error. A vcluster error does count in
+    #    controller_runtime_reconcile_errors_total, as one Platform's among the
+    #    operator's, and nothing that reads that counter (agent-operator.yaml)
+    #    names a Platform. Fifteen minutes is past a normal bring-up. A ticket,
+    #    not a page: the Platform's host side, and the synced pods already
+    #    running, are unaffected.
+    #
+    #    kube-state-metrics projects each condition with its status as a label
+    #    and takes the value from that status, 1 for True and 0 for False, so a
+    #    False condition's series reads 0, which no threshold over 0 trips and
+    #    `== 1` never matches. The rule selects the series by its label and
+    #    counts it, so its presence is the condition. A condition that turns
+    #    True drops the False series, and the ticket resolves.
+    #
+    #    A suspended Platform is left out. The operator sets the condition False
+    #    on one and never True, so a vcluster that restarted during a suspension
+    #    would read as down until the suspension lifts, however healthy.
+    #
+    #    The catalog's own Platform, ops, is isolation: namespace, so this reads
+    #    the vcluster-tier Platforms an adopter creates.
+    #
+    #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
+    #      Platform condition projection (condition_type and condition_status
+    #      labels, valueFrom status) and its phase, a state set; eks-agent-platform
+    #      at operator-v0.8.3, platform_controller.go (setVClusterReady) and
+    #      vcluster.go (conditionVClusterReady).
+    - uid: agent-platform-vcluster-not-ready
+      title: AgentVClusterNotReady
+      condition: B
+      for: 15m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: vcluster
+      annotations:
+        summary: >-
+          Platform {{ $labels.namespace }}/{{ $labels.name }}'s vcluster has not
+          been ready for 15 minutes
+        description: >
+          The Platform's VClusterReady condition has been False for 15 minutes,
+          past a normal bring-up. Nothing new reconciles into the vcluster:
+          agent Deployments, sandbox pods and KEDA scalers requeue until it
+          recovers. The Platform's host side and the synced pods already running
+          are unaffected. The condition's reason names the cause: ArgoCDRequired,
+          VClusterError or Provisioning.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/vcluster-down.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: >-
+              count by (namespace, name)
+              (kube_customresource_condition{customresource_kind="Platform",condition_type="VClusterReady",condition_status="False"})
+              unless on (namespace, name)
+              kube_customresource_status_phase{customresource_kind="Platform",customresource_phase="Suspended"} == 1
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [0]}
+                operator: {type: and}
+                query: {params: [A]}
+                reducer: {type: last, params: []}
+    # 8. Budget evaluation stale — TICKET.
+    #    The budget reconciler stamps BudgetPolicy.status.lastReconciled on each
+    #    tick whose reconcile succeeded. A tick whose status write fails returns
+    #    the error, which counts in the operator's error ratio and names no
+    #    policy there; a reconciler that has stopped ticking stamps nothing at
+    #    all. Either way the budget goes unevaluated and its kill switch cannot
+    #    fire. Two hours is two of production's 1h ticks.
+    #
+    #    A spend read that fails leaves the stamp where it was too, so this
+    #    follows AgentBudgetSpendUnreadable (agent-budget-read.yaml), which names
+    #    the cause, by an hour or two. A tick that finds no cost pipeline
+    #    succeeds, with a CUR leg of zero, and moves the stamp, so that case is
+    #    AgentBudgetSpendUnreadable's alone.
+    #
+    #    Reads the kube-state-metrics projection, which reports the stamp
+    #    whether or not the operator is up. nilIsZero makes a policy that has
+    #    never been evaluated read 0, so it fires too, which is correct. On
+    #    AgentSLOEvaluationStale's pattern.
+    #
+    #    derived_from: addons/observability/kube-state-metrics/values.yaml — the
+    #      BudgetPolicy lastReconciled projection (nilIsZero); eks-agent-platform
+    #      at operator-v0.8.3, budget_reconcile.go (applyBudgetStatus stamps it,
+    #      applyBudgetStatusError does not).
+    - uid: agent-platform-budget-evaluation-stale
+      title: AgentBudgetEvaluationStale
+      condition: B
+      for: 15m
+      noDataState: OK
+      execErrState: Error
+      isPaused: false
+      labels:
+        severity: ticket
+        service: eks-agent-platform
+        component: budget
+      annotations:
+        summary: >-
+          BudgetPolicy {{ $labels.namespace }}/{{ $labels.name }} has not been
+          evaluated for two hours, or never has been
+        description: >
+          BudgetPolicy.status.lastReconciled has not advanced in two hours, two
+          of production's ticks, or has never been set, so the budget is not being
+          evaluated against its spend and its kill switch cannot fire. Read the policy's
+          BudgetReconciled condition: ReconcileFailed names a failed spend read,
+          which AgentBudgetSpendUnreadable reports as well. With no failed
+          condition, the reconcile is failing at its status write or not running
+          at all: read the operator's logs for the budget reconciler.
+        runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/budget-stale.md
+      data:
+        - refId: A
+          datasourceUid: managed-prometheus
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: A
+            datasource: {type: prometheus, uid: managed-prometheus}
+            editorMode: code
+            instant: true
+            range: false
+            intervalMs: 1000
+            maxDataPoints: 43200
+            expr: "time() - max by (namespace, name) (kube_customresource_status_field{customresource_kind=\"BudgetPolicy\",field=\"lastReconciled\"})"
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: {from: 3600, to: 0}
+          model:
+            refId: B
+            type: threshold
+            datasource: {type: __expr__, uid: __expr__}
+            expression: A
+            conditions:
+              - type: query
+                evaluator: {type: gt, params: [7200]}
                 operator: {type: and}
                 query: {params: [A]}
                 reducer: {type: last, params: []}

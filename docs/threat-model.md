@@ -408,6 +408,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   (`addons/ai-platform/agent-platform/base/platform.yaml:"killSwitchEnabled: true alertThresholdsPercent: [50, 80, 100]"`).
   Grafana alerts **page** the instant the kill-switch stamps
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentKillSwitchFired"`),
+  when a stamped kill-switch has still not suspended its Platform three budget
+  ticks later
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentKillSwitchUnrouted"`),
   when a budget breaches its hard cap
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetHardCapBreached"`),
   when a budget cannot read its spend, so it is not evaluated and its
@@ -417,11 +420,16 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   and when evals regress
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalBelowThreshold"`).
   They open a **ticket** when spend crosses an alert threshold
-  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`)
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetThresholdCrossed"`),
+  when a budget has gone two hours without being evaluated, so its kill-switch
+  cannot fire
+  (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentBudgetEvaluationStale"`)
   and when evals go stale or never run
   (`dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalStale"`,
   `dashboards/agent-platform/alerting/agent-platform.yaml:"title: AgentEvalNeverRan"`).
-  Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`.
+  Each links the recovery runbook, `docs/runbooks/ai-platform-budget-killswitch.md`,
+  but AgentBudgetEvaluationStale, which links eks-agent-platform's runbook for a
+  stale budget.
 - **Information disclosure / tampering (one Platform's evals reaching
   another's)** — the eval-reports bucket is shared by every Platform. The
   operator runs each Platform's evals under its own `eval-<platform>`
@@ -908,9 +916,9 @@ customer fork ──ArgoCD app-of-apps──► ApplicationSets ──► fleet 
   so (`dashboards/falco/alerting/falco.yaml:"title: FalcoMetricsAbsent"`), and
   a node whose scrape has failed for ten minutes while the others report opens
   a ticket (`dashboards/falco/alerting/falco.yaml:"title: FalcoScrapeFailing"`).
-  Nodes Falco's DaemonSet should run on with no Falco target for fifteen
-  minutes, no Falco pod running there or no node agent, open a ticket naming
-  the cluster (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodesUnscraped"`).
+  A node with no Falco target for fifteen minutes, no Falco pod running there or
+  no node agent, opens a ticket naming it
+  (`dashboards/falco/alerting/falco.yaml:"title: FalcoNodesUnscraped"`).
   A kernel ring buffer that drops events produces no matches and so no page.
   trivy-operator's findings stay in the cluster as report resources
   (VulnerabilityReport, ConfigAuditReport and their siblings): nothing scrapes

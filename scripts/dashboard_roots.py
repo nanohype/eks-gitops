@@ -42,6 +42,9 @@ gone, the severity-route gate stopped reading the portal's and the vend
 pipeline's rule groups and passed, and their objectives reached no cluster. So
 a root in the tree that no generator delivers is refused with the rest.
 
+Loading this module also teaches PyYAML's safe loader to read a plain `=` as
+Kubernetes does, for the gates that read a root's render.
+
 A tree this cannot read, such as an ApplicationSet that is not there, a root it
 names that is not a directory, a root two generators place differently, or a
 matchExpressions entry Kubernetes would not read, stops the gate with
@@ -60,6 +63,16 @@ from types import ModuleType
 from typing import NamedTuple, NoReturn
 
 import gatelib
+import yaml
+
+# kustomize writes a routing matcher's `=` unquoted. YAML 1.1 gives a plain `=`
+# a tag of its own, which PyYAML's safe loader has no constructor for and stops
+# at; the API server's decoder reads the string "=".
+yaml.SafeLoader.add_constructor(
+    "tag:yaml.org,2002:value",
+    # The value tag only ever makes a ScalarNode, which PyYAML's stub does not say.
+    lambda loader, node: loader.construct_scalar(node),  # type: ignore[arg-type]
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPSET = ROOT / "applicationsets" / "dashboards.yaml"
