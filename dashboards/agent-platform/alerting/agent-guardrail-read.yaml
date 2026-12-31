@@ -29,7 +29,7 @@
 # GuardrailUnenforced condition, which this rule does not read.
 #
 # derived_from: eks-agent-platform at operator-v0.8.4, the operator the pinned
-#   chart 0.8.19 runs: operators/internal/controller/metrics.go (the counter and
+#   chart 0.8.20 runs: operators/internal/controller/metrics.go (the counter and
 #   its reason label) and modelgateway_reconcile.go (the five-minute re-read and
 #   both increments).
 apiVersion: grafana.integreatly.org/v1beta1

@@ -23,7 +23,7 @@
 # five minutes.
 #
 # Grafana-managed, evaluated by Amazon Managed Grafana against AMP. Operator chart
-# 0.8.19 ships no PrometheusRule: the operator repository keeps its alert rules
+# 0.8.20 ships no PrometheusRule: the operator repository keeps its alert rules
 # here, since this stack runs no Prometheus ruler to evaluate one.
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
