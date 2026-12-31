@@ -1,0 +1,8 @@
+# Argo CD's application controller, which is neither the operator nor one of
+# Kubernetes' controllers.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: created-and-deleted
+userInfo:
+  username: system:serviceaccount:argocd:argocd-application-controller

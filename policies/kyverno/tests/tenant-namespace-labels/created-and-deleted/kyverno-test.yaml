@@ -1,0 +1,26 @@
+# The policy matches updates, so creating and deleting a tenant's namespace never
+# reach it, whoever does either. What it decides of an update is in
+# match-conditions.yaml beside this suite: the CLI hands an update the same object
+# as old and new, and one that changes nothing is skipped.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-namespace-labels-created-and-deleted
+policies:
+  - ../../../identity/base/restrict-tenant-namespace-labels.yaml
+resources:
+  - ../resources.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-tenant-namespace-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Namespace
+    resources: [tenants-created]
+    result: skip
+  - policy: restrict-tenant-namespace-labels
+    isValidatingPolicy: true
+    operation: DELETE
+    kind: Namespace
+    resources: [tenants-deleted]
+    result: skip

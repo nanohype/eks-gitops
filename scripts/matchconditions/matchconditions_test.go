@@ -16,27 +16,40 @@
 // k8s.io/apiserver release go.mod pins. The request is the one that matcher
 // builds itself, with CreateAdmissionRequest, from admission attributes.
 //
-// A case says whether the API server calls Kyverno, and when it does not, which
-// condition was the first to be false: the condition that skips the call.
+// A case says whether the API server calls Kyverno, and when it does not, what
+// skips the call: the policy's object selector, matched as the API server matches
+// a webhook's (predicates/object), or the first condition that was false. When it
+// does, a case can say what the policy's refusal says, and the policy's
+// validation is held to refusing the request in those words.
+//
+// Of a policy that matches updates alone, these cases are the only proof: in a
+// suite row its old and new objects never differ. So each of its calls has to name
+// the refusal, and its matchConstraints may hold nothing that is not read here.
 package matchconditions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
 	plugincel "k8s.io/apiserver/pkg/admission/plugin/cel"
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/matchconditions"
+	"k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/object"
+	"k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/rules"
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/cel/environment"
 	"sigs.k8s.io/yaml"
@@ -52,8 +65,13 @@ const testsDir = "../../policies/kyverno/tests"
 var required = []string{
 	"gateway-proxy-labels",
 	"tenant-kyverno-policies",
+	"tenant-namespace-labels",
 	"tenant-pod-service-accounts",
 }
+
+// objectSelector is what a case names in skippedBy when the policy's object
+// selector, rather than one of its conditions, keeps the request from Kyverno.
+const objectSelector = "objectSelector"
 
 type caseFile struct {
 	// Policy is the policy whose conditions the cases run, relative to the file.
@@ -69,14 +87,20 @@ type testCase struct {
 	Resource string `json:"resource,omitempty"`
 	// Subresource is the subresource the request writes, ephemeralcontainers
 	// for one adding an ephemeral container to a Pod.
-	Subresource string         `json:"subresource,omitempty"`
-	Username    string         `json:"username"`
-	Object      map[string]any `json:"object"`
-	OldObject   map[string]any `json:"oldObject,omitempty"`
-	// Calls is whether the API server calls Kyverno: every condition is true.
+	Subresource string `json:"subresource,omitempty"`
+	Username    string `json:"username"`
+	// Groups are the groups the user is in, where a case turns on them.
+	Groups    []string       `json:"groups,omitempty"`
+	Object    map[string]any `json:"object"`
+	OldObject map[string]any `json:"oldObject,omitempty"`
+	// Calls is whether the API server calls Kyverno: the policy's object selector
+	// matches and every condition is true.
 	Calls *bool `json:"calls"`
-	// SkippedBy is the first condition that is false, when Calls is false.
+	// SkippedBy is objectSelector or the first condition that is false, when
+	// Calls is false.
 	SkippedBy string `json:"skippedBy,omitempty"`
+	// Refusal is text the policy's refusal holds, when Calls is true.
+	Refusal string `json:"refusal,omitempty"`
 }
 
 type policyFile struct {
@@ -85,41 +109,59 @@ type policyFile struct {
 	} `json:"metadata"`
 	Spec struct {
 		FailurePolicy    *admissionregistrationv1.FailurePolicyType `json:"failurePolicy"`
-		MatchConstraints struct {
-			ResourceRules []resourceRule `json:"resourceRules"`
-		} `json:"matchConstraints"`
-		MatchConditions []admissionregistrationv1.MatchCondition `json:"matchConditions"`
+		MatchConstraints matchConstraints                           `json:"matchConstraints"`
+		MatchConditions  []admissionregistrationv1.MatchCondition   `json:"matchConditions"`
+		Validations      []admissionregistrationv1.Validation       `json:"validations"`
 	} `json:"spec"`
 }
 
-// resourceRule is one of a policy's resourceRules, which decide the requests
-// Kyverno's webhook for the policy is sent at all.
-type resourceRule struct {
-	APIGroups   []string `json:"apiGroups"`
-	APIVersions []string `json:"apiVersions"`
-	Operations  []string `json:"operations"`
-	Resources   []string `json:"resources"`
+// matchConstraints are what a policy says of the requests Kyverno's webhook for it
+// is sent at all, as far as a case is run through them.
+type matchConstraints struct {
+	ObjectSelector *metav1.LabelSelector                        `json:"objectSelector"`
+	ResourceRules  []admissionregistrationv1.RuleWithOperations `json:"resourceRules"`
+	// unread names a field the policy sets beyond these, a namespaceSelector or a
+	// rule's resourceNames, whose part in the match no case shows.
+	unread error
 }
 
-// routes says whether the rules send a request for the resource, subresource
-// and operation to the webhook, as the API server matches a webhook's rules.
-func routes(rules []resourceRule, gvr schema.GroupVersionResource, subresource, operation string) bool {
-	resource := gvr.Resource
-	if subresource != "" {
-		resource += "/" + subresource
+// UnmarshalJSON reads the fields above, and again strictly for one beyond them.
+func (m *matchConstraints) UnmarshalJSON(raw []byte) error {
+	type fields matchConstraints
+	if err := json.Unmarshal(raw, (*fields)(m)); err != nil {
+		return err
 	}
-	for _, r := range rules {
-		if has(r.APIGroups, gvr.Group) && has(r.APIVersions, gvr.Version) &&
-			has(r.Operations, operation) && has(r.Resources, resource) {
-			return true
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	m.unread = strict.Decode(new(fields))
+	return nil
+}
+
+// GetParsedObjectSelector gives the API server's matcher the policy's object
+// selector. A policy without one selects every object.
+func (p policyFile) GetParsedObjectSelector() (labels.Selector, error) {
+	if p.Spec.MatchConstraints.ObjectSelector == nil {
+		return labels.Everything(), nil
+	}
+	return metav1.LabelSelectorAsSelector(p.Spec.MatchConstraints.ObjectSelector)
+}
+
+// matchesUpdatesAlone says whether every one of the policy's rules matches
+// updates and nothing else.
+func (p policyFile) matchesUpdatesAlone() bool {
+	for _, r := range p.Spec.MatchConstraints.ResourceRules {
+		if len(r.Operations) != 1 || r.Operations[0] != admissionregistrationv1.Update {
+			return false
 		}
 	}
-	return false
+	return len(p.Spec.MatchConstraints.ResourceRules) > 0
 }
 
-func has(list []string, value string) bool {
-	for _, v := range list {
-		if v == value || v == "*" {
+// routes says whether one of the policy's rules sends the request to the webhook,
+// by the matcher the API server reads a webhook's rules with.
+func (p policyFile) routes(attrs admission.Attributes) bool {
+	for _, r := range p.Spec.MatchConstraints.ResourceRules {
+		if (&rules.Matcher{Rule: r, Attr: attrs}).Matches() {
 			return true
 		}
 	}
@@ -181,7 +223,7 @@ func TestMatchConditions(t *testing.T) {
 				t.FailNow()
 			}
 			for _, c := range cf.Cases {
-				t.Run(c.Name, func(t *testing.T) { run(t, matcher, p.Spec.MatchConstraints.ResourceRules, c) })
+				t.Run(c.Name, func(t *testing.T) { run(t, matcher, p, c) })
 			}
 		})
 	}
@@ -211,16 +253,36 @@ func compile(t *testing.T, p policyFile) matchconditions.Matcher {
 	return matchconditions.NewMatcher(filter, p.Spec.FailurePolicy, "webhook", "validating", p.Metadata.Name)
 }
 
+// refusal is the policy with its validation where its conditions were, for the
+// same compiler and matcher: "refused" is true when the validation is false, and
+// "says" when the message holds the text. problems leaves only a policy with one
+// validation and a messageExpression to reach it.
+func refusal(p policyFile, text string) policyFile {
+	validation := p.Spec.Validations[0]
+	p.Spec.MatchConditions = []admissionregistrationv1.MatchCondition{
+		{Name: "refused", Expression: "!(" + validation.Expression + ")"},
+		{Name: "says", Expression: "(" + validation.MessageExpression + ").contains(" + strconv.Quote(text) + ")"},
+	}
+	return p
+}
+
 // problems are the ways a case file could pass without deciding anything: a
 // case with no name or no verdict, a skip that names no condition or one the
-// policy lacks, a call that names one, or cases that never call Kyverno or
-// never skip it, which a condition always true or always false would pass.
+// policy lacks, a call that names one, a refusal on a skip or of a policy whose
+// refusal is not one messageExpression's, a call of a policy on updates alone that
+// says nothing of the refusal, such a policy with a constraint no case is run
+// through, or cases that never call Kyverno or never skip it, which a condition
+// always true or always false would pass.
 func problems(cf caseFile, p policyFile) []string {
-	names := map[string]bool{}
+	names := map[string]bool{objectSelector: p.Spec.MatchConstraints.ObjectSelector != nil}
 	for _, mc := range p.Spec.MatchConditions {
 		names[mc.Name] = true
 	}
 	var found []string
+	if unread := p.Spec.MatchConstraints.unread; unread != nil && p.matchesUpdatesAlone() {
+		found = append(found, fmt.Sprintf("%s matches updates alone, by a matchConstraints field no case is run through: %v",
+			p.Metadata.Name, unread))
+	}
 	var calls, skips int
 	for _, c := range cf.Cases {
 		switch {
@@ -233,6 +295,14 @@ func problems(cf caseFile, p policyFile) []string {
 		case !*c.Calls && !names[c.SkippedBy]:
 			found = append(found, fmt.Sprintf("%q skips Kyverno on %q, which is no condition of %s",
 				c.Name, c.SkippedBy, p.Metadata.Name))
+		case !*c.Calls && c.Refusal != "":
+			found = append(found, fmt.Sprintf("%q names a refusal and never calls Kyverno", c.Name))
+		case c.Refusal != "" && (len(p.Spec.Validations) != 1 || p.Spec.Validations[0].MessageExpression == ""):
+			found = append(found, fmt.Sprintf("%q names a refusal, and %s has not one validation with a messageExpression to read it off",
+				c.Name, p.Metadata.Name))
+		case *c.Calls && c.Refusal == "" && p.matchesUpdatesAlone():
+			found = append(found, fmt.Sprintf("%q says nothing of the refusal, and %s matches updates alone: "+
+				"a suite row's old and new objects never differ", c.Name, p.Metadata.Name))
 		case *c.Calls:
 			calls++
 		default:
@@ -246,8 +316,9 @@ func problems(cf caseFile, p policyFile) []string {
 	return found
 }
 
-// run evaluates one case through the matcher and compares the verdict.
-func run(t *testing.T, matcher matchconditions.Matcher, rules []resourceRule, c testCase) {
+// run evaluates one case through the policy's selector and the matcher, compares
+// the verdict, and holds the policy to the refusal the case names.
+func run(t *testing.T, matcher matchconditions.Matcher, p policyFile, c testCase) {
 	t.Helper()
 	attrs, err := attributes(c)
 	if err != nil {
@@ -255,20 +326,37 @@ func run(t *testing.T, matcher matchconditions.Matcher, rules []resourceRule, c 
 	}
 	// A request the rules never send is decided before any condition is read,
 	// so a case outside them proves nothing about the conditions.
-	if !routes(rules, attrs.GetResource(), attrs.GetSubresource(), string(attrs.GetOperation())) {
+	if !p.routes(attrs) {
 		t.Fatalf("the policy's resourceRules do not send %s %s/%s to Kyverno",
 			attrs.GetOperation(), attrs.GetResource().Resource, attrs.GetSubresource())
 	}
-	result := matcher.Match(context.Background(), attrs, nil, nil)
+	called, selectorError := (&object.Matcher{}).MatchObjectSelector(p, attrs)
+	if selectorError != nil {
+		t.Fatalf("the object selector did not evaluate: %v", selectorError)
+	}
+	skippedBy := objectSelector
+	if called {
+		result := matcher.Match(context.Background(), attrs, nil, nil)
+		if result.Error != nil {
+			t.Fatalf("the conditions did not evaluate: %v", result.Error)
+		}
+		called, skippedBy = result.Matches, result.FailedConditionName
+	}
+	if called != *c.Calls {
+		t.Fatalf("Kyverno called: %t, want %t (skipped by %q)", called, *c.Calls, skippedBy)
+	}
+	if !called && skippedBy != c.SkippedBy {
+		t.Fatalf("skipped by %q, want %q", skippedBy, c.SkippedBy)
+	}
+	if c.Refusal == "" {
+		return
+	}
+	result := compile(t, refusal(p, c.Refusal)).Match(context.Background(), attrs, nil, nil)
 	if result.Error != nil {
-		t.Fatalf("the conditions did not evaluate: %v", result.Error)
+		t.Fatalf("the validation did not evaluate: %v", result.Error)
 	}
-	if result.Matches != *c.Calls {
-		t.Fatalf("Kyverno called: %t, want %t (first false condition: %q)",
-			result.Matches, *c.Calls, result.FailedConditionName)
-	}
-	if !result.Matches && result.FailedConditionName != c.SkippedBy {
-		t.Fatalf("skipped by %q, want %q", result.FailedConditionName, c.SkippedBy)
+	if !result.Matches {
+		t.Fatalf("the refusal's %q does not hold: want a refusal holding %q", result.FailedConditionName, c.Refusal)
 	}
 }
 
@@ -306,7 +394,7 @@ func attributes(c testCase) (*admission.VersionedAttributes, error) {
 		gvr.Resource = c.Resource
 	}
 	record := admission.NewAttributesRecord(object, oldObject, gvk, object.GetNamespace(), object.GetName(),
-		gvr, c.Subresource, operation, nil, false, &user.DefaultInfo{Name: c.Username})
+		gvr, c.Subresource, operation, nil, false, &user.DefaultInfo{Name: c.Username, Groups: c.Groups})
 	// The objects already carry the kind the request names, so the API server's
 	// conversion hands them through unchanged and needs no type registered.
 	return admission.NewVersionedAttributes(record, gvk, admission.NewObjectInterfacesFromScheme(runtime.NewScheme()))

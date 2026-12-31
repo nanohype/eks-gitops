@@ -47,9 +47,10 @@ WHAT IT DOES
        violation as `fail` under either action; its --audit-warn does nothing for
        ValidatingPolicy in 1.20, so the action cannot be read off the report.)
        The networking and identity groups' ValidatingPolicies hold a boundary
-       instead, who may write a tenant's network policy or a provider its
-       namespace reads secrets through, and are held to [Deny], failurePolicy
-       Fail and admission on in every overlay, development's included.
+       instead, who may write a tenant's network policy, a provider its
+       namespace reads secrets through or the labels that say whose the
+       namespace is, and are held to [Deny], failurePolicy Fail and admission on
+       in every overlay, development's included.
     3. CANARY — the functional half is rendered alongside a deliberately
        non-compliant workload in a namespace on no exclusion list, and the run is
        required to report exactly that one resource failing exactly the

@@ -1638,6 +1638,194 @@ run 1 "match conditions: a foreground delete of a Kyverno policy waits on an upd
   go -C scripts/matchconditions test -count=1 ./...
 res $F
 
+# The labels the operator puts on a tenant's namespace. The policy matches updates
+# alone, so the match-condition tests, which run it on distinct old and new
+# objects, hold what it refuses, and its suite, held to exit 1 on its own as the
+# ones above are, that a create and a delete never reach it. Each plant below is
+# named by what the tests hold.
+NSLABELS=policies/kyverno/tests/tenant-namespace-labels
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"    - name: not-the-operator\n(?:      .*\n)+?(?=    [-#]|  [a-z])", "", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   asked Kyverno about the operator's writes too")
+PYQ
+run 1 "match conditions: the operator changes its own labels" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("request.userInfo.username != 'system:serviceaccount:eks-agent-platform:operator'", "request.userInfo.username.endsWith(':operator') == false", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched the operator by the end of its username")
+PYQ
+run 1 "match conditions: the operator is matched by its full username" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'app.kubernetes.io/component',\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   left one label out of the ones the operator puts there")
+PYQ
+run 1 "match conditions: the policy holds each of the operator's labels" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("          'pod-security.kubernetes.io/enforce-version',\n", "", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   left one version label out")
+PYQ
+run 1 "match conditions: the policy holds the Pod Security version labels" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("].exists(key, object.metadata.?labels[?key] != oldObject.metadata.?labels[?key]) ||", "].exists(key, object.metadata.?labels[?key].hasValue() && object.metadata.?labels[?key] != oldObject.metadata.?labels[?key]) ||", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   compared only the labels the update leaves there")
+PYQ
+run 1 "match conditions: a label taken off is a label changed" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"    - name: a-tenants-namespace\n(?:      .*\n)+?(?=    [-#]|  [a-z])", "", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   dropped the condition on the labels the namespace had")
+PYQ
+run 1 "match conditions: the policy holds a namespace that was a tenant's before the update" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=re.sub(r"    objectSelector:\n      matchLabels:\n(?:        .*\n)+", "", s, count=1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   selected every namespace")
+PYQ
+run 1 "match conditions: the policy selects a tenant's namespaces" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("[namespaces, namespaces/status, namespaces/finalize]", "[namespaces, namespaces/finalize]", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   stopped matching the status subresource")
+PYQ
+run 1 "match conditions: the policy matches namespaces/status" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("[namespaces, namespaces/status, namespaces/finalize]", "[namespaces, namespaces/status]", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   stopped matching the finalize subresource")
+PYQ
+run 1 "match conditions: the policy matches namespaces/finalize" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("  matchConstraints:\n", "  matchConstraints:\n    namespaceSelector: {}\n", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   narrowed the policy by a field the cases are not run through")
+PYQ
+run 1 "match conditions: every matchConstraints field of a policy on updates alone is read" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace('    - expression: "false"\n', '    - expression: "true"\n', 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   admitted what the conditions let through")
+PYQ
+run 1 "match conditions: the policy refuses what its conditions let through" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/tests/tenant-namespace-labels/match-conditions.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("refusal: its pods are held to; kubernetes-admin may not", "refusal: its pods are held to; an administrator may not", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   had a case expect words the refusal does not hold")
+PYQ
+run 1 "match conditions: a case quotes the refusal" \
+  go -C scripts/matchconditions test -count=1 ./...
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("operations: [UPDATE]", "operations: [CREATE, UPDATE]", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched creates too")
+PYQ
+run 1 "kyverno: creating a tenant's namespace is outside the policy" \
+  ./scripts/kyverno-test.sh "$NSLABELS"
+res $F
+
+F=policies/kyverno/identity/base/restrict-tenant-namespace-labels.yaml; mut $F
+plant "$F" <<'PYQ'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m=s.replace("operations: [UPDATE]", "operations: [UPDATE, DELETE]", 1)
+assert m!=s, "mutation did not land"
+p.write_text(m)
+print("   matched deletes too")
+PYQ
+run 1 "kyverno: deleting a tenant's namespace is outside the policy" \
+  ./scripts/kyverno-test.sh "$NSLABELS"
+res $F
+
 F=policies/kyverno/identity/base/restrict-tenant-kyverno-policies.yaml; mut $F
 plant "$F" <<'PYQ'
 import pathlib,sys

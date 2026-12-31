@@ -1,0 +1,372 @@
+# The policy's object selector and match conditions, run on updates of a Namespace
+# whose old and new objects differ, and what its refusal says. The policy matches
+# updates alone, and the Kyverno CLI hands an update the same object as both, so in
+# a suite row no label ever changes. Here scripts/matchconditions runs them through
+# the API server's own webhook matcher, and each case says whether the API server
+# calls Kyverno and, when it does not, whether the selector or which condition
+# skips the call.
+policy: ../../identity/base/restrict-tenant-namespace-labels.yaml
+cases:
+  # What goes on in a tenant's namespace.
+  - name: the operator moves the namespace to another tenant
+    operation: UPDATE
+    username: system:serviceaccount:eks-agent-platform:operator
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenants-alpha
+        labels: &operators
+          app.kubernetes.io/managed-by: eks-agent-platform
+          app.kubernetes.io/component: tenant
+          app.kubernetes.io/part-of: eks-agent-platform
+          agents.nanohype.dev/platform: alpha
+          agents.nanohype.dev/tenant: acme
+          agents.nanohype.dev/persona: eng
+          platform.nanohype.dev/team: acme
+          platform.nanohype.dev/environment: production
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenants-alpha
+        labels:
+          app.kubernetes.io/managed-by: eks-agent-platform
+          app.kubernetes.io/component: tenant
+          app.kubernetes.io/part-of: eks-agent-platform
+          agents.nanohype.dev/platform: alpha
+          agents.nanohype.dev/tenant: globex
+          agents.nanohype.dev/persona: ops
+          platform.nanohype.dev/team: globex
+          platform.nanohype.dev/environment: production
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
+    calls: false
+    skippedBy: not-the-operator
+  - name: the operator labels a namespace that lacks them
+    operation: UPDATE
+    username: system:serviceaccount:eks-agent-platform:operator
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    calls: false
+    skippedBy: not-the-operator
+  - name: Argo CD writes its own label and its tracking annotation
+    operation: UPDATE
+    username: &argocd system:serviceaccount:argocd:argocd-application-controller
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenants-alpha
+        annotations: {argocd.argoproj.io/tracking-id: "chat:/Namespace:tenants-alpha/tenants-alpha"}
+        labels: {<<: *operators, app.kubernetes.io/instance: chat}
+    calls: false
+    skippedBy: changes-the-operators-labels
+  - name: a ServiceAccount of the namespace writes a label of its own
+    operation: UPDATE
+    username: &runtime system:serviceaccount:tenants-alpha:tenant-runtime
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *operators, acme.example/stage: beta}}}
+    calls: false
+    skippedBy: changes-the-operators-labels
+  - name: an administrator takes a Pod Security version off
+    operation: UPDATE
+    username: &admin kubernetes-admin
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/enforce-version: v1.24}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    calls: false
+    skippedBy: changes-the-operators-labels
+  # What Kubernetes' controllers write as a deleted namespace goes.
+  - name: the namespace controller records what is left in a namespace being deleted
+    operation: UPDATE
+    resource: namespaces
+    subresource: status
+    username: &namespaces system:serviceaccount:kube-system:namespace-controller
+    oldObject: &deleted
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: *operators, deletionTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {finalizers: [kubernetes]}
+      status: {phase: Terminating}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: *operators, deletionTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {finalizers: [kubernetes]}
+      status:
+        phase: Terminating
+        conditions: [{type: NamespaceContentRemaining, status: "True"}]
+    calls: false
+    skippedBy: changes-the-operators-labels
+  - name: the namespace controller finishes deleting one
+    operation: UPDATE
+    resource: namespaces
+    subresource: finalize
+    username: *namespaces
+    oldObject: *deleted
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: *operators, deletionTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {finalizers: []}
+      status: {phase: Terminating}
+    calls: false
+    skippedBy: changes-the-operators-labels
+  - name: the garbage collector takes its finalizer off one deleted in the foreground
+    operation: UPDATE
+    username: system:serviceaccount:kube-system:generic-garbage-collector
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenants-alpha
+        labels: *operators
+        deletionTimestamp: "2026-01-01T00:00:00Z"
+        finalizers: [foregroundDeletion]
+      spec: {finalizers: [kubernetes]}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: *operators, deletionTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {finalizers: [kubernetes]}
+    calls: false
+    skippedBy: changes-the-operators-labels
+  # Namespaces that are no tenant's.
+  - name: a namespace of the catalog takes another Pod Security level
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: velero, labels: {pod-security.kubernetes.io/enforce: baseline}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: velero, labels: {pod-security.kubernetes.io/enforce: privileged}}}
+    calls: false
+    skippedBy: objectSelector
+  - name: a namespace the operator manages that is no tenant's changes
+    operation: UPDATE
+    username: *argocd
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: shared, labels: {app.kubernetes.io/managed-by: eks-agent-platform, app.kubernetes.io/component: shared}}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: shared, labels: {app.kubernetes.io/managed-by: eks-agent-platform, app.kubernetes.io/component: gateway}}
+    calls: false
+    skippedBy: objectSelector
+  - name: a namespace another tool calls a tenant's changes
+    operation: UPDATE
+    username: *argocd
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: shared, labels: {app.kubernetes.io/managed-by: Helm, app.kubernetes.io/component: tenant}}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: shared, labels: {app.kubernetes.io/managed-by: Helm, app.kubernetes.io/component: web}}
+    calls: false
+    skippedBy: objectSelector
+  - name: a namespace that was no tenant's is given both labels
+    operation: UPDATE
+    username: *admin
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-beta, labels: {app.kubernetes.io/managed-by: eks-agent-platform}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-beta, labels: *operators}}
+    calls: false
+    skippedBy: a-tenants-namespace
+  - name: a namespace another tool calls a tenant's is given both labels
+    operation: UPDATE
+    username: *admin
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-beta, labels: {app.kubernetes.io/managed-by: Helm, app.kubernetes.io/component: tenant}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-beta, labels: *operators}}
+    calls: false
+    skippedBy: a-tenants-namespace
+  # Each of the operator's labels, changed by another writer.
+  - name: app.kubernetes.io/managed-by changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: &two {app.kubernetes.io/managed-by: eks-agent-platform, app.kubernetes.io/component: tenant}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {app.kubernetes.io/managed-by: Helm, app.kubernetes.io/component: tenant}}}
+    calls: true
+    refusal: &refusal only the eks-agent-platform operator changes the labels of a tenant namespace that say whose it is
+  - name: app.kubernetes.io/component changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {app.kubernetes.io/managed-by: eks-agent-platform, app.kubernetes.io/component: web}}}
+    calls: true
+    refusal: *refusal
+  - name: app.kubernetes.io/part-of changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, app.kubernetes.io/part-of: eks-agent-platform}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, app.kubernetes.io/part-of: chat}}}
+    calls: true
+    refusal: *refusal
+  - name: agents.nanohype.dev/platform changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/platform: alpha}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/platform: beta}}}
+    calls: true
+    refusal: *refusal
+  - name: agents.nanohype.dev/tenant changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/tenant: acme}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/tenant: globex}}}
+    calls: true
+    refusal: *refusal
+  - name: agents.nanohype.dev/persona changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/persona: eng}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/persona: ops}}}
+    calls: true
+    refusal: *refusal
+  - name: platform.nanohype.dev/team changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, platform.nanohype.dev/team: acme}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, platform.nanohype.dev/team: globex}}}
+    calls: true
+    refusal: *refusal
+  - name: platform.nanohype.dev/environment changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, platform.nanohype.dev/environment: production}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, platform.nanohype.dev/environment: staging}}}
+    calls: true
+    refusal: *refusal
+  - name: pod-security.kubernetes.io/enforce changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/enforce: restricted}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/enforce: baseline}}}
+    calls: true
+    refusal: *refusal
+  - name: pod-security.kubernetes.io/audit changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/audit: restricted}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/audit: baseline}}}
+    calls: true
+    refusal: *refusal
+  - name: pod-security.kubernetes.io/warn changes
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/warn: restricted}}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, pod-security.kubernetes.io/warn: baseline}}}
+    calls: true
+    refusal: *refusal
+  # The release each Pod Security level is read by.
+  - name: pod-security.kubernetes.io/enforce-version is set
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/enforce-version: v1.24}}}
+    calls: true
+    refusal: *refusal
+  - name: pod-security.kubernetes.io/audit-version is set
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/audit-version: v1.24}}}
+    calls: true
+    refusal: *refusal
+  - name: pod-security.kubernetes.io/warn-version is set
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/warn-version: v1.24}}}
+    calls: true
+    refusal: *refusal
+  - name: a Pod Security version changes to another
+    operation: UPDATE
+    username: *argocd
+    oldObject:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/enforce-version: v1.36}}
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: {<<: *operators, pod-security.kubernetes.io/enforce-version: v1.24}}
+    calls: true
+    refusal: *refusal
+  # A label added or taken off is a label changed, whoever writes it and however.
+  - name: a label the namespace lacked is added
+    operation: UPDATE
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {<<: *two, agents.nanohype.dev/tenant: acme}}}
+    calls: true
+    refusal: *refusal
+  - name: a ServiceAccount of the namespace takes one label off
+    operation: UPDATE
+    username: *runtime
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: {app.kubernetes.io/managed-by: eks-agent-platform}}}
+    calls: true
+    refusal: its pods are held to; system:serviceaccount:tenants-alpha:tenant-runtime may not
+  - name: an administrator takes every label off
+    operation: UPDATE
+    username: *admin
+    groups: [system:masters, system:authenticated]
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha}}
+    calls: true
+    refusal: its pods are held to; kubernetes-admin may not
+  - name: a ServiceAccount called operator in the tenant's namespace changes one
+    operation: UPDATE
+    username: system:serviceaccount:tenants-alpha:operator
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    calls: true
+    refusal: its pods are held to; system:serviceaccount:tenants-alpha:operator may not
+  - name: another ServiceAccount of the operator's namespace changes one
+    operation: UPDATE
+    username: system:serviceaccount:eks-agent-platform:operator-reports
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    calls: true
+    refusal: its pods are held to; system:serviceaccount:eks-agent-platform:operator-reports may not
+  - name: a label comes off a namespace being deleted
+    operation: UPDATE
+    username: *argocd
+    oldObject: *deleted
+    object:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenants-alpha, labels: *two, deletionTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {finalizers: [kubernetes]}
+      status: {phase: Terminating}
+    calls: true
+    refusal: *refusal
+  - name: a write to the namespace's status takes one off
+    operation: UPDATE
+    resource: namespaces
+    subresource: status
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    calls: true
+    refusal: *refusal
+  - name: a write to the namespace's finalizers takes one off
+    operation: UPDATE
+    resource: namespaces
+    subresource: finalize
+    username: *argocd
+    oldObject: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *operators}}
+    object: {apiVersion: v1, kind: Namespace, metadata: {name: tenants-alpha, labels: *two}}
+    calls: true
+    refusal: *refusal
