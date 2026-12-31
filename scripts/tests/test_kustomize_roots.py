@@ -160,26 +160,21 @@ class TheTree(unittest.TestCase):
 
 class TheWorkflowsLists(unittest.TestCase):
     """CI's validate job and the diff workflow each write the roots out by hand,
-    where the Taskfile asks this script, so each list is held to what it derives."""
+    where the Taskfile asks this script, so each list is held to what it derives.
+    The validate job's schema and misconfiguration gates read a root its list names,
+    and no other."""
 
-    # The roots neither workflow renders, so the validate job's schema and
-    # misconfiguration gates never read them: `task render` and `task scan` do.
-    # Removed by the change that has both workflows render what the script prints.
-    LEFT_OUT = ("dashboards/opencost", "dashboards/spokes", "dashboards/velero")
+    # One line once a backslash has joined the next to it, as the shell reads it. A
+    # list broken without one is a syntax error there, and no list here.
+    LIST = re.compile(r"^ +for dir in ((?:addons|dashboards)/[^;\n]+); do$", re.MULTILINE)
 
-    LIST = re.compile(r"^ +for dir in ((?:addons|dashboards)/[^;]+); do$", re.MULTILINE)
-
-    def test_each_workflow_renders_every_root_but_those_recorded(self):
+    def test_each_workflow_renders_every_root(self):
         found, _ = kr.roots()
         for name in ("ci.yml", "diff.yml"):
             with self.subTest(workflow=name):
                 text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
-                (listed,) = self.LIST.findall(text)
-                self.assertEqual(
-                    sorted([*listed.split(), *self.LEFT_OUT]),
-                    found,
-                    "a root is in neither the workflow's list nor LEFT_OUT, or in both",
-                )
+                (listed,) = self.LIST.findall(text.replace("\\\n", " "))
+                self.assertEqual(sorted(listed.split()), found)
 
 
 if __name__ == "__main__":

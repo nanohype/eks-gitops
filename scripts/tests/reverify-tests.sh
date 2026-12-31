@@ -3141,8 +3141,9 @@ rejects "jobs: leave a scheduled upstream read on the runner default" test_regis
 res $F
 
 # A job with no timeout runs to the runner's six-hour default, a download with no
-# bound to the job's, and the chart cache is kept by conditions over the fetch's
-# outcome. test_workflows reads each out of the YAML.
+# bound to the job's, the chart cache is kept by conditions over the fetch's
+# outcome, and a schema cache under its key. test_workflows reads each out of the
+# YAML, and test_kustomize_roots the roots the validate job renders.
 F=.github/workflows/ci.yml
 edit $F <<'PY'
 import pathlib, sys
@@ -3154,6 +3155,72 @@ p.write_text(m)
 PY
 rejects "jobs: leave one on the runner's six-hour default" test_workflows \
   test_every_job_sets_a_timeout
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("key: kubeconform-${{ matrix.environment }}-", "key: kubeconform-", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: save every environment's schemas under one key" test_workflows \
+  test_no_two_jobs_save_one_key
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            kubeconform-appsets-${{ env.KUBECONFORM_VERSION }}-\n", "            kubeconform-\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: restore the schemas another job saved" test_workflows \
+  test_each_restores_what_it_saved_and_nothing_another_did
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("        uses: actions/cache@", "        uses: actions/cache/restore@", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: restore schemas and save none" test_workflows \
+  test_no_two_jobs_save_one_key
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("            kubeconform-${{ matrix.environment }}-${{ env.KUBECONFORM_VERSION }}-\n", "", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: save schemas and restore none" test_workflows \
+  test_each_restores_what_it_saved_and_nothing_another_did
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" dashboards/velero dashboards/opencost ", " dashboards/opencost ", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: leave a root out of the validate job's list" test_kustomize_roots \
+  test_each_workflow_renders_every_root
+res $F
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace("dashboards/falco \\\n", "dashboards/falco\n", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "jobs: end the validate job's list at its first line" test_kustomize_roots \
+  test_each_workflow_renders_every_root
 res $F
 
 edit $F <<'PY'
@@ -8716,7 +8783,20 @@ rejects "catalog: write every chart to one --out file" test_catalog \
 res $F
 
 # The Kustomize roots every cluster renders alike, derived from the
-# ApplicationSets for the Taskfile to render.
+# ApplicationSets for the Taskfile to render, and listed in two workflows.
+F=.github/workflows/diff.yml
+
+edit $F <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+m = s.replace(" dashboards/spokes dashboards/velero", " dashboards/velero", 1)
+assert m != s, "mutation did not land"
+p.write_text(m)
+PY
+rejects "kustomize roots: leave one out of the diff workflow's list" test_kustomize_roots \
+  test_each_workflow_renders_every_root
+res $F
+
 F=scripts/kustomize-roots.py
 
 edit $F <<'PY'
