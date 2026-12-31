@@ -90,6 +90,9 @@ IDENTIFIES = {
     "check-renovate-coverage.py": "customManager",
     "check-serviceaccount-bindings.py": "druid",
     "check-druid-runtime.py": "catalog/druid/chart",
+    # The placement gate reads each root's kustomize render, which carries no
+    # file names, so its rejection names the board by kind and name.
+    "check-dashboard-placement.py": "GrafanaDashboard/loki",
     # The mask script's control weakens the script and runs its own --self-test,
     # whose verdict names the cases that stopped holding, not a file.
     "mask-aws-ids.sh": "mask-aws-ids self-test FAILED",
@@ -140,6 +143,10 @@ MARKER = "zzcontrolzz"
 # file the control edits. Its control plants the marker as a route's name, the
 # most specific thing that rejection prints.
 IDENTIFIES["check-ai-config.py"] = f"route '{MARKER}'"
+
+# The rate-denominator gate reads each root's kustomize render too, and names
+# the rule group or board an expression sits in rather than its file.
+IDENTIFIES["check-rate-denominators.py"] = "GrafanaAlertRuleGroup/portal-slo"
 
 # Gates whose default invocation resolves a remote chart, registry or API. A
 # control for one of these would need the network, which the testing standard
@@ -593,6 +600,24 @@ def m_alert_severity_routes(root):
     )
 
 
+def m_dashboard_placement(root):
+    """Name a system the base root's board reads that runs on the spokes alone.
+
+    The exact defect: dashboards/base reaches every full-tier cluster, the hub
+    among them, and Falco runs on every spoke and not on the hub. A board there
+    reading Falco charts nothing on the hub, and a rule group there reading it
+    pages for nothing. Every file still renders and every annotation names an
+    Application the catalog installs; only where the two land differs.
+    """
+    return _sub(
+        root,
+        "dashboards/base/addons/loki.yaml",
+        "    nanohype.dev/system: loki\n",
+        "    nanohype.dev/system: falco\n",
+        marker="nanohype.dev/system: falco",
+    )
+
+
 def m_burn_rate_budgets(root):
     """Put back the figure this gate was written for.
 
@@ -608,6 +633,22 @@ def m_burn_rate_budgets(root):
         "budget burning slowest (10% in 3d)",
         "budget burning (100% over 3d)",
         marker="100% over 3d",
+    )
+
+
+def m_rate_denominators(root):
+    """Floor the portal's fast-burn denominator.
+
+    The rule still parses, evaluates and passes its tests at any real traffic.
+    The floor replaces the rate only in a window quieter than 3.6 requests an
+    hour, and the ratio then reads wrong.
+    """
+    return _sub(
+        root,
+        "dashboards/hub/alerting/portal.yaml",
+        "/ (sum(rate(portal_http_request_duration_seconds_count[1h])) > 0)",
+        "/ clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
+        marker="clamp_min(sum(rate(portal_http_request_duration_seconds_count[1h])), 0.001)",
     )
 
 
@@ -705,8 +746,8 @@ def m_ai_config(root):
     return _sub(
         root,
         "addons/ai-platform/agent-platform/base/platform.yaml",
-        "    - name: reason\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-sonnet-5",
-        f"    - name: {MARKER}\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-opus-5",
+        "    - name: reason\n      modelSource: foundation\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-sonnet-5",
+        f"    - name: {MARKER}\n      modelSource: foundation\n      modelFamily: anthropic\n      modelId: us.anthropic.claude-opus-5",
         marker=f"name: {MARKER}",
     )
 
@@ -808,9 +849,17 @@ CONTROLS = {
         "a severity label that routes nowhere",
         m_alert_severity_routes,
     ),
+    "check-dashboard-placement.py": (
+        "a board reading a system that does not run everywhere its root lands",
+        m_dashboard_placement,
+    ),
     "check-burn-rate-budgets.py": (
         "a summary claiming a budget its expression does not spend",
         m_burn_rate_budgets,
+    ),
+    "check-rate-denominators.py": (
+        "a ratio dividing by a rate floored with clamp_min",
+        m_rate_denominators,
     ),
     "check-secret-store-refs.py": (
         "a reference to a store the catalog does not declare",

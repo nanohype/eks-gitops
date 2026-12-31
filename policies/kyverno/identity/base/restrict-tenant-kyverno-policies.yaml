@@ -1,0 +1,84 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-kyverno-policies
+  annotations:
+    policies.kyverno.io/title: Restrict Tenant Kyverno Policies
+    policies.kyverno.io/category: Identity
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Kyverno's namespaced policies, PolicyException
+    policies.kyverno.io/description: >-
+      A Kyverno policy in a namespace applies to every write there, whoever makes
+      it, and one that generates or deletes acts through Kyverno's own
+      controllers. An agent-platform tenant's namespace is held by policies of
+      this catalog, which read who writes an object and what it says, so what
+      Kyverno does there is the platform's to say. In one, nobody creates or
+      changes a Kyverno policy or a policy exception.
+spec:
+  # Deny on every environment. The overlays patch nothing, and
+  # scripts/check-policy-admission.py fails an overlay that renders it at
+  # anything but Deny.
+  validationActions: [Deny]
+  # Fail closed: while Kyverno cannot answer, nobody writes one of its kinds into
+  # a tenant's namespace, and every other write there goes on.
+  failurePolicy: Fail
+  # Admission only, as the group's other policies are.
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    # The labels the operator puts on every namespace it creates for a tenant
+    # (labelsForPlatform in eks-agent-platform's
+    # operators/internal/controller/platform_reconcile.go).
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: eks-agent-platform
+        app.kubernetes.io/component: tenant
+    # Every group, narrowed to Kyverno's own by a match condition: an admission
+    # rule names a group exactly or all of them, so a group a later release adds
+    # under kyverno.io is refused with the rest. The scope keeps this off the
+    # catalog's own policies, which are cluster-scoped.
+    #
+    # Creates and updates only: the namespace controller deletes each object as it
+    # empties a deleted namespace, and a delete is how a policy that should not be
+    # there goes. "*" names no subresource, so the status Kyverno's controllers
+    # write on a policy goes unmatched.
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+        scope: Namespaced
+  # Kyverno registers the conditions on the policy's own webhook, so the API
+  # server skips the call for whatever they leave out.
+  matchConditions:
+    # Two of its kinds Kyverno admits without reading a policy, and neither
+    # decides anything in a tenant's namespace. An EphemeralReport, the one kind
+    # in reports.kyverno.io a namespace holds, records what Kyverno decided: its
+    # controllers write them everywhere, so the condition leaves them out. An
+    # UpdateRequest is work Kyverno queues for itself, and it reads the ones in
+    # its own namespace alone.
+    - name: kyvernos-kinds-but-its-reports
+      expression: >-
+        (request.kind.group == 'kyverno.io' || request.kind.group.endsWith('.kyverno.io')) &&
+        request.kind.group != 'reports.kyverno.io'
+    # An update that leaves the spec, the labels and the annotations as they were
+    # leaves Kyverno doing what it did, so it is skipped, whoever makes it. The
+    # garbage collector ends a foreground delete with one, taking its finalizer
+    # off: refused, the policy would stay and go on acting. The Kyverno chart's
+    # hook that moves stored objects to a new version writes each back as it is.
+    - name: not-an-update-that-leaves-it-as-it-was
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+          object.?spec.hasValue() && object.?spec == oldObject.?spec &&
+          object.metadata.?labels == oldObject.metadata.?labels &&
+          object.metadata.?annotations == oldObject.metadata.?annotations)
+  validations:
+    # Whatever the conditions let through is refused: no identity writes one.
+    - expression: "false"
+      messageExpression: >-
+        'nothing writes a ' + request.kind.kind +
+        ' in a tenant namespace: what Kyverno does there is the platform\'s to say; ' +
+        request.userInfo.username + ' may not'

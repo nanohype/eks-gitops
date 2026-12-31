@@ -1,0 +1,9 @@
+# The scheduler, which binds every Pod. Its Binding carries the node's zone and
+# region and is skipped before Kyverno is called; one carrying a proxy label is
+# refused whoever writes it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: scheduler
+userInfo:
+  username: system:kube-scheduler

@@ -28,3 +28,9 @@ results:
     kind: Deployment
     resources: [envoy-tenants-alpha-gateway]
     result: fail
+  - policy: restrict-gateway-proxy-labels
+    isValidatingPolicy: true
+    operation: CREATE
+    kind: Binding
+    resources: [bound-with-a-proxy-label]
+    result: fail

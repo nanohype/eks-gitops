@@ -20,7 +20,7 @@ WHAT A SYNC WAVE ORDERS
     retry a revision whose last sync failed (Argo CD's auto_sync.md), so a
     consumer whose retries run out stays failed until the next commit.
 
-Five assertions:
+Seven assertions:
 
   A. CATEGORY ORDERING. The primary addon categories are created in the
      documented sequence: bootstrap, networking, security, observability,
@@ -61,6 +61,17 @@ Five assertions:
      it, each attempt syncs the newest revision (argo-cd v3.6.4,
      controller/appcontroller.go).
 
+  F. WAVE TABLES. The README's and the architecture overview's sync-wave
+     tables name every Application, as Argo CD names it, at the wave it syncs
+     at, and nothing else, and a row for several waves runs from the first of
+     its Applications' waves to the last.
+
+  G. THE BANDS, RESTATED. Each document in BAND_STATEMENTS states each band and
+     exception once, at the range BANDS and EXCEPTIONS give it, and names no
+     other. The two that present them as the creation order put none after one
+     created later, and the one that draws it draws an arrow from each node to
+     the next and no other.
+
 THE RECORD AGAINST THE RENDERS
     `--rendered` derives C's edges from what the fleet renders: every Helm unit
     scripts/render-addons.py discovers, in every environment, every in-tree
@@ -97,6 +108,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import itertools
 import json
 import math
 import pathlib
@@ -106,7 +118,7 @@ import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 import gatelib
 import yaml
@@ -253,8 +265,8 @@ CRD_PRECEDENCE: list[CrdEdge] = [
         version_lock={
             "appset": "addons-argo-workflows.yaml",
             "chart": "argo-workflows",
-            "chart_version": "2.0.22",
-            "app_version": "v4.1.7",
+            "chart_version": "2.0.23",
+            "app_version": "v4.1.8",
         },
     ),
     # The other Gateway API users are controllers, not consumers: gateway-helm
@@ -867,8 +879,9 @@ def _single_path(spec: dict) -> str | None:
 # So each table names every Application, in backticks, by the name Argo CD gives
 # it, and both are held to the catalog in both directions: a name no
 # ApplicationSet generates, an Application a table leaves out, and a wave other
-# than the one it syncs at all fail. A row still groups a band ("29-34") and
-# summarises it. A name in a row spanning more than one wave carries its own in
+# than the one it syncs at all fail. A row still groups waves ("29-34") and
+# summarises them, and its first and last are waves an Application in it syncs
+# at. A name in a row spanning more than one wave carries its own in
 # parentheses, `loki` (30), and a name in a row of one wave takes the row's.
 README = REPO_ROOT / "README.md"
 OVERVIEW = REPO_ROOT / "docs" / "architecture" / "overview.md"
@@ -879,24 +892,6 @@ TABLE_WAVES = re.compile(r"(-?\d+)(?:\s*-\s*(-?\d+))?")
 # An Application a row names, with the wave it syncs at when the row spans more
 # than one. A backticked path, kind or field is not a name.
 TABLE_APPLICATION = re.compile(r"`([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)`(?:\s*\((-?\d+)\))?")
-# An action in a template's metadata.name that reads one of a list element's
-# fields, such as `{{ .appName }}`.
-FIELD_REF = re.compile(r"\{\{-?\s*\.(\w+)\s*-?\}\}")
-
-
-def application_name(appset: str, template_name: Any, fields: Mapping[str, Any]) -> str:
-    """The name an Application carries, as the wave tables name it: the
-    template's metadata.name with the list element's fields it reads filled in.
-
-    Where the name reads anything else, such as a git generator's path, there is
-    one Application per generated parameter, and the tables name the
-    ApplicationSet instead, by its file name less `.yaml`."""
-
-    def field_value(ref: re.Match[str]) -> str:
-        return str(fields[ref.group(1)]) if ref.group(1) in fields else ref.group(0)
-
-    name = FIELD_REF.sub(field_value, str(template_name or ""))
-    return name if name and "{{" not in name else appset.removesuffix(".yaml")
 
 
 def _shown(path: pathlib.Path) -> str:
@@ -969,6 +964,7 @@ def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int
         lo = int(band.group(1))
         hi = lo if band.group(2) is None else int(band.group(2))
         named = TABLE_APPLICATION.findall(row[names_col])
+        held, before = set[int](), len(problems)
         if not named:
             problems.append(f"{label}: the row for {row[wave_col]} names no Application")
         for name, own in named:
@@ -986,6 +982,12 @@ def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int
                 problems.append(f"{label}: `{name}` ({wave}) sits in the row for {row[wave_col]}")
                 continue
             documented.setdefault(name, set()).add(wave)
+            held.add(wave)
+        if held and len(problems) == before and (min(held), max(held)) != (lo, hi):
+            problems.append(
+                f"{label}: the row for {row[wave_col]} holds Applications at "
+                f"{_band_text((min(held), max(held)))} alone"
+            )
     generated: dict[str, set[int]] = {}
     for name, wave in applications:
         generated.setdefault(name, set()).add(wave)
@@ -1000,6 +1002,197 @@ def wave_table_problems(doc: pathlib.Path, applications: Iterable[tuple[str, int
                 f"{label} puts `{name}` at {_waves_text(stated)}, where the catalog "
                 f"syncs it at {_waves_text(actual)}"
             )
+    return problems
+
+
+# BANDS is the one statement of the bands this gate reads, and four documents
+# state them again for a reader who never opens this script: CLAUDE.md's Sync
+# Waves section, the validator agent's checklist, the add-addon command and the
+# architecture overview's diagram. Each is held to BANDS and EXCEPTIONS both
+# ways. A band or exception it leaves out, a name that is neither, a name it
+# states twice and a range other than the one here all fail, and so does a
+# statement this check can no longer find, which would otherwise pass by
+# asserting nothing. CLAUDE.md's sentence and the diagram give the bands as the
+# order they are created in, so a band after one created later fails there too,
+# and the diagram's arrows run from each node to the one written after it.
+BAND_RANGE = r"(?P<lo>-?\d+)(?:(?: to |-)(?P<hi>-?\d+))?"
+
+
+class BandStatement(NamedTuple):
+    """Where a document states the bands, and how it writes each one."""
+
+    doc: pathlib.Path
+    # How a reader knows the statement, for the message saying it is gone.
+    what: str
+    # The statement, in the first group.
+    region: re.Pattern[str]
+    # Each band in it: the whole match, or the first group where there is one.
+    items: re.Pattern[str]
+    # One band, read whole: its name, and the first and last wave it spans. A
+    # note beside it may hold no digit, since nothing reads a wave written there.
+    band: re.Pattern[str]
+    # Whether it presents the bands as the order they are created in.
+    ordered: bool = False
+    # Whether it draws that order, as mermaid arrows between its nodes.
+    drawn: bool = False
+
+
+BAND_STATEMENTS = (
+    BandStatement(
+        REPO_ROOT / "CLAUDE.md",
+        "the creation order in its Sync Waves section",
+        re.compile(r"^Applications are created in order:\s([^.]+)\.$", re.M),
+        re.compile(r"[^→/]+"),
+        re.compile(rf"\s*(?P<name>[^()]+?)\s\({BAND_RANGE}\)\s*"),
+        ordered=True,
+    ),
+    BandStatement(
+        REPO_ROOT / ".claude" / "agents" / "validator.md",
+        "the list under '### 7. Sync Wave Ordering'",
+        # An item, and the indented lines it runs on to.
+        re.compile(r"^### 7\. Sync Wave Ordering\n.*?\n((?:(?:- |  )[^\n]*\n)+)", re.M | re.S),
+        re.compile(r"^- .*(?:\n  .*)*", re.M),
+        re.compile(rf"- (?P<name>[^:]+): {BAND_RANGE}(?:\s+\([^()\d]*\))?"),
+    ),
+    BandStatement(
+        REPO_ROOT / ".claude" / "commands" / "add-addon.md",
+        "the list in its sync-wave step",
+        re.compile(r"\*\*Sync wave\*\*:[^(.]*\(([^)]*)\)"),
+        re.compile(r"[^,]+"),
+        re.compile(rf"\s*(?P<name>[^:]+): {BAND_RANGE}\s*"),
+    ),
+    BandStatement(
+        OVERVIEW,
+        f"the diagram under '{WAVE_TABLE_HEADING}'",
+        re.compile(rf"^{WAVE_TABLE_HEADING}\n.*?^```mermaid\n(.*?)^```", re.M | re.S),
+        # Whatever shape a node is drawn in: [Wave ...], (Wave ...), {Wave ...}.
+        re.compile(r"(?:\bWave |/ )([^/\[\](){}\"\n]+)"),
+        re.compile(rf"\s*{BAND_RANGE}: (?P<name>.+?)\s*"),
+        ordered=True,
+        drawn=True,
+    ),
+)
+
+# One end of a mermaid arrow: a node's id, and its text where it is given. One
+# node alone, though mermaid lets `&` put several at one end.
+NODE = re.compile(r'\s*(\w+)(?:[\[({]+("[^"]*"|[^"\])}]*)[\])}]+)?\s*')
+
+# A band's name as the documents write it, lowercased with its spaces as
+# hyphens and any note in parentheses dropped, where that is not its key here.
+BAND_ALIASES = {
+    "argo-workflows-crds": "workflow-crds",
+    "gateway-api-crds": "gateway-crds",
+}
+
+
+def band_key(name: str) -> str:
+    """The key a stated band's name reads as: `Argo Workflows CRDs` is
+    workflow-crds, and `apps (dashboards)` is apps."""
+    key = re.sub(r"\s+", "-", re.sub(r"\s*\(.*\)$", "", name.strip()).lower())
+    return BAND_ALIASES.get(key, key)
+
+
+def _band_text(band: tuple[int, int]) -> str:
+    lo, hi = band
+    return str(lo) if lo == hi else f"{lo} to {hi}"
+
+
+def arrow_problems(label: str, diagram: str) -> list[str]:
+    """Why the arrows a mermaid `diagram` draws are not one from each node to the
+    node written after it, each node giving a wave. The arrows are the order a
+    reader sees."""
+    problems: list[str] = []
+    nodes: dict[str, str] = {}
+    arrows: list[tuple[str, str]] = []
+    for line in diagram.splitlines():
+        if re.fullmatch(r"\s*(?:(?:graph|flowchart) \w+\s*)?", line):
+            continue
+        ends = [NODE.fullmatch(end) for end in line.split("-->")]
+        read = [(end[1], end[2]) for end in ends if end is not None]
+        if len(read) != len(ends):
+            problems.append(f"{label}: '{line.strip()}' is not nodes joined by arrows")
+            continue
+        for node, text in read:
+            nodes[node] = nodes.get(node) or text or ""
+        arrows += itertools.pairwise(node for node, _ in read)
+    problems += [
+        f"{label} draws {node}, which gives no wave"
+        for node, text in nodes.items()
+        if "Wave " not in text
+    ]
+    written = list(itertools.pairwise(nodes))
+    problems += [
+        f"{label} draws {a} --> {b}, and {b} is not the node written after {a}"
+        for a, b in arrows
+        if (a, b) not in written
+    ]
+    problems += [
+        f"{label} draws no arrow from {a} to {b}, the node written after it"
+        for a, b in written
+        if (a, b) not in arrows
+    ]
+    return problems
+
+
+def band_statement_problems(statement: BandStatement) -> list[str]:
+    """Why `statement` differs from BANDS and EXCEPTIONS; empty when it states
+    each band and exception once, at its range, names no other, and, where it
+    gives them as the creation order, puts none after one created later and
+    draws no other order."""
+    label = _shown(statement.doc)
+    if not statement.doc.is_file():
+        return [f"{label} does not exist, so its bands cannot be checked"]
+    found = statement.region.search(statement.doc.read_text(encoding="utf-8"))
+    if found is None:
+        return [
+            f"{label} no longer holds {statement.what}, or writes it in a shape this check "
+            f"does not read, so this check asserts nothing about it"
+        ]
+    body = found.group(1)
+    if statement.drawn:
+        # A comment is not in the picture, whatever band or arrow it holds.
+        body = re.sub(r"^\s*%%.*$", "", body, flags=re.M)
+    expected = {name: (band, "BANDS") for name, band in BANDS.items()}
+    expected |= {addon: ((wave, wave), "EXCEPTIONS") for _, addon, wave in sorted(EXCEPTIONS)}
+    problems = arrow_problems(label, body) if statement.drawn else []
+    stated: dict[str, tuple[int, int]] = {}
+    for item in statement.items.finditer(body):
+        text = item.group(1) if statement.items.groups else item.group(0)
+        band = statement.band.fullmatch(text)
+        if band is None:
+            problems.append(f"{label}: '{text.strip()}' in {statement.what} is not a band")
+            continue
+        key, lo = band_key(band["name"]), int(band["lo"])
+        hi = lo if band["hi"] is None else int(band["hi"])
+        if key not in expected:
+            problems.append(
+                f"{label} states a band for '{band['name'].strip()}', which is neither a "
+                f"category in BANDS nor a documented exception"
+            )
+        elif key in stated:
+            problems.append(f"{label} states {key} twice")
+        else:
+            stated[key] = (lo, hi)
+    for key, (actual, source) in expected.items():
+        if key not in stated:
+            problems.append(f"{label} leaves out {key} ({_band_text(actual)})")
+        elif stated[key] != actual:
+            problems.append(
+                f"{label} gives {key} {_band_text(stated[key])}, where {source} gives "
+                f"{_band_text(actual)}"
+            )
+    # Two bands that share a wave are created together, in either order. One
+    # that opens past another's last wave is created after it.
+    ahead: list[str] = []
+    for key in stated if statement.ordered else ():
+        last = expected[key][0][1]
+        later = next((other for other in ahead if expected[other][0][0] > last), None)
+        if later is not None:
+            problems.append(
+                f"{label} puts {key} ({_band_text(expected[key][0])}) after {later} "
+                f"({_band_text(expected[later][0])}), which is created later"
+            )
+        ahead.append(key)
     return problems
 
 
@@ -1033,15 +1226,16 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.appset_waves[name] = int(ann[WAVE_ANNOTATION])
 
         template_name = ((spec.get("template") or {}).get("metadata") or {}).get("name")
-        elements = _list_elements(spec)
+        elements = [(gen, el) for gen in ra.generators_of(doc) for el in gen.elements]
         if elements:
-            for el in elements:
+            for gen, el in elements:
                 path = el.get("path")
                 category = _category(name, path)
                 addon = (path or el.get("appName", "")).rsplit("/", 1)[-1]
                 cat.apps.append((name, category or "", addon, int(el["syncWave"])))
+                fields = ra.template_fields(gen, el)
                 cat.applications.append(
-                    (application_name(name, template_name, el), int(el["syncWave"]))
+                    (ra.application_name(name, template_name, fields), int(el["syncWave"]))
                 )
             continue
         path = _single_path(spec)
@@ -1053,7 +1247,7 @@ def read_catalog(appset_dir: pathlib.Path) -> Catalog:
             cat.unannotated.append(name)
             continue
         cat.apps.append((name, category or "", addon, int(wave)))
-        cat.applications.append((application_name(name, template_name, {}), int(wave)))
+        cat.applications.append((ra.application_name(name, template_name, {}), int(wave)))
     return cat
 
 
@@ -1132,6 +1326,13 @@ def check_offline() -> int:
         state = "CONFLICT" if table_problems else "ok"
         print(f"  {state:9} {_shown(doc)} ({names} Applications)")
 
+    print("\nThe bands, as each document states them:")
+    for statement in BAND_STATEMENTS:
+        stated_problems = band_statement_problems(statement)
+        errors.extend(stated_problems)
+        state = "CONFLICT" if stated_problems else "ok"
+        print(f"  {state:9} {_shown(statement.doc)}: {statement.what}")
+
     print("\nChart locks (a controller and its CRD chart at one version):")
     lock_problems = chart_locks()
     errors.extend(lock_problems)
@@ -1182,6 +1383,11 @@ def _load(name: str, file: str) -> ModuleType:
     sys.modules[name] = module  # a dataclass resolves its annotations here
     spec.loader.exec_module(module)
     return module
+
+
+# How an Application is named from its template and a list element, read where
+# render-addons.py reads it, so both gates name an Application alike.
+ra = _load("render_addons", "render-addons.py")
 
 
 _ManifestLoader: Any = type("_ManifestLoader", (getattr(yaml, "CSafeLoader", yaml.SafeLoader),), {})

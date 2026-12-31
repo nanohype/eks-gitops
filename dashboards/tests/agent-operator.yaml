@@ -18,8 +18,15 @@ tests:
         firing:
           - namespace: eks-agent-platform
 
+  # The operator's errors. One object's failures as controller-runtime counts
+  # them, beside the passes the pinned operator makes: a Platform about every
+  # minute, a ready ModelGateway every two, written as half a pass a minute, and a
+  # Tenant every five. A failing object is retried from 5ms, doubling to 1000s, so
+  # thirteen errors in its first half minute, eighteen in eleven minutes, and one in
+  # every seventeen after that. Every error is counted in both metrics, under
+  # result="error" in controller_runtime_reconcile_total.
   - rule: agent-operator-error-rate
-    name: a 10% error ratio pages once it has held for 15m
+    name: a 10% error ratio files a ticket once it has held for 15m
     step: 1m
     series:
       - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30'
@@ -40,6 +47,1059 @@ tests:
       - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+2x30'
     alerts:
       - at: 30m
+        firing: []
+
+  - rule: agent-operator-error-rate
+    name: a 5.1% error ratio over two controllers files one ticket, whatever another namespace's controller does
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+500x20'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+26x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+26x20'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+449x20'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0+25x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0+25x20'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform",result="success"} 0+9000x20'
+    alerts:
+      - at: 16m
+        firing:
+          - {}
+
+  - rule: agent-operator-error-rate
+    name: a 4.9% error ratio files no ticket, whatever another namespace's controller does
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+951x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+49x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+49x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+1000x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-operator-error-rate
+    name: errors that stop clear the ticket once five minutes hold few of them
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x50'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+12x30 360x20'
+    alerts:
+      - at: 32m
+        firing:
+          - {}
+      - at: 33m
+        firing: []
+
+  - rule: agent-operator-error-rate
+    name: errors that go on beside more passes clear the ticket once five minutes hold enough of those
+    step: 1m
+    series:
+      # A tenth of a hundred a minute fail, and then 4% of two hundred and fifty.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+100x30 3250+250x19'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+10x50'
+    alerts:
+      - at: 32m
+        firing:
+          - {}
+      - at: 33m
+        firing: []
+
+  - rule: agent-operator-error-rate
+    name: two Platforms of ten whose calls hang file a ticket in 18 minutes, which closes as their retries spread out
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+9x61 557+7.5x61'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x61 2+2x13 30x1 32x3 34x5 36x11 38x17 40x5'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x61 2+2x13 30x1 32x3 34x5 36x11 38x17 40x5'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+5x123'
+    alerts:
+      # Two errors a minute from 62m, one at a time from each, and over 5% from 63m to 79m.
+      - at: 1h17m
+        firing: []
+      - at: 1h18m
+        firing:
+          - {}
+      - at: 1h20m
+        firing: []
+      # The next retry of each is two errors in five minutes.
+      - at: 1h41m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: the only Platform failing for good pages, holds between its retries, and clears on its second pass
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue_after"} 0+1x62 62x71 63+1x25'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="error"}
+        0x62 13 15x1 16x1 17x5 18x10 19x16 20x15 21x42
+      - >-
+        controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="platform"}
+        0x62 13 15x1 16x1 17x5 18x10 19x16 20x15 21x42
+      # A replica that does not lead, results the controller never returned, and passes that are not its own.
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="platform"} 0x160'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="success"} 0x160'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue"} 0x160'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="modelgateway",result="requeue_after"} 0+0.5x160'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",pod="b",controller="platform",result="success"} 0+10x160'
+    alerts:
+      # It fails from 62m30s, and over 14.4% of five minutes has failed for 26m at 89m.
+      - at: 1h28m
+        firing: []
+      - at: 1h29m
+        firing:
+          - controller: platform
+      # Thirteen minutes after a retry, and sixteen after another, with nothing reconciled in between.
+      - at: 1h38m
+        firing:
+          - controller: platform
+      - at: 2h14m
+        firing:
+          - controller: platform
+      # The next retry passes, and so does the reconcile a minute later.
+      - at: 2h15m
+        firing:
+          - controller: platform
+      - at: 2h16m
+        firing: []
+      - at: 2h38m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a Platform created while the only other one hangs passes once, for its finalizer, and the page holds
+    step: 1m
+    series:
+      # The tries of the first come back from 64m on. The second passes at 125m and fails from 126m on.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62x61 63x55'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"}
+        0x64 1 2 3 4 5 6 7 8 9 10 11 12 13x1 14x1 15x3 16x5 17x11 18x17 19x5 20 21 22 23 24 25 26 27 28 29 30 31 33x1 34x1 35x3 36x5 37x2 38x8 39x8 40x6
+      - >-
+        controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"}
+        0x64 1 2 3 4 5 6 7 8 9 10 11 12 13x1 14x1 15x3 16x5 17x11 18x17 19x5 20 21 22 23 24 25 26 27 28 29 30 31 33x1 34x1 35x3 36x5 37x2 38x8 39x8 40x6
+    alerts:
+      - at: 1h30m
+        firing: []
+      - at: 1h31m
+        firing:
+          - controller: platform
+      # Its pass is the only one in seven minutes, and no error is in the last five.
+      - at: 2h5m
+        firing:
+          - controller: platform
+      - at: 2h7m
+        firing:
+          - controller: platform
+      - at: 3h
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: ten Platforms whose AWS calls hang until they time out page as soon, on three errors a minute
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+9x62 558x40'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x63 0+3x39'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x63 0+3x39'
+    alerts:
+      - at: 1h30m
+        firing: []
+      - at: 1h31m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: an hour in which the calls of 55 Platforms of 60 hang pages in its first half, though the last hour's ratio is still 7%
+    step: 1m
+    series:
+      # Sixty passes a minute. From 120m, five errors and four passes, and from 180m sixty passes again.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+60x120 7204+4x59 7500+60x20'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x120 5+5x59 300x20'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x120 5+5x59 300x20'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform",result="success"} 0+60x200'
+    alerts:
+      # The errors are over 14.4% of five minutes from 124m, and that has held for 26m at 150m.
+      - at: 2h29m
+        firing: []
+      - at: 2h30m
+        firing:
+          - controller: platform
+      - at: 3h
+        firing:
+          - controller: platform
+      - at: 3h3m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a Platform created during an outage passes once, for its finalizer, and the page holds
+    step: 1m
+    series:
+      # The only Platform fails from 62m30s, and the second is created at 100m30s.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62x37 63x40'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 13 15x1 16x1 17x5 18x10 19x15 33 35x1 36x1 37x5 38x5 39x5 40x18'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 13 15x1 16x1 17x5 18x10 19x15 33 35x1 36x1 37x5 38x5 39x5 40x18'
+    alerts:
+      - at: 1h29m
+        firing:
+          - controller: platform
+      # Its pass is the only one in seven minutes, and 14 errors are beside it.
+      - at: 1h41m
+        firing:
+          - controller: platform
+      - at: 1h43m
+        firing:
+          - controller: platform
+      - at: 2h20m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: six missed scrapes over a retry leave the page open
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62x53 _x6 62x18'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 13 15x1 16x1 17x5 18x10 19x15 20x15 _x6 21x11 22x6'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 13 15x1 16x1 17x5 18x10 19x15 20x15 _x6 21x11 22x6'
+    alerts:
+      # The retries are at 101m and 118m, and the scrapes from 117m to 122m are missing.
+      - at: 2h1m
+        firing:
+          - controller: platform
+      - at: 2h2m
+        firing:
+          - controller: platform
+      - at: 2h20m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: the only ModelGateway failing for good pages, and one created during the failure passes once, for its finalizer, and the page holds
+    step: 1m
+    series:
+      # A pass every two minutes until 62m30s. The second gateway is created at 100m30s.
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"}
+        0 1x1 2x1 3x1 4x1 5x1 6x1 7x1 8x1 9x1 10x1 11x1 12x1 13x1 14x1 15x1 16x1 17x1 18x1 19x1 20x1 21x1 22x1 23x1 24x1 25x1 26x1 27x1 28x1 29x1 30x1 31x39
+        32x49
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x62 12 14 15 16x2 17x4 18x10 19x15 32 35x1 36x2 37x4 38x6 39x3 40x11 41x4 42x10'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x62 12 14 15 16x2 17x4 18x10 19x15 32 35x1 36x2 37x4 38x6 39x3 40x11 41x4 42x10'
+    alerts:
+      # Two passes are still in the seven minutes at 64m, and one at 65m.
+      - at: 1h30m
+        firing: []
+      - at: 1h31m
+        firing:
+          - controller: modelgateway
+      - at: 1h41m
+        firing:
+          - controller: modelgateway
+      - at: 1h44m
+        firing:
+          - controller: modelgateway
+      - at: 2h30m
+        firing:
+          - controller: modelgateway
+
+  - rule: agent-operator-failing
+    name: the only ModelGateway failing for good and three in eight of the Platforms' reconciles failing open an alert each
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x62 31x40'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x62 13 15x1 16x1 17x5 18x10 19x16 20x2'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x62 13 15x1 16x1 17x5 18x10 19x16 20x2'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+9x62 563+5x40'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 3+3x40'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 3+3x40'
+    alerts:
+      - at: 1h40m
+        firing:
+          - controller: modelgateway
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: a failure that the retry at 22 minutes finds over pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62x21 63+1x35'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 13 15x1 16x1 17x5 18x46'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 13 15x1 16x1 17x5 18x46'
+    alerts:
+      # It fails from 62m30s, and the retry at 84m20s passes.
+      - at: 1h24m
+        firing: []
+      - at: 1h29m
+        firing: []
+      - at: 1h59m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a new cluster's first Platform that fails until its retry at 22 minutes pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0x27 1+1x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x5 13 15x1 16x1 17x5 18x41'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x5 13 15x1 16x1 17x5 18x41'
+    alerts:
+      # No pass has ever been counted, and the hold starts at the first error, at 6m.
+      - at: 12m
+        firing: []
+      - at: 27m
+        firing: []
+      - at: 32m
+        firing: []
+      - at: 55m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a new cluster's first Platform whose calls fail in ten seconds each for its first 20 minutes pages nobody
+    step: 1m
+    series:
+      # Created at 5m20s. Its finalizer's pass is counted at 6m, and the next two at 31m and 32m.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0x5 1x24 2 3 4 5 6 7 8 9x1 10 11 12 13 14 15 16 17'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x5 3 9 13 14 15 16x2 17x5 18x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x5 3 9 13 14 15 16x2 17x5 18x30'
+    alerts:
+      # The first errors are counted at 6m, so the hold would be up at 32m.
+      - at: 31m
+        firing: []
+      - at: 32m
+        firing: []
+      - at: 45m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a ModelGateway its tenant broke, an AgentFleet with nothing beside it, and another namespace's controller page nobody
+    step: 1m
+    series:
+      # Beside the catalog's own gateway, which passes.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x120'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+    alerts:
+      - at: 1h
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a pass that sets no timer is a pass, so a ModelGateway failing beside one pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="success"} 0+0.5x120'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+    alerts:
+      - at: 36m
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a pass that asks to run again at once is a pass too
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue"} 0+0.5x120'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+    alerts:
+      - at: 38m
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-failing
+    name: passes that return each result in turn add up, so a ModelGateway failing beside them pages nobody
+    step: 1m
+    series:
+      # A pass every two minutes, and each result every six.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0x1 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5 11x5 12x2'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="success"} 0x3 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5 11x5 12'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue"} 0x5 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5 11x4'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x5'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x5'
+    alerts:
+      - at: 38m
+        firing: []
+      - at: 1h10m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: the only Platform, failing for two minutes and then deleted, pages nobody, though nothing passes after it
+    step: 1m
+    series:
+      # It fails from 62m30s, and the reconcile that lets it go passes at 64m30s.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="success"} 0x64 1x58'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 13 15x59'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 13 15x59'
+    alerts:
+      # The last error is out of the 23m window at 87m, two minutes before the hold is up.
+      - at: 1h28m
+        firing: []
+      - at: 1h29m
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-failing
+    name: one Platform of two, failing and left to its own backoff, pages nobody here
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x120'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x14'
+    alerts:
+      # Each retry is over 14.4% of the five minutes after it, and the gaps between them are longer.
+      - at: 36m
+        firing: []
+      - at: 1h
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a 15% error ratio over the Platforms pages once it has held for 26m
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+85x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+15x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+15x30'
+    alerts:
+      # A rate needs two samples, so the ratio exists from 1m and has held for 26m at 27m.
+      - at: 26m
+        firing: []
+      - at: 27m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: a 14% error ratio stays under 14.4%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+86x30'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+14x30'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+14x30'
+    alerts:
+      - at: 30m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: errors that fall back to 14% clear the page once five minutes hold nothing else, whatever another namespace's controller does
+    step: 1m
+    series:
+      # Half of a hundred a minute fail, and then 14% of four hundred.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+50x40 2344+344x29'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+50x40 2056+56x29'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+50x40 2056+56x29'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x70'
+    alerts:
+      - at: 40m
+        firing:
+          - controller: platform
+      - at: 43m
+        firing:
+          - controller: platform
+      - at: 44m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: a new leader's errors add to the last one's, on one alert
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue_after"} 0+80x15 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="error"} 0+20x15 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="platform"} 0+20x15 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="requeue_after"} _x14 0+80x25'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="error"} _x14 0+20x25'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="platform"} _x14 0+20x25'
+    alerts:
+      - at: 26m
+        firing: []
+      - at: 27m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-failing
+    name: the only Platform failing for ten seconds is over before the hold is up
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62 64+1x41'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 12x42'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 12x42'
+    alerts:
+      # The ratio is over 14.4% until the failure leaves the 5m window at 67m.
+      - at: 1h6m
+        firing: []
+      - at: 1h28m
+        firing: []
+
+  - rule: agent-operator-failing
+    name: half the reconciles of every controller but the Platforms' failing pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+50x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0+50x60'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0+50x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="success"} 0+50x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="error"} 0+50x60'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 0+50x60'
+    alerts:
+      - at: 1h
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: a 10% error ratio under two leaders pages once it has held for an hour, and clears as the short window falls back to 5.9%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue_after"} 0+900x30 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="error"} 0+100x30 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="platform"} 0+100x30 stale'
+      # A tenth of a thousand a minute fail, and then 5.9% of four thousand.
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="requeue_after"}
+        _x29 0+900x40 39764+3764x39
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="error"} _x29 0+100x40 4236+236x39'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="platform"} _x29 0+100x40 4236+236x39'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+1000x110'
+    alerts:
+      - at: 1h
+        firing: []
+      - at: 1h1m
+        firing:
+          - controller: platform
+      # The 30m ratio falls through 6% at 96m, with the 6h one still over it.
+      - at: 1h35m
+        firing:
+          - controller: platform
+      - at: 1h36m
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: a 5.9% error ratio stays under the slow burn's 6%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+941x75'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+59x75'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+59x75'
+    alerts:
+      - at: 1h15m
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: a 10% error ratio after six clean hours pages once the six hours have burned too, whatever another namespace's controller does
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+100x360 36090+90x299'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x360 10+10x299'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x360 10+10x299'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform",result="success"} 0+400x660'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x660'
+    alerts:
+      # The 30m ratio is over 6% from 378m. The six hours' is from 576m, and has held for an hour at 636m.
+      - at: 9h30m
+        firing: []
+      - at: 10h35m
+        firing: []
+      - at: 10h36m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-slow-burn
+    name: two Platforms of three failing on every retry page after three hours and twenty minutes, beside a busier controller
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+3x360 1081+1x200'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"}
+        0x360 26 30x1 32x1 34x5 36x10 38x16 40x15 42x16 44x16 46x15 48x16 50x16 52x15 54x16 56x16 58x7
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x360 26 30x1 32x1 34x5 36x10 38x16 40x15 42x16 44x16 46x15 48x16 50x16 52x15 54x16 56x16 58x7'
+      # Over every controller the errors would stay under 2% of the six hours.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentsandbox",result="success"} 0+10x560'
+    alerts:
+      # The errors pass 6% of the six hours at 8h20m.
+      - at: 9h19m
+        firing: []
+      - at: 9h20m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-slow-burn
+    name: one Platform of two, failing and left to its own backoff, pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x240'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x15 27x16 28x16 29x15 30x13
+      - >-
+        controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x15 27x16 28x16 29x15 30x13
+    alerts:
+      # Two retries in a 30m window are 6.25% of it, and the one that some windows hold is 3%.
+      - at: 2h
+        firing: []
+      - at: 4h
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: one Platform of two, failing and retried on its SLOPolicy's five-minute tick, pages
+    step: 1m
+    series:
+      # Both pass every 66 seconds until 360m, and one of them after it.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1.8x360 648.9+0.9x200'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x360 13 15x1 16x1 16.2+0.2x196'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x360 13 15x1 16x1 16.2+0.2x196'
+    alerts:
+      # The errors pass 6% of the six hours at 7h43m.
+      - at: 8h42m
+        firing: []
+      - at: 8h43m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-slow-burn
+    name: the only Platform failing for 75 minutes pages once, on OperatorReconcilesFailing, and not here when it is over
+    step: 1m
+    series:
+      # A pass every 66 seconds until 360m, and again from the retry at 449m.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+0.9x360 324x88 325+0.9x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x360 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x77'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x360 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x77'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform",result="success"} 0+10x510'
+    alerts:
+      # The errors pass 6% of the six hours at 6h30m, and leave the 30m window at 7h42m.
+      - at: 7h30m
+        firing: []
+      - at: 7h41m
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: one pass every 27 minutes is still a pass, and a burn with that few pages once it has held for an hour
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="success"} 1x53 2x53 3x26'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+3x134'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+3x134'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0x134'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue"} 0x26 1x53 2x53'
+    alerts:
+      # The first pass is counted at 27m, and they return "requeue" and "success" in turn.
+      - at: 1h26m
+        firing: []
+      - at: 1h27m
+        firing:
+          - controller: platform
+      - at: 2h14m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-slow-burn
+    name: ten Platforms all failing for 45 minutes on a cluster half an hour old are OperatorReconcilesFailing's to page, and quiet here once they pass again
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+9x30 270x44 279+9x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x30 3+3x44 135x60'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x30 3+3x44 135x60'
+    alerts:
+      # The errors are over 6% of both windows from 36m to 99m, and no pass is in the last 30m from 59m to 75m.
+      - at: 1h37m
+        firing: []
+      - at: 2h
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: the only Platform failing for ten seconds is over before the slow burn's hold is up
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1x62 62 64+1x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0x62 12x61'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x62 12x61'
+    alerts:
+      # The ratio is over 6% until the failure leaves the 30m window at 92m.
+      - at: 1h31m
+        firing: []
+      - at: 2h4m
+        firing: []
+
+  - rule: agent-operator-error-slow-burn
+    name: a ModelGateway its tenant broke, beside the catalog's own, and an AgentFleet failing for good page nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x130'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x8'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x8'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="success"} 0+0.1x130'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="error"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x8'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x8'
+    alerts:
+      - at: 1h30m
+        firing: []
+      - at: 2h10m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a 5% error ratio under two leaders files a ticket once it has held for two and a quarter hours, and clears once the short window holds little of it
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue_after"} 0+95x68 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="error"} 0+5x68 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="platform"} 0+5x68 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="requeue_after"} _x67 0+95x72 6940+100x59'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="error"} _x67 0+5x72 360x59'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="platform"} _x67 0+5x72 360x59'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x200'
+    alerts:
+      - at: 2h15m
+        firing: []
+      - at: 2h16m
+        firing:
+          - controller: platform
+      # The errors stop at 2h20m. The 2h ratio falls through 3% at 3h7m, with the 1d one still over it.
+      - at: 3h6m
+        firing:
+          - controller: platform
+      - at: 3h7m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a 2.95% error ratio stays under the 1d burn's 3%
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+1941x140'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+59x140'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+59x140'
+    alerts:
+      - at: 2h20m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a new leader's fourteen hours at 5% have not burned the day's budget, and stay quiet, whatever another namespace's controller does
+    step: 5m
+    series:
+      # The last leader's clean day, then fourteen hours of the replica that took over: 2.92% of the day's reconciles.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",pod="operator-a"} 0+500x288'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform",pod="operator-a"} 0x288'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",pod="operator-b"} 0x288 0+500x168'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform",pod="operator-b"} 0x288 0+25x168'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x457'
+    alerts:
+      - at: 38h
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: six hours at 20% after three clean days have burned the day's budget, and file a ticket
+    step: 5m
+    series:
+      # Busier until the last day, whose own passes are what the errors stand against.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+2000x576 1152000+500x359'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x864 0+100x71'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform"} 0+5000x936'
+    alerts:
+      # The day's ratio passes 3% at 75h45m, and has held for 2h15m at 78h.
+      - at: 77h59m
+        firing: []
+      - at: 78h
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a ModelGateway its tenant broke, beside the catalog's own, files a ticket
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x160'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x5
+      - >-
+        controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x5
+    alerts:
+      - at: 2h25m
+        firing: []
+      - at: 2h26m
+        firing:
+          - controller: modelgateway
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: an AgentFleet failing for good files a ticket, and holds it between the retries
+    step: 1m
+    series:
+      # One pass at the start, and then the retries of the one that fails.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="success"} 0 1x260'
+      - >-
+        controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="error"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x15 27x16 28x16 29x16 30x16 31x16 32x16
+      - >-
+        controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"}
+        0x10 13 15x1 16x1 17x5 18x10 19x16 20x15 21x16 22x16 23x15 24x16 25x16 26x15 27x16 28x16 29x16 30x16 31x16 32x16
+    alerts:
+      - at: 2h25m
+        firing: []
+      - at: 2h26m
+        firing:
+          - controller: agentfleet
+      - at: 4h20m
+        firing:
+          - controller: agentfleet
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: the only ModelGateway failing for ten seconds is over before the 1d ticket's hold is up
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x62 31 32+0.5x180'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x62 12x181'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x62 12x181'
+    alerts:
+      # The ratio is over 3% until the failure leaves the 2h window at 182m.
+      - at: 3h1m
+        firing: []
+      - at: 4h
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a write conflict every 29 minutes, each passing on its retry, files no ticket, whatever another namespace's controller does
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet"} 2x28 4x28 6x28 8x28 10x28 12x28 14x28 16x28 18x28 20x28 22x28 24x28'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 1x28 2x28 3x28 4x28 5x28 6x28 7x28 8x28 9x28 10x28 11x28 12x28'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="agentfleet"} 0+1x347'
+    alerts:
+      # Half of the reconciles fail, and the 2h window holds four of the errors.
+      - at: 4h
+        firing: []
+      - at: 5h40m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-1d
+    name: a write conflict every 23 minutes is five in two hours, and files a ticket, under two leaders as under one
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="agentfleet"} 2x22 4x22 6x22 8x22 10x22 12x22 14x22 16x22 18x22 20x22 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="agentfleet"} 1x22 2x22 3x22 4x22 5x22 6x22 7x22 8x22 9x22 10x22 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="agentfleet"} _x228 0 2x22 4x22 6x22 8x22 10x22'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="agentfleet"} _x228 0 1x22 2x22 3x22 4x22 5x22'
+    alerts:
+      - at: 4h9m
+        firing: []
+      - at: 4h10m
+        firing:
+          - controller: agentfleet
+      # The 2h window still holds errors that both leaders counted.
+      - at: 5h30m
+        firing:
+          - controller: agentfleet
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a 1.5% error ratio under two leaders files a ticket once it has held for six and a quarter hours, and clears once the short window holds little of it
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="requeue_after"} 0+197x190 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="platform",result="error"} 0+3x190 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="platform"} 0+3x190 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="requeue_after"} _x189 0+197x190 37630+200x199'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="platform",result="error"} _x189 0+3x190 570x199'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="platform"} _x189 0+3x190 570x199'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x580'
+    alerts:
+      - at: 6h16m
+        firing: []
+      - at: 6h17m
+        firing:
+          - controller: platform
+      # The errors stop at 6h20m. The 6h ratio falls through 1% at 8h20m, with the 3d one still over it.
+      - at: 8h19m
+        firing:
+          - controller: platform
+      - at: 8h20m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a 0.995% error ratio stays inside the budget
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0+19801x380'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="error"} 0+199x380'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0+199x380'
+    alerts:
+      - at: 6h20m
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a new leader's two days at 1.4% have not burned three days' budget, and stay quiet
+    step: 5m
+    series:
+      # The last leader's clean day, then two of the replica that took over: 0.93% of the three days' reconciles.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",pod="operator-a"} 0+500x288'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform",pod="operator-a"} 0x288'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",pod="operator-b"} 0x288 0+500x576'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform",pod="operator-b"} 0x288 0+7x576'
+    alerts:
+      - at: 72h
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a 2% error ratio after a clean week files a ticket once it has burned three days' budget, whatever another namespace's controller does
+    step: 5m
+    series:
+      # Busier until the last three days, whose own passes are what the errors stand against.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+2000x1560 3120000+500x967'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="platform"} 0x2016 0+10x511'
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform"} 0+5000x2528'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="platform"} 0+100x2528'
+    alerts:
+      # Twenty hours in, the day's ratio is 1.7% and the three days' 0.6%.
+      - at: 188h
+        firing: []
+      # The three days' passes 1% after 36 hours, and has held for 6h15m at 210h21m.
+      - at: 210h20m
+        firing: []
+      - at: 210h21m
+        firing:
+          - controller: platform
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: an AgentFleet failing for good files the slowest ticket too
+    step: 5m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="success"} 0 1x105'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet",result="error"} 0x2 19 20 21 22 23+0.3x100'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 0x2 19 20 21 22 23+0.3x100'
+    alerts:
+      - at: 6h
+        firing: []
+      - at: 8h
+        firing:
+          - controller: agentfleet
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a ModelGateway its tenant broke, beside four that work, files a ticket after thirty hours
+    step: 10m
+    series:
+      # Five that pass every two minutes for three days, then four, and an error every 17 minutes.
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+25x432 10820+20x239'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x432 17 18+0.6x238'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x432 17 18+0.6x238'
+    alerts:
+      # It fails from 72h10m. The three days' ratio passes 1% at 95h40m, and has held for 6h15m at 101h55m.
+      - at: 101h54m
+        firing: []
+      - at: 101h55m
+        firing:
+          - controller: modelgateway
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: the only ModelGateway failing for ten seconds is over before the 3d ticket's hold is up
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="requeue_after"} 0+0.5x62 31 32+0.5x420'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="modelgateway",result="error"} 0x62 12x421'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="modelgateway"} 0x62 12x421'
+    alerts:
+      # The ratio is over 1% until the failure leaves the 6h window at 422m.
+      - at: 7h1m
+        firing: []
+      - at: 8h
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a write conflict every 89 minutes, each passing on its retry, files no ticket, whatever another namespace's controller does
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentfleet"} 2x88 4x88 6x88 8x88 10x88 12x88 14x88 16x88 18x88 20x88 22x88 24x88'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",controller="agentfleet"} 1x88 2x88 3x88 4x88 5x88 6x88 7x88 8x88 9x88 10x88 11x88 12x88'
+      - 'controller_runtime_reconcile_errors_total{namespace="elsewhere",controller="agentfleet"} 0+1x1067'
+    alerts:
+      # Half of the reconciles fail, and the 6h window holds four of the errors.
+      - at: 12h
+        firing: []
+      - at: 17h
+        firing: []
+
+  - rule: agent-operator-error-ticket-burn-3d
+    name: a write conflict every 71 minutes is five in six hours, and files the slowest ticket, under two leaders as under one
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="a",controller="agentfleet"} 2x70 4x70 6x70 8x70 10x70 12x70 14x70 16x70 18x70 20x70 stale'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="a",controller="agentfleet"} 1x70 2x70 3x70 4x70 5x70 6x70 7x70 8x70 9x70 10x70 stale'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",pod="b",controller="agentfleet"} _x708 0 2x70 4x70 6x70 8x70 10x70'
+      - 'controller_runtime_reconcile_errors_total{namespace="eks-agent-platform",pod="b",controller="agentfleet"} _x708 0 1x70 2x70 3x70 4x70 5x70'
+    alerts:
+      - at: 12h9m
+        firing: []
+      - at: 12h10m
+        firing:
+          - controller: agentfleet
+      # The 6h window still holds errors that both leaders counted.
+      - at: 15h30m
+        firing:
+          - controller: agentfleet
+
+  # No reconcile at all.
+  - rule: agent-operator-stopped
+    name: an operator that finishes no reconcile pages 40 minutes after its last one
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+1x60 60x60'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="tenant"} 0+0.2x60 12x60'
+      # Another namespace's controller, which goes on.
+      - 'controller_runtime_reconcile_total{namespace="elsewhere",controller="platform"} 0+10x120'
+    alerts:
+      # The last reconcile is at 60m: none in the 30m window from 90m, held for 10m by 100m.
+      - at: 1h39m
+        firing: []
+      - at: 1h40m
+        firing:
+          - {}
+      - at: 2h
+        firing:
+          - {}
+
+  - rule: agent-operator-stopped
+    name: one Tenant's five-minute ticks are reconciles enough, and a controller with nothing to reconcile is no finding
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="tenant"} 0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="agentsandbox"} 0x59'
+    alerts:
+      - at: 44m
+        firing: []
+      - at: 59m
+        firing: []
+
+  - rule: agent-operator-stopped
+    name: a new operator whose counters are scraped before its next tick stays quiet
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="tenant"} 3x4 4x4 5x4'
+    alerts:
+      - at: 4m
+        firing: []
+      - at: 14m
+        firing: []
+
+  - rule: agent-operator-stopped
+    name: a new operator given nothing to reconcile pages eleven minutes after its first scrape
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="tenant",result="success"} 0x20'
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform",result="requeue_after"} 0x20'
+    alerts:
+      - at: 10m
+        firing: []
+      - at: 11m
+        firing:
+          - {}
+
+  - rule: agent-operator-stopped
+    name: an operator that is gone has no series to rate, and is OperatorMetricsAbsent's to page
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_total{namespace="eks-agent-platform",controller="platform"} 0+1x60 stale'
+    alerts:
+      - at: 1h45m
+        firing: []
+      - at: 2h
         firing: []
 
   - rule: agent-operator-fast-burn
@@ -142,4 +1202,75 @@ tests:
       - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+200x130'
     alerts:
       - at: 2h10m
+        firing: []
+
+  # Low traffic. Each ratio divides by its reconcile rate filtered to positive,
+  # so a window with any reconciles has its true ratio however few there are,
+  # and one with none has no ratio. Floored at 0.001/s instead, a reconcile
+  # every half hour would read as 44% slow over the hour, and each empty
+  # five-minute window as 100% slow.
+  - rule: agent-operator-fast-burn
+    name: one tenant's slow five-minute ticks page through the empty windows between them, and the first fast one clears it
+    step: 1m
+    series:
+      # Ten fast reconciles before the load, then one at 3m and every five
+      # minutes after, slow until the one at 23m. The five-minute window holds
+      # none at 7m, 12m, 17m, 22m and 27m.
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="tenant",le="1"} 10x22 11x4 12x4'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="tenant"} 10x2 11x4 12x4 13x4 14x4 15x4 16x4'
+    alerts:
+      - at: 4m
+        firing: []
+      - at: 5m
+        firing:
+          - {}
+      - at: 17m
+        firing:
+          - {}
+      - at: 22m
+        firing:
+          - {}
+      - at: 23m
+        firing: []
+      - at: 27m
+        firing: []
+
+  - rule: agent-operator-fast-burn
+    name: a reconcile every half hour, every one inside a second, pages nobody
+    step: 1m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0x29 1x29 2x29 3x29'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0x29 1x29 2x29 3x29'
+    alerts:
+      - at: 1h59m
+        firing: []
+
+  - rule: agent-operator-slow-burn
+    name: a reconcile every half hour, every one inside a second, pages nobody
+    step: 10m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0x2 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0x2 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2'
+    alerts:
+      - at: 6h50m
+        firing: []
+
+  - rule: agent-operator-ticket-burn-1d
+    name: a reconcile every half hour, every one inside a second, files no ticket
+    step: 30m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+1x52'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+1x52'
+    alerts:
+      - at: 26h
+        firing: []
+
+  - rule: agent-operator-ticket-burn-3d
+    name: a reconcile every half hour, every one inside a second, files no ticket
+    step: 30m
+    series:
+      - 'controller_runtime_reconcile_time_seconds_bucket{namespace="eks-agent-platform",controller="platform",le="1"} 0+1x150'
+      - 'controller_runtime_reconcile_time_seconds_count{namespace="eks-agent-platform",controller="platform"} 0+1x150'
+    alerts:
+      - at: 75h
         firing: []

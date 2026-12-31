@@ -51,6 +51,9 @@ EXPECTED = (
     "test_falco_rule_floor",
     "test_falco_floor_alarm",
     "test_alert_severity_routes",
+    # Where each board and rule group lands against where the systems it reads
+    # run, both ways, and the records of systems this catalog does not install.
+    "test_dashboard_placement",
     "test_gatelib",
     # The registry client every chart and OCI artifact is read through: which
     # statuses it retries, answers or reports, and the digest each archive is
@@ -116,6 +119,9 @@ EXPECTED = (
     # The arithmetic behind a figure an on-call reads at the worst moment, and
     # the anchoring that keeps it from being a constant compared to nothing.
     "test_burn_rate_budgets",
+    # Which divisors floor a rate, across every rule and every board in the
+    # tree, and the floors and shapes that are not one.
+    "test_rate_denominators",
     # What must hold for every input to the four pieces of logic an invariant
     # rests on: the digest pin, the transport classifier, the label grammar and
     # the burn-rate figure. Hypothesis searches for the input that breaks one.
@@ -165,6 +171,9 @@ EXPECTED = (
     # The one render of the catalog's own charts, which every renderer of them
     # goes through, the image gates included.
     "test_catalog",
+    # The Kustomize roots every cluster renders alike, which the Taskfile
+    # builds, renders and scans from this derivation.
+    "test_kustomize_roots",
     # Where each dashboards root lands. The three alert gates read every root,
     # and what a rule relies on from another one, from this derivation.
     "test_dashboard_roots",
@@ -294,6 +303,8 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # Go proxy, so these tests are the whole of the evidence that it rejects:
     # held at 100, a verdict added without a test fails here.
     "scripts/check-alert-rule-tests.py": (100, 100),
+    # A divisor no test reaches is a floor nothing proves is refused.
+    "scripts/check-rate-denominators.py": (100, 100),
     # Holds every key the values files set to one its pinned chart declares or
     # reads. controls.py exempts it, because it reads each chart from its
     # registry, so these tests are the whole of the evidence that it rejects:
@@ -328,6 +339,10 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # it misses is one none of them reads, so a branch no test reaches is a
     # tree nothing proves.
     "scripts/dashboard_roots.py": (100, 100),
+    # Holds every board and rule group to the systems it names. A branch no test
+    # reaches is a placement nothing proves, so it is held at 100 as the roots
+    # module it reads is.
+    "scripts/check-dashboard-placement.py": (100, 100),
     # Its tests reach every line and branch: the four checks, the version its
     # cited Druid source was read at, and the run. Held at 100 rather than a
     # ratchet, so a branch added without a test fails here.

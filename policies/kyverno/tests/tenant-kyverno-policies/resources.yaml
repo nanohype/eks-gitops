@@ -1,0 +1,157 @@
+# Kyverno's own kinds in an agent-platform tenant's namespace: a policy that
+# changes what is written there and one that refuses it, an exception, a policy
+# that deletes on a schedule, and a kind in a group no Kyverno release has yet.
+# Then the kinds the policy leaves alone: the report Kyverno's controllers keep
+# for an object, a kind in a group that only ends in Kyverno's name, and a
+# ConfigMap.
+#
+# A test names each object under one operation (scripts/kyverno-test.sh refuses
+# the overlap): the objects creates name come first, then the ones updates name,
+# then the one a delete names. The CLI hands an update the same object as old and
+# new, so an update here changes nothing; match-conditions.yaml beside this file
+# holds the ones that do.
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedMutatingPolicy
+metadata:
+  name: defaulted-region
+  namespace: tenants-alpha
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{data: {'region': 'us-west-2'}}"
+---
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedValidatingPolicy
+metadata:
+  name: named-region
+  namespace: tenants-alpha
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  validations:
+    - expression: "has(object.data.region)"
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: exempted
+  namespace: tenants-alpha
+spec:
+  policyRefs:
+    - name: require-cpu-limit
+      kind: ValidatingPolicy
+---
+apiVersion: kyverno.io/v2
+kind: CleanupPolicy
+metadata:
+  name: swept
+  namespace: tenants-alpha
+spec:
+  schedule: "0 3 * * *"
+  match:
+    any:
+      - resources:
+          kinds: [ConfigMap]
+---
+apiVersion: foo.kyverno.io/v1
+kind: Widget
+metadata:
+  name: invented
+  namespace: tenants-alpha
+spec: {}
+---
+apiVersion: reports.kyverno.io/v1
+kind: EphemeralReport
+metadata:
+  name: recorded
+  namespace: tenants-alpha
+spec:
+  owner:
+    apiVersion: v1
+    kind: ConfigMap
+    name: settings
+    uid: 0b0e2f0e-1111-4222-8333-444455556666
+---
+apiVersion: notkyverno.io/v1
+kind: Gadget
+metadata:
+  name: unrelated
+  namespace: tenants-alpha
+spec: {}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  namespace: tenants-alpha
+data:
+  region: us-west-2
+---
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedMutatingPolicy
+metadata:
+  name: defaulted-region-unchanged
+  namespace: tenants-alpha
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{data: {'region': 'us-west-2'}}"
+---
+# No spec to compare, so an update that changes nothing is refused all the same.
+apiVersion: foo.kyverno.io/v1
+kind: Widget
+metadata:
+  name: invented-unspecified
+  namespace: tenants-alpha
+---
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedMutatingPolicy
+metadata:
+  name: defaulted-region-deleted
+  namespace: tenants-alpha
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{data: {'region': 'us-west-2'}}"
+---
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedMutatingPolicy
+metadata:
+  name: in-an-unlabelled-namespace
+  namespace: tenants-beta
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{data: {'region': 'us-west-2'}}"

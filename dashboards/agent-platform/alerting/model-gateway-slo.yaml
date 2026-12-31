@@ -1,16 +1,16 @@
 # eks-agent-platform model gateway — Grafana-managed SLO / burn-rate alert
 # rules, on the portal's pattern (dashboards/hub/alerting/portal.yaml): each
 # burn rule is a dual-window check encoded with PromQL `> bool` products,
-# divides by clamp_min(<denominator>, 0.001), the org's sliDenominatorFloor, and
-# ends in a minimum-traffic gate of about one request a minute over the long
-# window.
+# divides by the request rate filtered to positive, `(sum(rate(...)) > 0)`, so a
+# window with no requests reads no data, and ends in a minimum-traffic gate of
+# about one request a minute over the long window.
 #
 # Each sum() reads one cluster: every cluster's Amazon Managed Grafana evaluates
 # these rules against that cluster's own AMP workspace, so two clusters'
 # gateways never meet in one sum and the rules need no `by (cluster)`.
 #
 # Two objectives, both over 30 days, each measured on the dashboard that
-# displays it (dashboards/base/platform/agent-model-gateway.yaml):
+# displays it (dashboards/agent-platform/platform/agent-model-gateway.yaml):
 #
 #   availability — 99.5% of requests succeed (budget 0.005). The extproc
 #     records every request it does not complete with a 2xx as failed, with
@@ -35,13 +35,13 @@
 #
 # What neither objective sees: a request that never reaches the extproc, with
 # the Envoy proxy down or a listener refusing it, records nothing and spends no
-# budget. The proxy's own request metrics would count it, and each proxy pod is
-# annotated for scraping, but the tenant-ingress NetworkPolicy the operator
-# writes into each Platform namespace admits metrics scrapes from the
-# monitoring namespace alone, and the node agent scrapes from otel-agent. The
-# operator chart's networkPolicy.tenantMetricsScrapers widens that once a
-# release carries it, and this catalog does not set it; until it does, these
-# objectives cover the requests the gateway serves and no more.
+# budget. The proxy's own request metrics count one a listener refuses, and
+# nothing counts one sent while the proxy is down: each proxy pod is annotated
+# for scraping, and the tenant-ingress NetworkPolicy the operator writes into
+# each Platform namespace admits the node agent to the port it serves them on
+# (networkPolicy.tenantMetricsScrapers in addons/ai-platform/operator/
+# values.yaml). No rule here reads them, so these objectives cover the requests
+# the gateway serves and no more.
 #
 # This root, dashboards/agent-platform, lands only where the agent platform is
 # enabled, which is where the AI-platform stack, and so the gateway, is
@@ -51,6 +51,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: model-gateway-slo
+  annotations:
+    nanohype.dev/system: envoy-ai-gateway
 spec:
   instanceSelector:
     matchLabels:
@@ -91,7 +93,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[1h])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[5m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[5m])), 0.001) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > bool 0.0167)"
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > 0) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[5m])) / (sum(rate(gen_ai_server_request_duration_seconds_count[5m])) > 0) / 0.005 > bool 14.4) * (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -140,7 +142,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[6h])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30m])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30m])), 0.001) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > bool 0.0167)"
+            expr: "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > 0) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30m])) / (sum(rate(gen_ai_server_request_duration_seconds_count[30m])) > 0) / 0.005 > bool 6) * (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -190,7 +192,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])), 0.001) / 0.05 > bool 14.4) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[5m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])), 0.001) / 0.05 > bool 14.4) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > bool 0.0167)"
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > 0) / 0.05 > bool 14.4) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[5m]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[5m])) > 0) / 0.05 > bool 14.4) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:
@@ -239,7 +241,7 @@ spec:
             range: false
             intervalMs: 1000
             maxDataPoints: 43200
-            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])), 0.001) / 0.05 > bool 6) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30m]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])), 0.001) / 0.05 > bool 6) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > bool 0.0167)"
+            expr: "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > 0) / 0.05 > bool 6) * ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30m]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[30m])) > 0) / 0.05 > bool 6) * (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > bool 0.0167)"
         - refId: B
           datasourceUid: __expr__
           relativeTimeRange:

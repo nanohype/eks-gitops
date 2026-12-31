@@ -28,16 +28,16 @@
 # carries no guardrail at all is reported by the gateway's own
 # GuardrailUnenforced condition, which this rule does not read.
 #
-# derived_from: eks-agent-platform at 9eeeada (#402): operators/internal/
-#   controller/metrics.go (the counter and its reason label) and
-#   modelgateway_reconcile.go (the five-minute re-read and both increments).
-#   The operator chart pinned here, 0.7.6, runs operator 0.7.2, which does not
-#   export the counter: until the pin moves to a release that does, this rule
-#   reads no data and stays Normal.
+# derived_from: eks-agent-platform at operator-v0.8.4, the operator the pinned
+#   chart 0.8.19 runs: operators/internal/controller/metrics.go (the counter and
+#   its reason label) and modelgateway_reconcile.go (the five-minute re-read and
+#   both increments).
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: agent-platform-guardrail-read
+  annotations:
+    nanohype.dev/system: eks-agent-platform-operator
 spec:
   instanceSelector:
     matchLabels:

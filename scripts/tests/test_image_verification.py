@@ -149,11 +149,11 @@ LEGACY_SIGNED_FIXTURES = {
 # pinned operator chart renders, so an operator chart bump moves them.
 BUNDLE_SIGNED_FIXTURES = {
     "ghcr.io/nanohype/eks-agent-platform/operator@sha256:"
-    "a9bd26561e89e58202885d6993e0abd460157e97c7cae671950244f988b95cf0": _RELEASE
-    + "operator-v0.7.2",
+    "899cdddfa4e0563e85876f7f5822d8cbcdfc3d995180c46501be8305d1ba9fe5": _RELEASE
+    + "operator-v0.8.4",
     "ghcr.io/nanohype/eks-agent-platform/eval-runner@sha256:"
-    "674c0120c381c9b7ab01289e1ed875607864e976d3407734f9eb5be2e65b37dd": _RELEASE
-    + "eval-runner-v0.1.2",
+    "572fd6217883e5f8abaaace72771e47fe83fa46c49e155c95ea9d0eb3fb583d0": _RELEASE
+    + "eval-runner-v0.1.3",
 }
 RELEASE_SIGNED_FIXTURES = {**LEGACY_SIGNED_FIXTURES, **BUNDLE_SIGNED_FIXTURES}
 SUITE = gate.ROOT / "policies" / "kyverno" / "tests"

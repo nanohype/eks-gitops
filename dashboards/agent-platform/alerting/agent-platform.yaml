@@ -37,6 +37,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: agent-platform-governance
+  annotations:
+    nanohype.dev/system: eks-agent-platform-operator, kube-state-metrics
 spec:
   instanceSelector:
     matchLabels:
@@ -52,7 +54,8 @@ spec:
     #    the instant it is observed. Fires per-policy so the alert names the
     #    BudgetPolicy. This is the ONE signal that also works in log-only mode,
     #    where nothing is suspended but killSwitchFiredAt is still set.
-    #    derived_from: dashboards/base/platform/agent-kill-switch.yaml line 128 —
+    #    derived_from: dashboards/agent-platform/platform/agent-kill-switch.yaml,
+    #      the panel "BudgetPolicies w/ KillSwitchFiredAt set (lifetime)" —
     #      count(kube_customresource_status_field{customresource_kind="BudgetPolicy",field="killSwitchFiredAt"} != 0)
     #      (inner selector reused verbatim; per-policy instead of count()).
     - uid: agent-platform-killswitch-fired
@@ -208,8 +211,9 @@ spec:
     #     from the two dashboard-proven BudgetPolicy gauges (no dashboard queries
     #     BudgetPolicy.percentOfBudget directly), matched with ignoring(field) since
     #     the two series differ only by the `field` label.
-    #     derived_from: dashboards/base/platform/agent-finance.yaml lines 85 & 89 —
-    #       currentSpendUsd and monthlyUsd BudgetPolicy selectors reused verbatim.
+    #     derived_from: dashboards/agent-platform/platform/agent-finance.yaml, the
+    #       panel "Spend vs. BudgetPolicy threshold" — its currentSpendUsd and
+    #       monthlyUsd BudgetPolicy selectors reused verbatim.
     - uid: agent-platform-budget-threshold-crossed
       title: AgentBudgetThresholdCrossed
       condition: B
@@ -264,7 +268,8 @@ spec:
     #     dashboard-proven expr as 2a with the 120 evaluator; a shorter `for` since
     #     it is materially more urgent. Overlaps 2a above 120% by design (defense in
     #     depth — page wins routing).
-    #     derived_from: dashboards/base/platform/agent-finance.yaml lines 85 & 89
+    #     derived_from: dashboards/agent-platform/platform/agent-finance.yaml, the
+    #       panel "Spend vs. BudgetPolicy threshold"
     #       (currentSpendUsd / monthlyUsd); hard-cap value 120 from
     #       docs/runbooks/ai-platform-budget-killswitch.md ("hard 120%").
     - uid: agent-platform-budget-hardcap-breached
@@ -322,8 +327,9 @@ spec:
     #    a suite has actually run, so never-run suites do not false-fire here (they
     #    are caught by AgentEvalStale instead). `for` spans a couple of eval ticks so
     #    a single transient bad run does not page.
-    #    derived_from: dashboards/base/platform/agent-eval-quality.yaml line 108
-    #      (lastScore selector, verbatim) + passThreshold field label from
+    #    derived_from: dashboards/agent-platform/platform/agent-eval-quality.yaml, the
+    #      panel "Last-run score per suite" (lastScore selector, verbatim) +
+    #      passThreshold field label from
     #      addons/observability/kube-state-metrics/values.yaml lines 355-363
     #      (EvalSuite field="passThreshold"; no dashboard queries it).
     - uid: agent-platform-eval-below-threshold
@@ -381,9 +387,12 @@ spec:
     #    different condition than "stopped running"). 48h window: evals run far less
     #    frequently than the 1h budget tick, so a >2-day gap unambiguously means
     #    they stopped rather than a skipped cycle.
-    #    derived_from: dashboards/base/platform/agent-finance.yaml line 107
+    #    derived_from: dashboards/agent-platform/platform/agent-finance.yaml, the
+    #      panel "BudgetPolicy reconcile staleness (max lag)"
     #      (max(time() - kube_customresource_status_field{...field="lastReconciled"}))
-    #      pattern + portal.yaml line 141 (max(time() - ...) as an ALERT expr),
+    #      + dashboards/hub/alerting/portal.yaml, the rule reading
+    #      portal_watcher_last_tick_timestamp_seconds (max(time() - ...) as an
+    #      ALERT expr),
     #      retargeted to EvalSuite field="lastRunAt"
     #      (addons/observability/kube-state-metrics/values.yaml lines 364-373).
     - uid: agent-platform-eval-stale
@@ -522,7 +531,7 @@ spec:
     #    land while the write does not — and a tenant that is supposed to be held
     #    and isn't keeps auto-syncing into a burning error budget.
     #
-    #    Operator chart 0.7.6 ships no PrometheusRule: the operator repository
+    #    Operator chart 0.8.19 ships no PrometheusRule: the operator repository
     #    keeps its alert rules here, since this stack runs no Prometheus ruler to
     #    evaluate one. This is the only definition of this alert.
     #
@@ -554,6 +563,8 @@ spec:
           still unset). The tenant is still auto-syncing into a burning SLO — the
           control loop decided, and nothing acted. Check whether the Platform
           reconciler is running, and whether the tenant has an AppProject at all.
+          On the vcluster tier the vcluster's own project,
+          tenants-<platform>-vcluster, has to hold the window too.
         runbook_url: https://github.com/nanohype/eks-agent-platform/blob/main/docs/runbooks/slo-burn-rate-hold.md
       data:
         - refId: A

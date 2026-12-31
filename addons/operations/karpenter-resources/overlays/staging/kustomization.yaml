@@ -44,7 +44,7 @@ patches:
         # Staging's Bottlerocket release: never newer than development's, never older than production's.
         # Every class takes it; see base/ec2nodeclass.yaml.
         amiSelectorTerms:
-          - alias: bottlerocket@v1.71.0
+          - alias: bottlerocket@v1.72.0
     # Every EC2NodeClass in the base: the default class and the druid class.
     target:
       kind: EC2NodeClass

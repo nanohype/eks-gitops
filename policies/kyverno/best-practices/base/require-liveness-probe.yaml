@@ -6,7 +6,7 @@ metadata:
     policies.kyverno.io/title: Require Liveness Probes
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/severity: medium
-    policies.kyverno.io/subject: Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController
+    policies.kyverno.io/subject: Deployment, StatefulSet, DaemonSet, ReplicationController
     policies.kyverno.io/description: >-
       Liveness and readiness probes are essential for Kubernetes to manage
       pod lifecycle correctly. This policy validates that every container in a
@@ -74,7 +74,7 @@ spec:
       - apiGroups: ["apps"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]

@@ -536,7 +536,7 @@ class RuntimePods(unittest.TestCase):
         levels = {
             "trivy-system": ("privileged", V),
             "velero": ("privileged", V),
-            "eval-runner": ("restricted", gate.LATEST),
+            "eval-runner": ("restricted", V),
         }
         problems, shown = gate.runtime_problems(levels)
         self.assertEqual(problems, [])

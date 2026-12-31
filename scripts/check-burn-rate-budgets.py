@@ -82,9 +82,7 @@ WHERE THE RULES AND PANELS COME FROM
 Every root applicationsets/dashboards.yaml delivers (dashboard_roots). A rule is
 read out of its root's alerting directory, and its objective out of the panels
 delivered with it: the panels of every root that reaches every cluster the
-rule's root does. A system's rules can sit in a root that lands on some
-clusters only while its panels sit in dashboards/base, which lands on all of
-them, and that rule still has its panel wherever it fires. A panel in a root
+rule's root does, its own root and dashboards/base among them. A panel in a root
 that lands on fewer clusters than the rule does is not its objective, because
 on some cluster the rule fires and the panel does not exist.
 """

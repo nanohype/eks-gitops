@@ -12,6 +12,11 @@
 #                     ApplicationSet schema is in the datreeio catalog and needs
 #                     no skip).
 #   KUBECONFORM_CACHE if set, cache downloaded schemas there (CI sets it).
+#
+# Exit 1 is something wrong with what it was pointed at: a manifest a schema
+# rejects, a kind neither catalog has, a file kubeconform cannot read. Exit 2 is a
+# scan that could not decide: no kubeconform, nothing to read, or schemas the host
+# that serves the catalogs did not hand over.
 set -euo pipefail
 
 # First-party / by-design-partial CRDs kubeconform cannot resolve, kept here in
@@ -43,11 +48,25 @@ SKIP="${KUBECONFORM_SKIP-$DEFAULT_SKIP}"
 # renovate: datasource=git-refs depName=yannh/kubernetes-json-schema packageName=https://github.com/yannh/kubernetes-json-schema branch=master
 K8S_SCHEMA_REF="d1c4696e4196b30341bd6831f1eaead0585ce936"
 # renovate: datasource=git-refs depName=datreeio/CRDs-catalog packageName=https://github.com/datreeio/CRDs-catalog branch=main
-CRD_CATALOG_REF="949aa8790a8382b195262b7b0655f7c91989fb62"
+CRD_CATALOG_REF="30883252474b5f2f5eba6a187d7bdc40da0678da"
 
 # kubeconform's `default` schema location, with the branch replaced by the pin.
 K8S_SCHEMAS="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/${K8S_SCHEMA_REF}/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json"
 CRD_SCHEMAS="https://raw.githubusercontent.com/datreeio/CRDs-catalog/${CRD_CATALOG_REF}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+
+# Runs of the scan while the host that serves both catalogs does not hand over a
+# schema, and the seconds before the second run, doubling for each one after it.
+# kubeconform asks for a schema three times itself, but a second or two apart, and
+# all at once when the refusal says `Retry-After: 0`, which a refusal can outlast.
+ATTEMPTS=4
+PAUSE=20
+
+# How kubeconform reports a resource whose schema the host did not hand over: it
+# refused the request (HTTP 403, 408, 429 or a 5xx), the connection failed, or the
+# body stopped partway. A 404 is an answer, no such schema, and kubeconform goes on
+# to the next catalog. Any other status is one too, and a URL that does not parse
+# is never asked for: both come of the kind and version the manifest names.
+NOT_GIVEN='failed validation: (failed downloading schema at .*: Get "|error while downloading schema at .* HTTP status (403|408|5[0-9]{2})$|failed parsing schema from )'
 
 # Every non-zero exit ends with the two refs, from whichever line exits. A
 # schema that changed between catalog pins fails an unchanged manifest, and the
@@ -77,9 +96,34 @@ args=(-strict -summary -schema-location "$K8S_SCHEMAS" -schema-location "$CRD_SC
 # failing command substitution exits on the spot, so the status is collected with
 # `||` instead: a rejected manifest has to reach the log with the line naming it,
 # or the job fails with nothing to read.
-rc=0
-out="$(kubeconform "${args[@]}" "$@" 2>&1)" || rc=$?
-printf '%s\n' "$out"
+#
+# A schema the host did not hand over says nothing about the manifest that needs
+# it, so the scan is run again while such schemas are all that is wrong with it:
+# kubeconform counted nothing invalid, and as many errors as there are lines
+# reporting one. A manifest it rejected fails on the run that rejected it. Each
+# run scans everything the scan was pointed at, so the last one's verdict covers
+# all of it, and none passes with a manifest unjudged.
+attempt=1
+while :; do
+  rc=0
+  out="$(kubeconform "${args[@]}" "$@" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  unjudged="$(grep -cE "$NOT_GIVEN" <<<"$out" || true)"
+  if [ "$unjudged" -eq 0 ] || ! grep -qE "^Summary: .* Invalid: 0, Errors: $unjudged," <<<"$out"; then
+    break
+  fi
+  if [ "$attempt" -eq "$ATTEMPTS" ]; then
+    echo "Cannot run: $unjudged resource(s) were not validated, because the host that serves the"
+    echo "schemas the lines above name did not hand them over. That was the last of $ATTEMPTS"
+    echo "runs, and it says nothing about the manifests. Run the scan again later."
+    exit 2
+  fi
+  pause=$((PAUSE * 2 ** (attempt - 1)))
+  echo "Run $attempt of $ATTEMPTS: $unjudged resource(s) were not validated, because the host did not hand"
+  echo "over their schemas. Nothing else is wrong, so the scan runs again in ${pause}s."
+  sleep "$pause"
+  attempt=$((attempt + 1))
+done
 if [ "$rc" -ne 0 ]; then
   echo "FAIL  kubeconform exited $rc."
   exit "$rc"

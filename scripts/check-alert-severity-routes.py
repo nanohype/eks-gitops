@@ -37,11 +37,13 @@ routes match on are the keys that make a claim about delivery, so:
     and a contact point no route names is a destination that will not be
     reached by anything and rots the way an unread exemption does.
 
-  * every alerting object a root's directory holds is one that root renders,
-    and every one it renders is one this gate read. `resources` is an explicit
-    list, so a routing tree can stop shipping without moving: the files still
-    describe complete delivery and the cluster gets rule groups labelled for a
-    pager and nothing to match them against.
+  * every alerting object a root's alerting directory holds is one that root
+    renders, and every one it renders is one that directory holds, whether or
+    not the root has one. `resources` is an explicit list, so a routing tree can
+    stop shipping without moving: the files still describe complete delivery and
+    the cluster gets rule groups labelled for a pager and nothing to match them
+    against. The list can also name a rule group beside a root's boards, where
+    no alert gate looks.
 
   * every root holding a rule group lands only where the routing tree's root
     lands, and every contact point's root lands wherever the routing tree's
@@ -251,7 +253,8 @@ def rule_labels(doc: dict):
 
 
 def main() -> int:
-    roots = [r for r in dashboard_roots.roots() if r.alerting.is_dir()]
+    every = dashboard_roots.roots()
+    roots = [r for r in every if r.alerting.is_dir()]
     if not roots:
         print(
             f"Cannot run: no root {dashboard_roots.relative(dashboard_roots.APPSET)} "
@@ -263,8 +266,8 @@ def main() -> int:
     failures: list[str] = []
     held: list[tuple[dashboard_roots.Root, pathlib.Path, dict]] = []
     rendered = 0
-    for delivering in roots:
-        docs = documents(delivering.alerting)
+    for delivering in every:
+        docs = documents(delivering.alerting) if delivering in roots else []
         held += [(delivering, p, d) for p, d in docs]
         # What the directory holds against what the kustomization delivers.
         # Neither reading can stand in for the other: the files carry the routing
@@ -428,8 +431,9 @@ def main() -> int:
     print(
         f"  {rendered} alerting object(s) rendered by "
         f"{', '.join(r.name for r in roots)}, each root landing only where the "
-        f"routing tree does; what AMG accepts and what Secrets Manager holds are "
-        f"outside this repository and outside this claim"
+        f"routing tree does, and none by the other {len(every) - len(roots)} root(s); what "
+        f"AMG accepts and what Secrets Manager holds are outside this repository and "
+        f"outside this claim"
     )
     return 0
 

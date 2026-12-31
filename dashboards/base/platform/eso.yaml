@@ -7,6 +7,7 @@ metadata:
     # What id 21640 must resolve to on grafana.com. Asserted by
     # scripts/validate-dashboards.py — see the IDENTITY section there.
     nanohype.dev/grafana-com-title: "External Secrets"
+    nanohype.dev/system: external-secrets
 spec:
   instanceSelector:
     matchLabels:

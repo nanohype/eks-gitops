@@ -6,7 +6,7 @@ metadata:
     policies.kyverno.io/title: Restrict Gateway Proxy Labels
     policies.kyverno.io/category: Networking
     policies.kyverno.io/severity: high
-    policies.kyverno.io/subject: Deployment, ReplicaSet, Pod
+    policies.kyverno.io/subject: Deployment, ReplicaSet, Pod, Binding
     policies.kyverno.io/description: >-
       The eks-agent-platform operator's gateway-egress policy opens TCP 443 to
       any address for the pods carrying Envoy Gateway's three proxy labels, which
@@ -17,7 +17,8 @@ metadata:
       eks-agent-platform's ADR 0003 specifies, a Deployment carrying those
       labels, on itself or in its pod template, comes only from Envoy Gateway, a
       ReplicaSet only from the deployment controller, and a Pod only from the
-      ReplicaSet controller.
+      ReplicaSet controller. A Binding carrying any of them, or a status write
+      that completes them on a Pod or a ReplicaSet, comes from nobody.
 spec:
   # Deny on every environment, as the networking group's other boundary does.
   validationActions: [Deny]
@@ -42,23 +43,32 @@ spec:
       matchLabels:
         app.kubernetes.io/managed-by: eks-agent-platform
         app.kubernetes.io/component: tenant
+    # Kubernetes keeps a label written through a Pod's or a ReplicaSet's status
+    # (a Deployment's status write drops it), and copies a Binding's labels onto
+    # the Pod it places, whichever of its two endpoints it comes through. So
+    # those are matched beside the objects themselves. No other subresource of
+    # the three carries a label. Kyverno's filters must let every kind named
+    # here through (config.resourceFiltersExclude in
+    # addons/security/kyverno/values.yaml), which
+    # scripts/check-policy-admission.py holds.
     resourceRules:
       - apiGroups: [apps]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [deployments, replicasets]
+        resources: [deployments, replicasets, replicasets/status]
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [pods]
+        resources: [pods, pods/status, pods/binding, bindings]
   # Only a write carrying the three labels gateway-egress selects on, all of
   # them in one set, since a pod missing one is not selected. The label sets
   # the ADR holds are an object's own and, for a Deployment or ReplicaSet, the
   # ones its pods will carry: a selector reads an object's own labels too, so a
-  # ReplicaSet wearing them could be taken for the proxy's. Kyverno registers a
-  # match condition on the policy's webhook, so the API server calls Kyverno
-  # for these writes alone, and while Kyverno cannot answer, every other write
-  # in a tenant namespace goes on.
+  # ReplicaSet wearing them could be taken for the proxy's. A Binding is read for
+  # any one of the three, because its labels join the ones its Pod has. Kyverno
+  # registers a match condition on the policy's webhook, so the API server calls
+  # Kyverno for these writes alone, and while Kyverno cannot answer, every other
+  # write in a tenant namespace goes on.
   #
   # A StatefulSet, DaemonSet, Job, CronJob or PodTemplate carrying the labels in
   # its template is not matched: no proxy is made that way here, and a pod its
@@ -74,16 +84,29 @@ spec:
   # on the object and in its pod template, are skipped before the call, as the
   # External Secrets controller's are; a create from it, or an update that
   # adds or changes one of them, is refused with everyone's.
+  #
+  # A status write that leaves the three labels as they were is skipped whoever
+  # writes it: the kubelet, the scheduler and Kubernetes' controllers write a
+  # proxy Pod's status, and its ReplicaSet's, for as long as it runs.
   matchConditions:
     - name: carries-the-proxy-labels
       expression: >-
-        (object.kind == 'Pod'
-          ? [object.metadata.?labels.orValue({})]
-          : [object.metadata.?labels.orValue({}), object.spec.?template.?metadata.?labels.orValue({})]
-        ).exists(l,
-          l[?'app.kubernetes.io/name'].orValue('') == 'envoy' &&
-          l[?'app.kubernetes.io/component'].orValue('') == 'proxy' &&
-          l[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway')
+        object.kind == 'Binding'
+          ? object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') == 'envoy' ||
+            object.metadata.?labels[?'app.kubernetes.io/component'].orValue('') == 'proxy' ||
+            object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway'
+          : (object.kind == 'Pod'
+              ? [object.metadata.?labels.orValue({})]
+              : [object.metadata.?labels.orValue({}), object.spec.?template.?metadata.?labels.orValue({})]
+            ).exists(l,
+              l[?'app.kubernetes.io/name'].orValue('') == 'envoy' &&
+              l[?'app.kubernetes.io/component'].orValue('') == 'proxy' &&
+              l[?'app.kubernetes.io/managed-by'].orValue('') == 'envoy-gateway')
+    - name: not-a-status-write-that-keeps-them
+      expression: >-
+        !(request.?subResource.orValue('') == 'status' &&
+          ['app.kubernetes.io/name', 'app.kubernetes.io/component', 'app.kubernetes.io/managed-by'].all(k,
+            object.metadata.?labels[?k] == oldObject.metadata.?labels[?k]))
     - name: not-ai-gateways-annotation
       expression: >-
         !(request.operation == 'UPDATE' &&
@@ -96,16 +119,23 @@ spec:
     # Envoy Gateway's ServiceAccount, which the gateway-helm chart names
     # envoy-gateway, in the namespace applicationsets/addons-ai-platform.yaml
     # installs it into; and the controller manager's deployment and ReplicaSet
-    # controllers, each writing as its own ServiceAccount.
+    # controllers, each writing as its own ServiceAccount. None of them adds a
+    # label through a Binding or a status write, so nobody makes one of those.
     - name: maker
       expression: >-
-        object.kind == 'Deployment'
-          ? 'system:serviceaccount:envoy-gateway-system:envoy-gateway'
-          : object.kind == 'ReplicaSet'
-            ? 'system:serviceaccount:kube-system:deployment-controller'
-            : 'system:serviceaccount:kube-system:replicaset-controller'
+        object.kind == 'Binding' || request.?subResource.orValue('') == 'status'
+          ? ''
+          : object.kind == 'Deployment'
+            ? 'system:serviceaccount:envoy-gateway-system:envoy-gateway'
+            : object.kind == 'ReplicaSet'
+              ? 'system:serviceaccount:kube-system:deployment-controller'
+              : 'system:serviceaccount:kube-system:replicaset-controller'
   validations:
-    - expression: "request.userInfo.username == variables.maker"
+    - expression: "variables.maker != '' && request.userInfo.username == variables.maker"
       messageExpression: >-
-        'a ' + object.kind + ' carrying the Envoy Gateway proxy labels, on itself or its pods, comes only from ' +
-        variables.maker + ' in a tenant namespace; ' + request.userInfo.username + ' may not write one'
+        (variables.maker == ''
+          ? 'no ' + object.kind + (object.kind == 'Binding' ? '' : ' status write') +
+            ' adds an Envoy Gateway proxy label'
+          : 'a ' + object.kind + ' carrying the Envoy Gateway proxy labels, on itself or its pods, comes only from ' +
+            variables.maker) +
+        ' in a tenant namespace; ' + request.userInfo.username + ' may not write one'

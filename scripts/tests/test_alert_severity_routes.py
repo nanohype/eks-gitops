@@ -38,6 +38,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 HAS_KUSTOMIZE = shutil.which("kustomize") is not None
 
 
+BOARD = {
+    "apiVersion": "grafana.integreatly.org/v1beta1",
+    "kind": "GrafanaDashboard",
+    "metadata": {"name": "board"},
+}
+
+
 def rule_group(name, *rules):
     return {
         "apiVersion": "grafana.integreatly.org/v1beta1",
@@ -424,6 +431,38 @@ class WhatShipsDecides(PlantedAlerting, unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("GrafanaNotificationPolicy/second-tree", out)
 
+    def beside(self, *docs):
+        """main() over a routed base and a second root with no alerting
+        directory, which renders `docs`."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        base = plant(root, "base", self.healthy())
+        boards = root / "dashboards" / "boards"
+        boards.mkdir()
+        (boards / "objects.yaml").write_text(yaml.safe_dump_all(docs))
+        (boards / "kustomization.yaml").write_text(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+            "kind: Kustomization\nresources:\n  - objects.yaml\n"
+        )
+        return run_over(root, [roots.Root(base, FULL), roots.Root(boards, FULL)])
+
+    def test_a_root_of_boards_only_passes(self):
+        """The control for the case below it."""
+        rc, out = self.beside(BOARD)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("rendered by dashboards/base, each root", out)
+        self.assertIn("none by the other 1 root(s)", out)
+
+    def test_a_rule_group_in_a_root_with_no_alerting_directory_is_reported(self):
+        """One listed beside a root's boards is delivered like any other, and no
+        alert gate looks for it there."""
+        rc, out = self.beside(BOARD, rule_group("stray", ("Stray", {"severity": "typo"})))
+        self.assertEqual(rc, 1, out)
+        self.assertIn(
+            "dashboards/boards renders GrafanaAlertRuleGroup/stray and no file under "
+            "dashboards/boards/alerting declares it",
+            out,
+        )
+
     def test_a_render_that_fails_cannot_run(self):
         """Exit 2. A kustomization that does not build says nothing about what
         a cluster receives, and the files on disk say nothing about it either."""
@@ -561,7 +600,10 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_the_rules_carry_at_least_two_severities(self):
         """A catalog using one severity would pass a gate that routed only that
         one, so the corpus this runs over is asserted rather than assumed."""
-        docs = [doc for r in roots.roots() for doc in gate.documents(r.alerting)]
+        # Read as main() reads them: a root holding boards alone keeps no
+        # alerting directory, and the gate does not ask it for one.
+        held = [r for r in roots.roots() if r.alerting.is_dir()]
+        docs = [doc for r in held for doc in gate.documents(r.alerting)]
         severities = {
             str(labels.get("severity"))
             for _, d in docs
@@ -573,7 +615,8 @@ class TheShippedCatalogRoutes(unittest.TestCase):
     def test_every_declared_contact_point_takes_its_secret_from_a_reference(self):
         """A credential in git is the other way to make a route resolve, and it
         is not one this catalog takes."""
-        for path, doc in (doc for r in roots.roots() for doc in gate.documents(r.alerting)):
+        held = [r for r in roots.roots() if r.alerting.is_dir()]
+        for path, doc in (doc for r in held for doc in gate.documents(r.alerting)):
             if doc.get("kind") != gate.CONTACT_POINT:
                 continue
             for receiver in (doc.get("spec") or {}).get("receivers") or []:

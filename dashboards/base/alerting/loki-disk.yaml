@@ -31,6 +31,8 @@ apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaAlertRuleGroup
 metadata:
   name: loki-disk
+  annotations:
+    nanohype.dev/system: loki
 spec:
   instanceSelector:
     matchLabels:

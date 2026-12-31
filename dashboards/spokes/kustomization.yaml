@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The boards of the systems every spoke runs and the hub does not: Kyverno, the
+# Trivy operator, external-dns, Karpenter, KEDA, Goldilocks, Argo Rollouts and
+# Argo Workflows. Their ApplicationSets select `environment NotIn [hub]`, and
+# applicationsets/dashboards.yaml delivers this root only to the full-tier
+# clusters that selector takes, so the hub gets no board charting a system it
+# does not run. Falco is one of those systems too, and its board sits in
+# dashboards/falco beside its alert rule group. Cilium is not: landing-zone
+# installs it on the hub, so its boards sit in dashboards/base.
+
+namespace: grafana-operator
+
+resources:
+  - platform/external-dns.yaml
+  - addons/kyverno.yaml
+  - addons/trivy-operator.yaml
+  - addons/goldilocks.yaml
+  - addons/karpenter.yaml
+  - addons/keda.yaml
+  - addons/argo-rollouts.yaml
+  - addons/argo-workflows.yaml
