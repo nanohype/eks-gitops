@@ -119,6 +119,9 @@ EXPECTED = (
     # The arithmetic behind a figure an on-call reads at the worst moment, and
     # the anchoring that keeps it from being a constant compared to nothing.
     "test_burn_rate_budgets",
+    # Which divisors floor a rate, across every rule and every board in the
+    # tree, and the floors and shapes that are not one.
+    "test_rate_denominators",
     # What must hold for every input to the four pieces of logic an invariant
     # rests on: the digest pin, the transport classifier, the label grammar and
     # the burn-rate figure. Hypothesis searches for the input that breaks one.
@@ -300,6 +303,8 @@ PER_GATE_FLOORS: dict[str, tuple[float, float]] = {
     # Go proxy, so these tests are the whole of the evidence that it rejects:
     # held at 100, a verdict added without a test fails here.
     "scripts/check-alert-rule-tests.py": (100, 100),
+    # A divisor no test reaches is a floor nothing proves is refused.
+    "scripts/check-rate-denominators.py": (100, 100),
     # Holds every key the values files set to one its pinned chart declares or
     # reads. controls.py exempts it, because it reads each chart from its
     # registry, so these tests are the whole of the evidence that it rejects:

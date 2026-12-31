@@ -760,6 +760,52 @@ run nonzero "burn-rate-budgets: the panel measuring the objective stops shipping
   ./scripts/check-burn-rate-budgets.py
 res $F
 
+# A floor under a rate replaces it in a quiet window, and the ratio then reads
+# wrong while the rule parses, evaluates and passes its tests at real traffic.
+F=dashboards/hub/alerting/portal.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"/ \((sum\(rate\(portal_http_request_duration_seconds_count\[1h\]\)\)) > 0\)", r"/ clamp_min(\1, 0.001)", s, count=1)
+assert n==1, f"{n} positive-filtered 1h denominators"
+p.write_text(m)
+print("   portal.yaml: the fast burn's 1h denominator floored at 0.001/s")
+PYR
+run 1 "rate denominators: a ratio divides by a floored rate" \
+  ./scripts/check-rate-denominators.py
+res $F
+
+# A filter above zero is that floor written another way: a quieter window has no
+# ratio, and the rule stays silent in it with every request failing.
+F=dashboards/hub/alerting/portal.yaml; mut $F
+plant "$F" <<'PYR'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r"/ \((sum\(rate\(portal_http_request_duration_seconds_count\[1h\]\)\)) > 0\)", r"/ (\1 > 0.05)", s, count=1)
+assert n==1, f"{n} positive-filtered 1h denominators"
+p.write_text(m)
+print("   portal.yaml: the fast burn's 1h denominator kept above 0.05/s alone")
+PYR
+run 1 "rate denominators: a ratio divides by a rate filtered above zero" \
+  ./scripts/check-rate-denominators.py
+res $F
+
+# A tile over the board's time range keeps the last ratio it had after its window
+# has emptied, and nothing on the board says how old it is. The board is found by
+# name, so the plant lands whichever root delivers it.
+F=$(git ls-files 'dashboards/*/platform/portal.yaml'); mut "$F"
+plant "$F" <<'PYR'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+m,n=re.subn(r'(\[1h\]\)\) > 0\)\) / 0\.001"), "instant": true', r"\1", s, count=1)
+assert n==1, f"{n} instant queries of the 1h burn"
+p.write_text(m)
+print("   portal.yaml: the 1h burn's tile queries the board's time range")
+PYR
+run 1 "rate denominators: a tile shows a ratio from a range query" \
+  ./scripts/check-rate-denominators.py
+res "$F"
+
 # The two states a rule takes when its query cannot be judged. Each is one word
 # on the rule, every query and threshold around it unchanged, so the rule still
 # fires in each of its tests; what moves is what an empty or a failed query does

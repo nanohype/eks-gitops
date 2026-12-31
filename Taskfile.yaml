@@ -197,6 +197,11 @@ tasks:
       - cd scripts/promrules && go test ./...
       - ./scripts/check-alert-rule-tests.py
 
+  validate:rate-denominators:
+    desc: "Rate denominator gate — no ratio divides by a rate floored or filtered above zero, which reads a quiet window wrong or not at all, and no tile keeps showing one after its window empties"
+    cmds:
+      - ./scripts/check-rate-denominators.py
+
   validate:empty-corpus:
     desc: "Vacuity gate — no gate reports success over a corpus that is not there"
     cmds:
@@ -409,6 +414,7 @@ tasks:
       - validate:alert-severity-routes
       - validate:dashboard-placement
       - validate:alert-rule-tests
+      - validate:rate-denominators
       - validate:empty-corpus
       - validate:named-things
       - validate:ai-config

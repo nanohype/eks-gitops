@@ -78,7 +78,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "1 - (sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30d])), 0.001))"
+              "expr": "1 - ((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0))",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -119,7 +120,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "clamp_min(1 - ((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[30d])), 0.001)) / 0.005), 0)"
+              "expr": "clamp_min(1 - (((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[30d])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[30d])) > 0)) / 0.005), 0)",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -160,7 +162,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[1h])), 0.001)) / 0.005"
+              "expr": "((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[1h])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[1h])) > 0)) / 0.005",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -201,7 +204,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "(sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) / clamp_min(sum(rate(gen_ai_server_request_duration_seconds_count[6h])), 0.001)) / 0.005"
+              "expr": "((sum(rate(gen_ai_server_request_duration_seconds_count{error_type!=\"\"}[6h])) or vector(0)) / (sum(rate(gen_ai_server_request_duration_seconds_count[6h])) > 0)) / 0.005",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -249,7 +253,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "1 - ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])), 0.001))"
+              "expr": "1 - ((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) > 0))",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -290,7 +295,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "clamp_min(1 - (((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])), 0.001)) / 0.05), 0)"
+              "expr": "clamp_min(1 - (((sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[30d]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[30d])) > 0)) / 0.05), 0)",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -331,7 +337,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])), 0.001)) / 0.05"
+              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[1h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[1h])) > 0)) / 0.05",
+              "instant": true
             }
           ],
           "gridPos": {
@@ -372,7 +379,8 @@ spec:
           },
           "targets": [
             {
-              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / clamp_min(sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])), 0.001)) / 0.05"
+              "expr": "((sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) - sum(rate(gen_ai_server_time_to_first_token_seconds_bucket{le=\"2.5\"}[6h]))) / (sum(rate(gen_ai_server_time_to_first_token_seconds_count[6h])) > 0)) / 0.05",
+              "instant": true
             }
           ],
           "gridPos": {
